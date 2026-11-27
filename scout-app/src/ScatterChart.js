@@ -51,16 +51,11 @@ const THEMES = {
 
 const money = v => v >= 1e6 ? `£${(v/1e6).toFixed(1)}m` : `£${Math.round(v/1e3)}k`;
 const posOrNull = v => (v != null && v > 0 ? v : null);
-// Band lines for THIS CHART ONLY: SCORE_TIERS with the 61 line relabelled
-// "L1-CH" (57 keeps "League One") and a new "Championship" line at 63. Display override — SCORE_TIERS
-// itself (table, star ratings, PlayerCard, score labels) is untouched, and so are
-// the score-mode dot colours (app-wide SCORE_DOT_STEPS).
-const CHART_TIERS = [
-  ...SCORE_TIERS.filter(t => t.min >= 67),
-  { min:63, label:'Championship Level', short:'Championship' },
-  { min:61, label:'L1-CH', short:'L1-CH' },
-  ...SCORE_TIERS.filter(t => t.min <= 57),
-];
+// Used to be a display-only override splitting the old 61-67 gap into an extra
+// "L1-CH"/63 line — Version R's table already has tiers at 64 and 68 (a 4-point
+// gap, not 6), so the split this existed for no longer applies. Same array as
+// SCORE_TIERS now; kept as its own name since this file's other code refers to it.
+const CHART_TIERS = SCORE_TIERS;
 const tierShort = min => SCORE_TIERS.find(t => t.min === min)?.short || String(min);
 const tierAt = v => CHART_TIERS.find(t => v >= t.min);
 const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -602,7 +597,10 @@ export function drawScatter(canvas, W, H, dpr, forExport, o) {
   }
   if (xf.scoreScale) {
     // X band names horizontally above the plot, centred on each line; two rows so
-    // close lines (League One 61 / Championship 63) both keep their names.
+    // any two tiers whose lines land close together both keep their names legible
+    // (used to matter most for the old display-only 61/63 split, which no longer
+    // exists now that SCORE_TIERS itself has real tiers at 64 and 68 — kept
+    // generic since any adjacent pair can still end up close for a given player).
     ctx.font = f(8, 600);
     const rowY = [pad.t - 7*fs, pad.t - 19*fs], lastRight = [-Infinity, -Infinity];
     const marks = CHART_TIERS.filter(t => inX(t.min)).sort((a, b) => a.min - b.min);

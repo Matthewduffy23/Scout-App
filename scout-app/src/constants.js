@@ -1,41 +1,41 @@
+// One league-strength table, same values as build_players.py/train_xvalue.py/server.py
+// (Version R, approved via Pipeline\reviews\scoring_value_review.md Part 4 + §6.7 audit).
+// This used to be a different base scale from Pipeline's own table (England 1.=100 here
+// vs 99 there, Spain 1.=87.84 here vs 90/95 there, etc.) — not just missing deltas, a
+// genuinely different number on every shared league. Now identical everywhere.
 export const LEAGUE_STRENGTHS = {
-  'England 1.':100.00,'Spain 1.':87.84,'Germany 1.':87.45,'Italy 1.':85.88,'France 1.':83.14,
-  'England 2.':75.10,'Belgium 1.':74.51,'Brazil 1.':74.31,'Portugal 1.':72.94,'Argentina 1.':71.37,
-  'USA 1.':70.00,'Denmark 1.':70.78,'Poland 1.':69.61,'Turkey 1.':69.02,'Netherlands 1.':69.02,
-  'Croatia 1.':68.43,'Germany 2.':68.04,'Japan 1.':67.84,'Switzerland 1.':67.45,'Spain 2.':67.06,
-  'Norway 1.':66.67,'Mexico 1.':66.47,'Sweden 1.':66.27,'Colombia 1.':65.88,'Czech 1.':65.29,
-  'Ecuador 1.':65.29,'France 2.':64.00,'Greece 1.':64.12,'Saudi 1.':64.12,'Italy 2.':63.53,
-  'Hungary 1.':63.53,'Austria 1.':63.33,'Morocco 1.':63.14,'Korea 1.':62.75,'Paraguay 1.':62.55,
-  'Russia 1.':62.41,'England 3.':61.96,'Romania 1.':61.76,'Scotland 1.':61.76,'Algeria 1.':61.57,
-  'Cyprus 1.':60.00,'Uruguay 1.':60.39,'Chile 1.':59.80,'Egypt 1.':59.22,'Israel 1.':58.43,
-  'Brazil 2.':58.04,'Slovenia 1.':57.45,'Bolivia 1.':57.25,'Slovakia 1.':56.47,'Azerbaijan 1.':56.47,
-  'South Africa 1.':56.27,'UAE 1.':55.49,'Costa Rica 1.':54.90,'Peru 1.':54.90,'Germany 3.':54.51,
-  'Ukraine 1.':54.31,'Spain 3.':54.31,'Portugal 2.':53.14,'Bulgaria 1.':53.14,'Australia 1.':52.75,
-  'Serbia 1.':52.16,'Albania 1.':51.96,'Bosnia 1.':51.76,'Kosovo 1.':51.37,'Japan 2.':50.98,
-  'England 4.':50.78,'Ireland 1.':50.59,'Kazakhstan 1.':50.39,'Nigeria 1.':50.00,'France 3.':49.61,
-  'Tunisia 1.':49.22,'Venezuela 1.':48.63,'Belgium 2.':48.43,'Finland 1.':48.43,'Armenia 1.':47.84,
-  'Georgia 1.':47.65,'Switzerland 2.':46.47,'Qatar 1.':46.27,'Uzbekistan 1.':46.27,'Poland 2.':46.27,
-  'Iceland 1.':46.08,'Norway 2.':45.88,'Sweden 2.':45.69,'Italy 3.':45.00,'North Macedonia 1.':44.71,
-  'China 1.':44.70,'Turkey 2.':44.51,'Panama 1.':44.10,'Korea 2.':43.53,'Czech 2.':43.33,
-  'Brazil 3.':43.14,'Lithuania 1.':42.35,'Netherlands 2.':42.16,'Malta 1.':41.96,'Estonia 1.':40.00,
-  'Denmark 2.':40.39,'Moldova 1.':40.39,'USA 2.':40.00,'Latvia 1.':40.00,'Montenegro 1.':39.80,
-  'Scotland 2.':48.00,'Canada 1.':38.24,'Austria 2.':38.24,'Israel 2.':38.04,'England 7.':37.25,
-  'Faroe Islands 1.':35.02,'Germany 4.':35.29,'Portugal 3.':35.29,'England 5.':33.33,
-  'England 9.':31.37,'Northern Ireland 1.':30.98,'Serbia 2.':30.39,'Denmark 3.':29.41,
-  'Sweden 3.':29.41,'Slovenia 2.':28.82,'Slovakia 2.':28.24,'Italy 4.':28.24,'Greece 2.':27.06,
-  'Wales 1.':26.67,'USA 3.':22.55,'Scotland 3.':20.00,'England 6.':16.08,'England 8.':15.69,
-  'Ireland 2.':10.00,'England 10.':3.92,'Estonia 2.':3.00,
-  'Andorra 1.':33.33,'Argentina 2.':64.12,'Colombia 2.':48.43,'Cyprus 2.':46.27,'Ecuador 2.':49.61,
-  'Hungary 2.':40.00,'Kazakhstan 2.':16.08,'Kyrgyzstan 1.':16.08,'Malta 2.':16.08,
-  'Montenegro 2.':47.84,'Netherlands 3.':27.06,'Norway 3.':40.00,'Romania 2.':49.61,
-  'Saudi 2.':35.02,'Ukraine 2.':28.24,'Zambia 1.':46.47,
-  'Sweden 4.':20.00,'Switzerland 4.':20.00,'Ukraine 3.':15.00,'Brazil 4.':30.00,
-  'Czech 3.':20.00,'Denmark 4.':20.00,'Germany 5.':25.00,'Germany 6.':20.00,
-  'Italy 5.':25.00,'Portugal 4.':25.00,'Serbia 3.':15.00,
+  'England 1.':99.00,'Spain 1.':95.00,'Germany 1.':95.00,'Italy 1.':95.00,'France 1.':92.00,
+  'Portugal 1.':78.00,'Brazil 1.':79.00,'England 2.':78.00,'Belgium 1.':78.00,'Spain 2.':77.00,
+  'Argentina 1.':74.00,'Denmark 1.':72.78,'USA 1.':72.00,'Turkey 1.':75.00,'Netherlands 1.':75.00,
+  'Poland 1.':70.00,'Croatia 1.':65.00,'Germany 2.':74.00,'Japan 1.':70.00,'Switzerland 1.':69.45,
+  'Norway 1.':68.67,'Mexico 1.':71.00,'Sweden 1.':68.00,'Colombia 1.':69.00,'Czech 1.':69.00,
+  'Ecuador 1.':67.29,'Saudi 1.':67.00,'Greece 1.':68.00,'Argentina 2.':66.12,'France 2.':70.00,
+  'Italy 2.':70.00,'Hungary 1.':65.00,'Austria 1.':68.00,'Morocco 1.':65.14,'Korea 1.':64.75,
+  'Paraguay 1.':64.55,'Russia 1.':68.00,'England 3.':63.00,'Romania 1.':63.76,'Scotland 1.':64.00,
+  'Algeria 1.':63.57,'Uruguay 1.':62.39,'Cyprus 1.':62.00,'Chile 1.':61.80,'Egypt 1.':61.22,
+  'Israel 1.':62.00,'Brazil 2.':61.00,'Slovenia 1.':59.00,'Bolivia 1.':59.25,'Slovakia 1.':58.00,
+  'Azerbaijan 1.':57.00,'South Africa 1.':58.27,'UAE 1.':57.49,'Costa Rica 1.':56.90,'Peru 1.':56.90,
+  'Germany 3.':63.00,'Spain 3.':58.00,'Portugal 2.':58.00,'Bulgaria 1.':57.00,'Australia 1.':57.00,
+  'Serbia 1.':55.00,'Poland 2.':54.00,'Norway 2.':54.00,'Sweden 2.':54.00,'Albania 1.':56.00,
+  'Bosnia 1.':56.00,'Kosovo 1.':56.00,'Japan 2.':56.00,'England 4.':53.00,'Ireland 1.':53.00,
+  'Kazakhstan 1.':52.39,'Nigeria 1.':52.00,'Denmark 2.':52.00,'Scotland 2.':55.00,'France 3.':61.00,
+  'Ecuador 2.':51.61,'Romania 2.':51.61,'Tunisia 1.':55.00,'Venezuela 1.':50.63,'Belgium 2.':50.43,
+  'Finland 1.':50.43,'Colombia 2.':50.43,'Czech 2.':52.00,'Northern Ireland 1.':50.00,'Armenia 1.':49.84,
+  'Montenegro 1.':49.84,'Georgia 1.':49.65,'Switzerland 2.':52.00,'Zambia 1.':48.47,'Uzbekistan 1.':48.27,
+  'Cyprus 2.':48.27,'Iceland 1.':48.08,'Italy 3.':54.00,'North Macedonia 1.':46.71,'China 1.':46.70,
+  'Turkey 2.':52.00,'Panama 1.':46.10,'Korea 2.':45.53,'Brazil 3.':45.14,'Lithuania 1.':44.35,'Luxembourg 1.':42.61,
+  'Netherlands 2.':48.00,'Malta 1.':43.96,'Moldova 1.':42.39,'Estonia 1.':42.00,'USA 2.':42.00,
+  'Latvia 1.':42.00,'Wales 1.':42.00,'Hungary 2.':42.00,'Norway 3.':42.00,'Montenegro 2.':41.80,
+  'Canada 1.':40.24,'Austria 2.':40.24,'Israel 2.':42.00,'England 7.':39.25,'Germany 4.':42.00,
+  'Portugal 3.':42.00,'Faroe Islands 1.':37.02,'Saudi 2.':37.02,'Qatar 1.':47.00,'England 5.':35.33,
+  'Andorra 1.':35.33,'England 9.':33.37,'Serbia 2.':37.00,'Brazil 4.':32.00,'Denmark 3.':31.41,
+  'Sweden 3.':31.41,'Slovenia 2.':32.00,'Slovakia 2.':32.00,'Italy 4.':32.00,'Ukraine 2.':32.00,
+  'Greece 2.':32.00,'Netherlands 3.':29.06,'Germany 5.':27.00,'Italy 5.':27.00,'Portugal 4.':27.00,
+  'USA 3.':24.55,'Scotland 3.':22.00,'Sweden 4.':22.00,'Switzerland 4.':22.00,'Czech 3.':22.00,
   'Switzerland 3.':35.00,
-  // 2026-10-27: average of this dict's own Poland 2./Korea 2./Israel 2.
-  // (46.27/43.53/38.04) — matched to the same tier per Matty's instruction.
-  'Luxembourg 1.':42.61,
+  'Denmark 4.':22.00,'Germany 6.':22.00,'England 6.':18.08,'Kazakhstan 2.':18.08,'Kyrgyzstan 1.':18.08,
+  'Malta 2.':18.08,'England 8.':17.69,'Ukraine 3.':17.00,'Serbia 3.':17.00,'Ireland 2.':12.00,
+  'England 10.':5.92,'Estonia 2.':5.00,'Ukraine 1.':62.00,
 };
 
 export const HIDDEN_LEAGUES = new Set([
@@ -394,33 +394,50 @@ export function scoreBandColor(s){
   return '#6b7280';
 }
 
-// Level bands on the 0-100 score scale — the single source for the cutoffs.
-// scoreLabel() reads it; the scatter chart draws its gridlines from it.
+// Level bands on the 0-100 score scale — the ONE single source for cutoffs, labels,
+// stars AND colour. Recalibrated against Version R (Pipeline\reviews\scoring_value_review.md
+// Part 6) — every other copy found in the §6.7 audit (ScatterChart's CHART_TIERS,
+// QuickCard's CAREER_LEAGUE_BANDS/scoreLeagueTier/scatterBands override, PlayerPager's
+// TIER_LEAGUE + its score-wheel colour, PlayerCard's two TIER_LINES arrays + inline dot
+// colour, App.js's Shortlist filter) now derives from this array instead of keeping its
+// own copy. scoreLabel()/scoreToStars()/starLabel()/scoreDotColor()/scoreLabelShort()/
+// tierLineColor() all read it below — don't add a second ladder anywhere else.
+// Stars deliberately do NOT shift for World Class — it ties Elite PL at 5.0
+// (same stars, different label/colour) rather than extending the scale, so
+// every other tier keeps its original star value unchanged. That means stars
+// alone can't distinguish World Class from Elite PL — see starLabel() below.
 export const SCORE_TIERS=[
-  {min:82,label:'Elite Premier League',short:'Elite PL'},
-  {min:78,label:'Excellent Premier League',short:'Excellent PL'},
-  {min:72,label:'Premier League Level',short:'PL Level'},
-  {min:67,label:'Very Good Championship',short:'V.Good Champ'},
-  {min:61,label:'Championship Level',short:'Championship'},
-  {min:57,label:'League One Level',short:'League One'},
-  {min:54,label:'League Two Level',short:'League Two'},
-  {min:50,label:'National League Level',short:'National League'},
-  {min:44,label:'Non-League',short:'Non-League'},
+  {min:88,label:'World Class',short:'World Class',stars:5.0,color:'#15803d'},
+  {min:81,label:'Elite Premier League',short:'Elite PL',stars:5.0,color:'#22c55e'},
+  {min:77,label:'Excellent Premier League',short:'Excellent PL',stars:4.5,color:'#4ade80'},
+  {min:72,label:'Premier League Level',short:'PL Level',stars:4.0,color:'#86efac'},
+  {min:68,label:'Strong Championship / Borderline PL',short:'Strong Champ',stars:3.5,color:'#fde047'},
+  {min:64,label:'Championship Level',short:'Championship',stars:3.0,color:'#fb923c'},
+  {min:59,label:'League One Level',short:'League One',stars:2.5,color:'#f87171'},
+  {min:55,label:'League Two Level',short:'League Two',stars:2.0,color:'#ef4444'},
+  {min:50,label:'National League Level',short:'National League',stars:1.5,color:'#94a3b8'},
+  {min:44,label:'Non-League',short:'Non-League',stars:1.0,color:'#6b7280'},
 ];
-export function scoreLabel(score){
-  const t=SCORE_TIERS.find(t=>score>=t.min);
-  return t?t.label:'Development';
+const DEVELOPMENT_TIER={min:-Infinity,label:'Development',short:'Dev',stars:0.5,color:'#4b5563'};
+function tierFor(score){
+  return SCORE_TIERS.find(t=>score>=t.min)||DEVELOPMENT_TIER;
 }
-// Red -> gold -> green dot colour on the same cutoffs — the scale PlayerCard's
-// squad chart already uses for its dots (kept in sync by hand; PlayerCard keeps its own copy).
-export const SCORE_DOT_STEPS=[
-  {min:82,color:'#22c55e'},{min:78,color:'#4ade80'},{min:72,color:'#86efac'},
-  {min:67,color:'#fde047'},{min:61,color:'#fb923c'},{min:57,color:'#f87171'},
-];
-export const SCORE_DOT_LOW='#ef4444';
+export function scoreLabel(score){
+  return tierFor(score).label;
+}
+// Dot/line colour on the same SCORE_TIERS cutoffs — single source now (this and
+// PlayerCard's squad chart used to keep two independently hand-synced copies).
 export function scoreDotColor(v){
-  const s=SCORE_DOT_STEPS.find(t=>v>=t.min);
-  return s?s.color:SCORE_DOT_LOW;
+  return tierFor(v).color;
+}
+// Kept for any older import site expecting the old array shape.
+export const SCORE_DOT_STEPS=SCORE_TIERS.map(t=>({min:t.min,color:t.color}));
+export const SCORE_DOT_LOW=DEVELOPMENT_TIER.color;
+// Generic score-tier colour for graph lines/badges/dots that don't have their own
+// deliberate palette (PlayerCard's two TIER_LINES charts keep their own distinct
+// palettes passed at the call site instead of using this).
+export function tierLineColor(score){
+  return tierFor(score).color;
 }
 
 // Team score colours (Team Index table + team scatter chart). Team scores have no
@@ -439,16 +456,9 @@ export function teamScoreColor(v){
 // the older exports still hardcode the same numbers.
 export const EXPORT_W=1920, EXPORT_H=1080;
 export function scoreLabelShort(score){
-  if(score>=82) return 'Elite PL';
-  if(score>=78) return 'Excellent PL';
-  if(score>=72) return 'PL Level';
-  if(score>=67) return 'Top Champ';
-  if(score>=61) return 'Championship';
-  if(score>=57) return 'League One';
-  if(score>=54) return 'League Two';
-  if(score>=50) return 'Non-League';
-  if(score>=44) return 'Semi-Pro';
-  return 'Dev';
+  // Was its own ladder with 3 strings already drifted from SCORE_TIERS.short
+  // ('Top Champ', and 'Non-League'/'Semi-Pro' one tier off) — now the same source.
+  return tierFor(score).short;
 }
 
 export function promotionBadge(score,league){
@@ -464,28 +474,18 @@ export function promotionBadge(score,league){
 }
 
 export function scoreToStars(score){
-  if(score>=82) return 5.0;
-  if(score>=78) return 4.5;
-  if(score>=72) return 4.0;
-  if(score>=67) return 3.5;
-  if(score>=61) return 3.0;
-  if(score>=57) return 2.5;
-  if(score>=54) return 2.0;
-  if(score>=50) return 1.5;
-  if(score>=44) return 1.0;
-  return 0.5;
+  return tierFor(score).stars;
 }
 export function starLabel(stars){
-  if(stars>=5.0) return 'Elite Premier League';
-  if(stars>=4.5) return 'Excellent Premier League';
-  if(stars>=4.0) return 'Premier League Level';
-  if(stars>=3.5) return 'Very Good Championship';
-  if(stars>=3.0) return 'Championship Level';
-  if(stars>=2.5) return 'League One Level';
-  if(stars>=2.0) return 'League Two Level';
-  if(stars>=1.5) return 'National League Level';
-  if(stars>=1.0) return 'Non-League';
-  return 'Development';
+  // World Class and Elite PL share 5.0 stars by design (see SCORE_TIERS comment),
+  // so a bare stars number can't tell them apart — on a tie this defaults to the
+  // non-World-Class tier, since over-claiming "World Class" would be the more
+  // visible mistake. Real call sites have a score on hand and should call
+  // scoreLabel(score) directly instead of round-tripping through stars.
+  const matches=SCORE_TIERS.filter(t=>stars>=t.stars);
+  if(!matches.length) return DEVELOPMENT_TIER.label;
+  const nonWorldClass=matches.find(t=>t.label!=='World Class');
+  return (nonWorldClass||matches[0]).label;
 }
 
 export function formatMV(v){

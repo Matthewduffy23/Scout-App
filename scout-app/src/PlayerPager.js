@@ -34,7 +34,7 @@ import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   MONTSERRAT_EMBED_CSS, leagueDisplayName, leagueLogo, leagueFlag, teamCrest,
 } from './cardAssets';
-import { formatMV, formatFoot, seasonXgXa, defaultSeasonLeague, seasonDetailExact, seasonTeamContext } from './constants';
+import { formatMV, formatFoot, seasonXgXa, defaultSeasonLeague, seasonDetailExact, seasonTeamContext, SCORE_TIERS, tierLineColor } from './constants';
 import { useIsMobile, deliverPng, photoUrl } from './utils';
 import {
   scoreWheel, headerInk, preloadImages, fitNameSize, pillHtml,
@@ -45,7 +45,7 @@ import {
 import { fadeHexToBG, countryToIso2 } from './CoachCard';
 import {
   careerTrajectorySvg, teamRangeBarHtml,
-  scoreTierColor, barRow,
+  barRow,
   TOKEN_TO_POS_KEY, POSITION_LABELS, METRIC_LABEL_MAP,
   POSITION_TEAM_CONTEXT_CATS, TEAM_CONTEXT_BANDS, computeEscReasons, ESC_REASON_OPTIONS,
   extractHeat, occupiedSlots, orderSlots, positionPitchSvg,
@@ -414,18 +414,19 @@ const cmToFeet = (cm) => {
 // function. Imported above and re-exported below so ManagerPager's existing
 // `import { extractHeat } from './PlayerPager'` keeps working unchanged.
 
-// Score -> the badge of the English tier that score corresponds to. The cut-offs
-// are the career chart's own (CAREER_LEAGUE_BANDS) so the badge and the chart's
-// dashed lines can't disagree.
+// Score -> the badge of the English tier that score corresponds to. Used to be
+// its own hand-typed 72/61/57/54/50 duplicate of the real tier cutoffs — now
+// genuinely derived from constants.js's SCORE_TIERS so the crest can't drift
+// from the real table.
 //
-// T5L is deliberately absent. It's a chart band meaning "top-five-league level",
-// which has no single crest to show — a player at 70 sits above the Championship
-// and below the Premier League, and this resolves him to the Championship badge:
-// the highest tier he'd certainly hold down, rather than one he might not.
-const TIER_LEAGUE = [
-  [72, 'England 1.'], [61, 'England 2.'], [57, 'England 3.'],
-  [54, 'England 4.'], [50, 'England 5.'],
-];
+// Strong-Championship/Excellent-PL/Elite-PL/World-Class tiers are deliberately
+// absent, same reasoning as before: a player above the PL-Level cutoff still
+// resolves to the England 1. crest (the highest tier he'd certainly hold down),
+// there's no separate crest for "better than PL-level."
+const TIER_CREST_BY_MIN = { 72:'England 1.', 64:'England 2.', 59:'England 3.', 55:'England 4.', 50:'England 5.' };
+const TIER_LEAGUE = SCORE_TIERS
+  .filter(t => TIER_CREST_BY_MIN[t.min])
+  .map(t => [t.min, TIER_CREST_BY_MIN[t.min]]);
 function tierLeagueKey(score) {
   const v = Number(score);
   if (isNaN(v)) return null;
@@ -1195,13 +1196,18 @@ function headerHtml(player, ctx, opts) {
       // own (scoreLeagueTier), so the badge and the dashed lines in the Career
       // panel can never disagree about what 72 means. Subtle by design — it is a
       // key to a number already on screen, not a second headline.
+      // FIX (§6.7 audit): this comment was already correct — the code wasn't.
+      // `v` here is careerScore/potentialScore (the career-tier scale), but the
+      // colour used to come from `scoreTierColor`, the unrelated 79/67/55/43/34/25
+      // role-rating scale. Now uses `tierLineColor` (constants.js SCORE_TIERS),
+      // matching what the comment always said it should.
       return all.map(([label, v, r, unclear], i) => {
         const cx = WHEEL_X + step * i + step / 2;
         const wheel = unclear
           ? unclearWheel({ cx, cy: 64, r, stroke: 8, label, ink, big: true, labelY: HDR_LABEL_Y })
           : scoreWheel({
               cx, cy: 64, r, stroke: 8,
-              value: v, label, colour: scoreTierColor(v), ink, big: true, labelY: HDR_LABEL_Y,
+              value: v, label, colour: tierLineColor(v), ink, big: true, labelY: HDR_LABEL_Y,
             });
         // No tier badge on an unclear score — the whole point is that we aren't
         // claiming a level for it.

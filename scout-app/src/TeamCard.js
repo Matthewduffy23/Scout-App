@@ -4,7 +4,7 @@
 // tabs, individual stats behind each category score, same pattern as PlayerCard.js). Added
 // League Rank (Points/Expected Points) columns to Season History.
 import React, { useRef, useEffect, useMemo, useState } from 'react';
-import { scoreBandColor, scoreLabel, divColor, scoreToStars, starLabel } from './constants';
+import { scoreBandColor, scoreLabel, divColor, scoreToStars } from './constants';
 import { useIsMobile } from './utils';
 import { buildTeamSeasonMetrics, teamSeasonMetricsFor, signed } from './teamSeasonMetrics';
 import TeamSimilarCalc from './TeamSimilarCalc';
@@ -201,7 +201,7 @@ export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onO
               <div style={{ padding: '3px 10px', borderRadius: 6, background: scoreBandColor(activeTeam.completeScore), color: '#fff', fontSize: 14, fontWeight: 900 }}>{activeTeam.completeScore != null ? activeTeam.completeScore.toFixed(1) : '—'}</div>
               {activeTeam.completeScore != null && <Stars score={activeTeam.completeScore} size={13} />}
             </div>
-            {activeTeam.completeScore != null && <div style={{ fontSize: 10, color: scoreBandColor(activeTeam.completeScore), fontWeight: 600, marginBottom: 3 }}>{starLabel(scoreToStars(activeTeam.completeScore))}</div>}
+            {activeTeam.completeScore != null && <div style={{ fontSize: 10, color: scoreBandColor(activeTeam.completeScore), fontWeight: 600, marginBottom: 3 }}>{scoreLabel(activeTeam.completeScore)}</div>}
             <div style={{ fontSize: 11, color: '#64748b', marginBottom: 8 }}>{activeTeam.league} · {activeTeam.season}{activeTeam.pointsRank != null && activeTeam.leagueSize != null && ` · ${activeTeam.pointsRank}${activeTeam.pointsRank === 1 ? 'st' : activeTeam.pointsRank === 2 ? 'nd' : activeTeam.pointsRank === 3 ? 'rd' : 'th'} of ${activeTeam.leagueSize}`}</div>
             <div style={{ display: 'flex', gap: 5, alignItems: 'center', overflowX: 'auto', overflowY: 'hidden', paddingBottom: 2, scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
               {activeTeam.style && <Tag label={activeTeam.style} bg={styleColor(activeTeam.style).bg} color={styleColor(activeTeam.style).color} />}

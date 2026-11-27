@@ -675,12 +675,16 @@ export default function App(){
         if(internationalOnly&&isDomestic) return false;
       }
       if(showShortlist&&tierFilters.size>0){
+        // Score cutoffs remapped to Version R's SCORE_TIERS boundaries (72/64/59 —
+        // was 68/62/65/60, the old table's own ad hoc numbers). A real behavior
+        // change, not just a relabel: which players match each bucket shifts.
+        // xValue side-conditions on L1/L2 are unrelated to score bands, unchanged.
         const matchesTier=[...tierFilters].some(t=>{
           if(ds==null) return false;
-          if(t==='PL') return ds>=68;
-          if(t==='Champ') return ds>=62&&ds<68;
-          if(t==='L1') return ds<65&&(p.xValue||0)<2000000&&(p.xValue||0)>0;
-          if(t==='L2') return ds<60&&(p.xValue||0)<900000&&(p.xValue||0)>0;
+          if(t==='PL') return ds>=72;
+          if(t==='Champ') return ds>=64&&ds<72;
+          if(t==='L1') return ds<64&&(p.xValue||0)<2000000&&(p.xValue||0)>0;
+          if(t==='L2') return ds<59&&(p.xValue||0)<900000&&(p.xValue||0)>0;
           return false;
         });
         if(!matchesTier) return false;
@@ -1279,7 +1283,7 @@ export default function App(){
                 </label>
                 <div style={{fontSize:10,color:'#94a3b8',marginTop:6,marginBottom:3}}>TIER (by score & xValue — select multiple)</div>
                 <div style={{display:'flex',flexWrap:'wrap',gap:4}}>
-                  {[['PL','68+ score'],['Champ','62–68 score'],['L1','u65 score, u£2m xValue'],['L2','u60 score, u£900k xValue']].map(([key,label])=>{
+                  {[['PL','72+ score'],['Champ','64–72 score'],['L1','u64 score, u£2m xValue'],['L2','u59 score, u£900k xValue']].map(([key,label])=>{
                     const active=tierFilters.has(key);
                     return (
                       <button key={key} title={label} onClick={()=>{

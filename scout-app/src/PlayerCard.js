@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { YOUTH_LEAGUES, scoreBandColor, formatMV, formatFoot, ROLE_KEY_LABELS, divColor, LEAGUE_STRENGTHS, scoreLabel, scoreToStars, starLabel, POSITION_ATTRIBUTES, playerHasAttribute, GBE_LEAGUE_BANDS, CURRENT_SEASON, latestSeasonDetail, POS_COLORS, metricLabel } from './constants';
+import { YOUTH_LEAGUES, scoreBandColor, formatMV, formatFoot, ROLE_KEY_LABELS, divColor, LEAGUE_STRENGTHS, scoreLabel, scoreToStars, POSITION_ATTRIBUTES, playerHasAttribute, GBE_LEAGUE_BANDS, CURRENT_SEASON, latestSeasonDetail, POS_COLORS, metricLabel, SCORE_TIERS, tierLineColor } from './constants';
 
 const APP_ROLES = {
   GK:  ['Shot Stopper GK','Ball Playing GK','Sweeper GK'],
@@ -168,7 +168,7 @@ function ScoreCard({label,score,league,sub,showStars=true}) {
       {showStars&&typeof score==='number'&&(
         <div style={{display:'flex',flexDirection:'column',alignItems:'center',gap:2,marginTop:5}}>
           <Stars score={score} size={12}/>
-          <div style={{fontSize:8,color:'#64748b',textAlign:'center'}}>{starLabel(scoreToStars(score))}</div>
+          <div style={{fontSize:8,color:'#64748b',textAlign:'center'}}>{lbl}</div>
         </div>
       )}
       {sub&&<div style={{fontSize:9,color:'#475569',marginTop:3}}>{sub}</div>}
@@ -502,13 +502,13 @@ function CareerTab({ player, players }) {
       ctx.beginPath(); ctx.moveTo(pad.l, separatorY); ctx.lineTo(pad.l + pw, separatorY); ctx.stroke();
     }
 
-    // Tier lines
-    const TIER_LINES = [
-      {score:82,label:'Elite PL',color:'#3b7de8'},{score:78,label:'Excellent PL',color:'#60a5fa'},
-      {score:72,label:'PL Level',color:'#22c55e'},{score:67,label:'V.Good Champ',color:'#a3e635'},
-      {score:61,label:'Championship',color:'#f59e0b'},{score:57,label:'League One',color:'#fb923c'},
-      {score:54,label:'League Two',color:'#94a3b8'},
-    ];
+    // Tier lines — same blue->green->orange->grey palette as before, now sourced
+    // from SCORE_TIERS (top 8 tiers, same scope as before: stops above National
+    // League, same as the original always did) instead of a hand-typed copy.
+    const TIER_PALETTE_CAREER = {88:'#1d4ed8',81:'#3b7de8',77:'#60a5fa',72:'#22c55e',68:'#a3e635',64:'#f59e0b',59:'#fb923c',55:'#94a3b8'};
+    const TIER_LINES = SCORE_TIERS
+      .filter(t => TIER_PALETTE_CAREER[t.min])
+      .map(t => ({ score:t.min, label:t.short, color:TIER_PALETTE_CAREER[t.min] }));
     ctx.save(); ctx.beginPath(); ctx.rect(pad.l, pad.t, pw, ph); ctx.clip();
     TIER_LINES.forEach(t => {
       if (t.score <= minS || t.score >= maxS) return;
@@ -685,10 +685,10 @@ function CareerTab({ player, players }) {
     const xS=a=>pad.l+((a-minA)/(maxA-minA))*pw;
     const yS=v=>pad.t+ph-((v-minS)/(maxS-minS||1))*ph;
 
-    const scoreColor=v=>{
-      if(v>=82) return '#22c55e'; if(v>=78) return '#4ade80'; if(v>=72) return '#86efac';
-      if(v>=67) return '#fde047'; if(v>=61) return '#fb923c'; if(v>=57) return '#f87171'; return '#ef4444';
-    };
+    // Used to be a literal unimported duplicate of constants.js's SCORE_DOT_STEPS —
+    // exactly the hand-sync drift that file's own comment warned about. Single
+    // source now.
+    const scoreColor=v=>tierLineColor(v);
 
     ctx.fillStyle='#060b14'; ctx.fillRect(0,0,W,H);
     ctx.fillStyle='#07101e'; ctx.fillRect(pad.l,pad.t,pw,ph);
@@ -705,13 +705,12 @@ function CareerTab({ player, players }) {
       ctx.beginPath(); ctx.moveTo(pad.l,separatorY); ctx.lineTo(pad.l+pw,separatorY); ctx.stroke();
     }
 
-    // Tier lines
-    const TIER_LINES=[
-      {score:82,label:'Elite PL',color:'#22c55e'},{score:78,label:'Excellent PL',color:'#4ade80'},
-      {score:72,label:'PL Level',color:'#86efac'},{score:67,label:'V.Good Champ',color:'#fde047'},
-      {score:61,label:'Championship',color:'#fb923c'},{score:57,label:'League One',color:'#f87171'},
-      {score:54,label:'League Two',color:'#ef4444'},
-    ];
+    // Tier lines — this palette happens to already equal SCORE_TIERS' own colour
+    // per tier (both are the green->yellow->red SCORE_DOT_STEPS progression), so
+    // this reads straight from the one table now instead of a hand-typed copy.
+    const TIER_LINES=SCORE_TIERS
+      .filter(t=>t.min>=55)
+      .map(t=>({score:t.min,label:t.short,color:t.color}));
     ctx.save(); ctx.beginPath(); ctx.rect(pad.l,pad.t,pw,ph); ctx.clip();
     TIER_LINES.forEach(t=>{
       if(t.score<=minS||t.score>=maxS) return;

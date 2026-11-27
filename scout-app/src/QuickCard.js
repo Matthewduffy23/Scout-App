@@ -1,6 +1,6 @@
 // QuickCard v69 - Heat-style pitch option (Player Pager pitch + heatmap upload); Team Context follows selected season.
 import React, { useState, useMemo } from 'react';
-import { scoreLabel, formatFoot, formatMV, GBE_LEAGUE_BANDS, METRIC_DISPLAY, seasonXgXa, defaultSeasonLeague, seasonDetailExact, CURRENT_SEASON, seasonBucketMatch, hasMetrics, leagueShortCode, seasonTeamContext } from './constants';
+import { scoreLabel, formatFoot, formatMV, GBE_LEAGUE_BANDS, METRIC_DISPLAY, seasonXgXa, defaultSeasonLeague, seasonDetailExact, CURRENT_SEASON, seasonBucketMatch, hasMetrics, leagueShortCode, seasonTeamContext, SCORE_TIERS } from './constants';
 import { useIsMobile, deliverPng } from './utils';
 
 // Player photo naming lives in photoName.js — a character-for-character port of
@@ -782,16 +782,18 @@ function seasonEndYearQC(sn) {
   return y ? Number(y[1]) : null;
 }
 
-// The career chart's tier lines, lifted to module scope so anything else that
-// wants to say "this score is Championship level" uses the identical cut-offs.
-// A second copy of these numbers elsewhere would drift the first time one moved.
-export const CAREER_LEAGUE_BANDS = [
-  ['PL', 72], ['T5L', 68], ['Champ', 61], ['L1', 57], ['L2', 54], ['NL', 50],
-];
-export const CAREER_BAND_NAMES = {
-  PL: 'Premier League', T5L: 'Top 5 League', Champ: 'Championship',
-  L1: 'League One', L2: 'League Two', NL: 'National League',
-};
+// Used to be its own hardcoded 72/68/61/57/54/50 ladder, numerically close to but
+// never actually read from constants.js's SCORE_TIERS (its own header comment
+// claimed it was "the" shared source — it wasn't). Now genuinely derived from it —
+// a short graph-label key per tier (min:44 Non-League excluded, same as before;
+// 'BNL' fallback below 50 unchanged) — so this can't drift from the real table again.
+const TIER_KEY_BY_MIN = { 88:'WC', 81:'Elite', 77:'ExcPL', 72:'PL', 68:'T5L', 64:'Champ', 59:'L1', 55:'L2', 50:'NL' };
+export const CAREER_LEAGUE_BANDS = SCORE_TIERS
+  .filter(t => TIER_KEY_BY_MIN[t.min])
+  .map(t => [TIER_KEY_BY_MIN[t.min], t.min]);
+export const CAREER_BAND_NAMES = SCORE_TIERS
+  .filter(t => TIER_KEY_BY_MIN[t.min])
+  .reduce((acc, t) => ({ ...acc, [TIER_KEY_BY_MIN[t.min]]: t.label }), {});
 export function scoreLeagueTier(score) {
   const v = Number(score);
   if (isNaN(v)) return null;
@@ -879,17 +881,15 @@ export function careerTrajectorySvg(player, w = 420, h = 284, showForecast = fal
   const hasForecast = showForecast && player.potentialScore != null;
   const peakAge = hasForecast ? (player.estPeakAge && player.estPeakAge > last.age ? player.estPeakAge : last.age + 2) : null;
 
-  // League score bands — thresholds match constants.js's scoreLabel() tiers.
-  // NOTE: assumed "L2" for the fifth band (League Two) since that's the tier
-  // constants.js actually defines between League One and National League —
-  // flag if "Ligue 1" was meant literally, that's a different scale entirely.
-  // Quick Card (scatterBands): lines match the scatter chart — the 61 line is "L1-CH"
-  // and Championship sits at 63. Display only; CAREER_LEAGUE_BANDS / scoreLeagueTier
-  // are unchanged, so the Pager's graph keeps matching its level badge.
-  const LEAGUE_BANDS = !scatterBands ? CAREER_LEAGUE_BANDS : [
-    ...CAREER_LEAGUE_BANDS.filter(([, v]) => v > 63), ['Champ', 63], ['L1-CH', 61],
-    ...CAREER_LEAGUE_BANDS.filter(([, v]) => v < 61),
-  ];
+  // League score bands — now genuinely constants.js's SCORE_TIERS (via
+  // CAREER_LEAGUE_BANDS above), not a hand-typed approximation of it.
+  // `scatterBands` used to splice in a 63/61 override to match ScatterChart's
+  // old display-only split — Version R's table already has real tiers at 64
+  // and 68 (a 4-point gap, not the old 6-point 61-67 gap that override existed
+  // to fill), so there's nothing left to override. Parameter kept for call-site
+  // compatibility; it's now a no-op so this graph's line and its own badge
+  // (scoreLeagueTier) can never show two different Championship cutoffs again.
+  const LEAGUE_BANDS = CAREER_LEAGUE_BANDS;
   // Quality-tier bands — used INSTEAD of LEAGUE_BANDS when in best-role mode.
   // Role scores aren't calibrated against league-tier thresholds the same way
   // cumulative career scores are, so PL/Champ/L1 labels would be a category

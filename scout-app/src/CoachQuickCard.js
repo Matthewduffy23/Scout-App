@@ -30,6 +30,7 @@
 // functional helpers imported below.
 import { computeCoachMetricGroups } from './coachMetrics';
 import { deliverPng } from './utils';
+import { SCORE_TIERS } from './constants';
 // TeamReport owns the league table — same columns, same row chrome, same highlight of
 // the subject's row — so the quick card imports it rather than drawing a second one.
 // This closes a cycle (TeamReport imports computeCoachScore from here), which is safe
@@ -371,7 +372,13 @@ export function careerChartSvg(points, w = 404, h = 284, mode = 'score') {
   const small = points.length === 1;
   const pad = { t: 18, r: 16, b: 26, l: 16 };
   const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
-  const LEAGUE_BANDS = [['PL',72],['T5L',68],['Champ',61],['L1',57],['L2',54],['NL',50]];
+  // Was its own 5th hand-typed copy of the career-tier ladder (not in the §6.7
+  // audit's original 13 — found while verifying this change) — same fix, derived
+  // from constants.js's SCORE_TIERS now instead of a literal duplicate.
+  const BAND_KEY_BY_MIN = { 72:'PL', 68:'T5L', 64:'Champ', 59:'L1', 55:'L2', 50:'NL' };
+  const LEAGUE_BANDS = SCORE_TIERS
+    .filter(t => BAND_KEY_BY_MIN[t.min])
+    .map(t => [BAND_KEY_BY_MIN[t.min], t.min]);
   const scores = points.map(p => p.sc);
   const minS = Math.min(...scores) - 4, maxS = Math.max(...scores) + 4;
   const bands = LEAGUE_BANDS.filter(([,v]) => v >= minS && v <= maxS);
