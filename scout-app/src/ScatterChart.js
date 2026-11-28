@@ -1054,7 +1054,8 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
   metricLabel = 'Per-90 value', colorModes, colorOf: colorOfMode, legendBase, scoreQuad, targetTiers, groups = [], leagueOf,
   noun = 'player', openLabel = 'Open profile', onSelect, onClose, contextLabel, defaultMedianOn = true, defaultSample = 50, archetypeSeasonLabel,
   axesSeasonLabel, showAxesModeToggle, axesMode, setAxesMode, showArchetypeDetailToggle, archetypeDetail, setArchetypeDetail, genericSeasonLabel,
-  showLeaning, setShowLeaning, shortSubtitle = false, badgeOf = null, indexMode = false, customMetricsKey = CUSTOM_DEFAULT_KEY, badgeLabel = 'Badges', badgeNote = null }) {
+  showLeaning, setShowLeaning, shortSubtitle = false, badgeOf = null, indexMode = false, customMetricsKey = CUSTOM_DEFAULT_KEY, badgeLabel = 'Badges', badgeNote = null,
+  selectOnClick = false }) {
   // searchPool: an unfiltered roster to search for the "ignores filters" add — falls
   // back to items (no override) when the caller doesn't have one (e.g. Team Index).
   const pool = searchPool && searchPool.length ? searchPool : items;
@@ -1507,7 +1508,7 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
   const onClick = e => {
     const h = hitTest(e);
     if (h && (e.shiftKey || e.ctrlKey || e.metaKey)) toggleHighlight(h.d.id);
-    else setHighlightIds(h ? [h.d.id] : []);
+    else { setHighlightIds(h ? [h.d.id] : []); if (h && selectOnClick && onSelect) onSelect(h.d.p); }
   };
   const onDoubleClick = e => { const h = hitTest(e); if (h && onSelect) onSelect(h.d.p); };
 
@@ -1544,7 +1545,7 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
     }
     return out;
   }, [items, query, nameOf]);
-  const pick = p => { setExcluded(prev => { if (!prev.has(idOf(p))) return prev; const s = new Set(prev); s.delete(idOf(p)); return s; }); addHighlight(idOf(p)); setQuery(''); };
+  const pick = p => { setExcluded(prev => { if (!prev.has(idOf(p))) return prev; const s = new Set(prev); s.delete(idOf(p)); return s; }); addHighlight(idOf(p)); setQuery(''); if (selectOnClick && onSelect) onSelect(p); };
   // Same search, but against the unfiltered pool — finds a player the app's own
   // filters (minutes, age, position, ...) would otherwise hide entirely.
   const matchesForce = useMemo(() => {

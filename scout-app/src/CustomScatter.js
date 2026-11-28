@@ -1,8 +1,13 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import Papa from 'papaparse';
-import { ScatterView } from './ScatterChart';
-import { TEAM_FOTMOB_MAP, CREST_BASE, teamCrest } from './cardAssets';
+import { ScatterView, percentilePool } from './ScatterChart';
+import { TEAM_FOTMOB_MAP, CREST_BASE, teamCrest, leagueLogo } from './cardAssets';
 import { matchTeamName, readBadgeFixes, writeBadgeFixes, fixKey, foldName } from './teamNameMatch';
+import { leagueToBand, leagueToRegion, PRESET_LEAGUES } from './constants';
+import { radarRowsSvg, radarColor, preloadImages } from './TeamReport';
+import { ensureMontserratEmbedded, MONTSERRAT_EMBED_CSS } from './CoachCard';
+import { esc } from './TeamSimilarCalc';
+import { deliverPng, Photo, photoUrl } from './utils';
 
 // Custom Scatter: upload any CSV (one label column + any number of numeric
 // columns) and plot it with the same engine as the real scatter charts —
@@ -12,8 +17,131 @@ import { matchTeamName, readBadgeFixes, writeBadgeFixes, fixKey, foldName } from
 // data, is saved, or persists between visits — it's in-memory React state
 // for the life of this tab only.
 
-const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10MB — generous for a CSV of teams, protects the tab from hanging on something huge
+const MAX_FILE_BYTES = 30 * 1024 * 1024; // 30MB — comfortably covers a 50k-row physical-data export
 const MIN_COERCE_RATE = 0.6; // a column counts as numeric if most non-blank cells coerce
+
+// Bounded cost: matchTeamName's fallback passes scan every known club (~3,400) per
+// name — fine for a short list of team names, but a physical-data upload can have
+// tens of thousands of unique Player names, and running that scan for every one of
+// them would lock up the tab. Past this many unique labels, only the cheap exact/
+// alias/normalised checks run (see teamNameMatch.js's `skipFuzzy`).
+const MAX_NAMES_FOR_FUZZY_MATCH = 3000;
+
+// Recognised filter/breakdown columns — matched case-insensitively, with the
+// aliases a Sofascore-style export may use. A filter whose column isn't present
+// in the uploaded CSV just doesn't render (see `filterCols` below).
+const FILTER_FIELD_DEFS = [
+  { id: 'season', names: ['season'] },
+  { id: 'league', names: ['league'] },
+  { id: 'team', names: ['team'] },
+  { id: 'posGroup', names: ['position group', 'pos group', 'positiongroup'] },
+  { id: 'position', names: ['position'] },
+  { id: 'age', names: ['age'] },
+  { id: 'minutes', names: ['minutes', 'minutes played'] },
+  { id: 'wyLeague', names: ['wyscout league'] },
+  { id: 'wyPlayer', names: ['wyscout player'] },
+  { id: 'wyTeam', names: ['wyscout team'] },
+];
+const POSITION_GROUPS = ['GK', 'CB', 'FB', 'CM', 'ATT', 'CF'];
+const DEFAULT_MIN_MINUTES = 450;
+const LEAGUE_BANDS = [1, 2, 3, 4, 5, 6];
+const LEAGUE_REGIONS = ['Europe', 'South America', 'North America', 'Africa', 'Asia'];
+// leagueToBand/leagueToRegion (constants.js) key off the Wyscout "Country N." naming
+// (trailing period) — the CSV's own Wyscout league column arrives without one
+// ("England 2", not "England 2."), so it's normalised before either lookup.
+const normWyLeague = l => { const t = String(l || '').trim(); return t && !t.endsWith('.') ? `${t}.` : t; };
+
+// Player breakdown panel: every numeric physical metric it shows a percentile bar
+// for, in display order. Matched case-insensitively against the uploaded CSV's
+// numeric columns — any not present are just skipped.
+const BREAKDOWN_METRICS = ['Distance km p90', 'Running m p90', 'HSR m p90', 'Sprint m p90',
+  'High intensity m p90', 'High intensity %', 'Sprints p90', 'Top speed kmh'];
+// Plain-English display name for each physical metric — used for both the radar
+// spokes and the percentile bars below them, keyed by the lowercased CSV column
+// name. Everything here except Top speed/High intensity % is a per-90 figure
+// (see NO_PER90_NOTE), which the panel/export note under the radar explains.
+const PHYSICAL_METRIC_LABEL = {
+  'distance km p90': 'Distance covered', 'running m p90': 'Running distance', 'hsr m p90': 'High-speed running',
+  'sprint m p90': 'Sprint distance', 'high intensity m p90': 'High-intensity distance', 'high intensity %': 'High intensity %',
+  'sprints p90': 'Sprints', 'top speed kmh': 'Top speed',
+};
+const NO_PER90_NOTE = new Set(['high intensity %', 'top speed kmh']);
+
+// ── Athletic grade ───────────────────────────────────────────────────────────
+// Position-weighted average of the player's percentiles against their cohort.
+// 'High intensity m p90' is deliberately excluded — it's HSR + Sprint, so
+// weighting it too would double-count both. Edit the weights here only; every
+// caller (panel, radar export, scatter field) reads this one table.
+const ATHLETIC_GRADE_METRIC_NAMES = ['Sprints p90', 'Sprint m p90', 'HSR m p90', 'Top speed kmh', 'High intensity %', 'Distance km p90', 'Running m p90'];
+const ATHLETIC_GRADE_MIN_MINUTES = 400; // minimum to be graded (and to join the ranking cohort) at all
+const ATHLETIC_GRADE_LOW_MINUTES = 900; // below this, still graded but flagged "Low minutes" in the badge
+const ATHLETIC_GRADE_WEIGHTS = {
+  default: { 'Sprints p90': 20, 'Sprint m p90': 15, 'HSR m p90': 20, 'Top speed kmh': 20, 'High intensity %': 10, 'Distance km p90': 10, 'Running m p90': 5 },
+  CB:      { 'Sprints p90': 20, 'Sprint m p90': 15, 'HSR m p90': 15, 'Top speed kmh': 25, 'High intensity %': 10, 'Distance km p90': 10, 'Running m p90': 5 },
+  FB:      { 'Sprints p90': 20, 'Sprint m p90': 20, 'HSR m p90': 20, 'Top speed kmh': 15, 'High intensity %': 10, 'Distance km p90': 10, 'Running m p90': 5 },
+  CM:      { 'Sprints p90': 15, 'Sprint m p90': 10, 'HSR m p90': 20, 'Top speed kmh': 10, 'High intensity %': 10, 'Distance km p90': 20, 'Running m p90': 15 },
+  ATT:     { 'Sprints p90': 20, 'Sprint m p90': 20, 'HSR m p90': 15, 'Top speed kmh': 20, 'High intensity %': 15, 'Distance km p90': 5, 'Running m p90': 5 },
+  CF:      { 'Sprints p90': 20, 'Sprint m p90': 20, 'HSR m p90': 15, 'Top speed kmh': 25, 'High intensity %': 10, 'Distance km p90': 5, 'Running m p90': 5 },
+};
+// A physical percentile within the player's own cohort, not a level rating — its
+// labels are a plain spread, not the player-score tiers shown elsewhere in the app.
+// Colour comes from radarColor (TeamReport.js) — the same red-orange-yellow-green
+// ramp the radar wedges/value pills/percentile bars use, so one value is always
+// one colour everywhere on this card.
+function athleticGradeLabel(v) {
+  if (v >= 90) return 'Elite';
+  if (v >= 75) return 'Strong';
+  if (v >= 50) return 'Above average';
+  if (v >= 25) return 'Below average';
+  return 'Low';
+}
+
+// Raw weighted average of the player's percentiles (metricPP) — no GK/minutes
+// gating here, since this also runs for every OTHER member of the ranking cohort
+// while building it (see athleticGradeOf below). `weightCols` is
+// ATHLETIC_GRADE_METRIC_NAMES resolved to this upload's actual column keys (same
+// order); `metricPP` is any percentilePool instance (the panel's own cohort, or
+// the scatter-wide one) — both expose the same `.make(key, valOf, flip)` call.
+function athleticCompositeOf(p, metricPP, weightCols) {
+  if (!metricPP || !weightCols) return null;
+  const table = ATHLETIC_GRADE_WEIGHTS[p.__posGroup] || ATHLETIC_GRADE_WEIGHTS.default;
+  let sum = 0, totalW = 0;
+  for (let i = 0; i < ATHLETIC_GRADE_METRIC_NAMES.length; i++) {
+    const key = weightCols[i], w = table[ATHLETIC_GRADE_METRIC_NAMES[i]] || 0;
+    const pct = metricPP.make(key, q => q[key], false)(p);
+    if (pct == null) return null;
+    sum += pct * w; totalW += w;
+  }
+  return totalW > 0 ? sum / totalW : null;
+}
+// GKs never get a grade (their physical demands don't match these weights), and
+// a grade needs a real sample — ATHLETIC_GRADE_MIN_MINUTES raw minutes,
+// independent of the page's own (lower default) Minimum minutes filter. A
+// weighted average of percentiles compresses towards 50, so the composite above
+// is itself re-ranked as a percentile within rankPP — the same cohort (Position
+// group + League/All + Season), but restricted to other qualifying, non-GK rows,
+// so the final grade spans a true spread instead of bunching in the middle.
+// Scaled 0-99 and rounded, like every other score in the app, rather than left
+// as a 0-100 float. Callers separately flag anyone under ATHLETIC_GRADE_LOW_MINUTES
+// as "Low minutes" (still graded, just a smaller/less reliable sample).
+function athleticGradeOf(p, metricPP, rankPP, weightCols) {
+  if (!metricPP || !rankPP || !weightCols || p.__posGroup === 'GK') return null;
+  if (p.__minutes == null || p.__minutes < ATHLETIC_GRADE_MIN_MINUTES) return null;
+  if (athleticCompositeOf(p, metricPP, weightCols) == null) return null;
+  const pctRank = rankPP.make('__athleticComposite', q => athleticCompositeOf(q, metricPP, weightCols), false)(p);
+  return pctRank == null ? null : Math.round(pctRank * 99 / 100);
+}
+
+const normHeader = s => String(s || '').trim().toLowerCase();
+function findHeader(headers, names) {
+  for (const h of headers) if (names.includes(normHeader(h))) return h;
+  return null;
+}
+// "England / Championship" -> "Championship" (cohort-size text reads better without the country).
+const leagueShort = l => (l && l.includes('/') ? l.split('/').pop().trim() : l);
+// radarColor returns "rgb(r,g,b)" — this gives the Athletic grade badge a tinted
+// background/border in that exact colour without a second colour system.
+const toRgba = (rgbStr, a) => rgbStr.replace('rgb(', 'rgba(').replace(/\)$/, `,${a})`);
 
 // "31.25%" -> 31.25, "1,234.5" -> 1234.5, "" / "N/A" / "-" -> null
 function coerceNum(raw) {
@@ -45,7 +173,10 @@ function classifyColumns(headers, rows) {
 }
 
 function parseCsvText(text) {
-  const res = Papa.parse(text, { header: true, skipEmptyLines: true });
+  // Strip a leading UTF-8 BOM — otherwise it rides along on the first header's
+  // name (e.g. "﻿Player") and that column fails every match against it.
+  const clean = text.charCodeAt(0) === 0xFEFF ? text.slice(1) : text;
+  const res = Papa.parse(clean, { header: true, skipEmptyLines: true });
   if (res.errors && res.errors.length && (!res.data || !res.data.length)) {
     throw new Error(res.errors[0].message || 'Could not parse this file as CSV.');
   }
@@ -61,14 +192,31 @@ function parseCsvText(text) {
     throw new Error(`Found ${numericCols.length} numeric column${numericCols.length === 1 ? '' : 's'} — need at least 2 to plot a scatter. Columns seen: ${headers.join(', ')}`);
   }
 
+  // Filter/breakdown columns (Season, League, Team, Position group, Age, Minutes):
+  // resolved once here, by name, independently of the generic numeric/label
+  // classification above — Age and Minutes are numeric axes too, but also need a
+  // fixed key filters can read regardless of what the CSV happened to call them.
+  const filterCols = {};
+  for (const def of FILTER_FIELD_DEFS) filterCols[def.id] = findHeader(headers, def.names);
+
   const items = rawRows.map((row, i) => {
     const label = labelCol ? String(row[labelCol.key] ?? '').trim() || `Row ${i + 1}` : `Row ${i + 1}`;
     const p = { __id: `${label}__${i}`, __label: label };
     for (const c of numericCols) p[c.key] = coerceNum(row[c.key]);
+    p.__season = filterCols.season ? String(row[filterCols.season] ?? '').trim() : null;
+    p.__league = filterCols.league ? String(row[filterCols.league] ?? '').trim() : null;
+    p.__team = filterCols.team ? String(row[filterCols.team] ?? '').trim() : null;
+    p.__posGroup = filterCols.posGroup ? String(row[filterCols.posGroup] ?? '').trim() : null;
+    p.__position = filterCols.position ? String(row[filterCols.position] ?? '').trim() : null;
+    p.__age = filterCols.age ? coerceNum(row[filterCols.age]) : null;
+    p.__minutes = filterCols.minutes ? coerceNum(row[filterCols.minutes]) : null;
+    p.__wyLeague = filterCols.wyLeague ? String(row[filterCols.wyLeague] ?? '').trim() : null;
+    p.__wyPlayer = filterCols.wyPlayer ? String(row[filterCols.wyPlayer] ?? '').trim() : null;
+    p.__wyTeam = filterCols.wyTeam ? String(row[filterCols.wyTeam] ?? '').trim() : null;
     return p;
   });
 
-  return { items, numericCols, labelCol, rowCount: items.length };
+  return { items, numericCols, labelCol, rowCount: items.length, filterCols };
 }
 
 // Show badges only when the label column looks like club names.
@@ -123,6 +271,82 @@ const customName = p => p.__label;
 const customSub = () => '';
 const customTip = () => [];
 
+// Searchable multi-select dropdown for the League/Team filters — no existing
+// component in the app does a generic multi-pick list, so this is new, but kept
+// small and styled off the same `sel`/`btn` look the rest of the page uses.
+function FilterMultiSelect({ label, options, selected, onChange, btn }) {
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const fq = q.trim().toLowerCase();
+  const shown = fq ? options.filter(o => o.toLowerCase().includes(fq)) : options;
+  const toggle = o => { const s = new Set(selected); s.has(o) ? s.delete(o) : s.add(o); onChange(s); };
+  return (
+    <div style={{ position:'relative' }}>
+      <button type="button" style={{ ...btn, ...(selected.size ? { borderColor:'#3b7de8', color:'#93c5fd' } : {}) }} onClick={() => setOpen(v => !v)}>
+        {label}{selected.size ? ` (${selected.size})` : ''} ▾
+      </button>
+      {open && (
+        <div style={{ position:'absolute', zIndex:30, top:'100%', left:0, marginTop:3, width:230, background:'#0d1220', border:'1px solid #1e2d45', borderRadius:6, boxShadow:'0 6px 20px rgba(0,0,0,.5)' }}>
+          <div style={{ padding:6 }}>
+            <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder={`Search ${label.toLowerCase()}…`}
+              style={{ width:'100%', background:'#0a0f1a', border:'1px solid #1e2d45', borderRadius:4, color:'#e2e8f4', padding:'4px 6px', fontSize:11, outline:'none', boxSizing:'border-box' }}/>
+          </div>
+          <div style={{ maxHeight:220, overflowY:'auto' }}>
+            {shown.length ? shown.map(o => (
+              <label key={o} style={{ display:'flex', alignItems:'center', gap:6, padding:'4px 8px', fontSize:11, color:'#e2e8f4', cursor:'pointer' }}>
+                <input type="checkbox" checked={selected.has(o)} onChange={() => toggle(o)}/>
+                <span style={{ overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{o}</span>
+              </label>
+            )) : <div style={{ padding:'6px 9px', fontSize:10.5, color:'#64748b' }}>No match.</div>}
+          </div>
+          <div style={{ borderTop:'1px solid #1e2d45', padding:6, display:'flex', justifyContent:'space-between' }}>
+            <button type="button" disabled={!selected.size} onClick={() => onChange(new Set())}
+              style={{ background:'none', border:'none', color:'#f87171', fontSize:10.5, cursor:'pointer', opacity: selected.size ? 1 : 0.4 }}>Clear</button>
+            <button type="button" onClick={() => setOpen(false)} style={{ background:'none', border:'none', color:'#93c5fd', fontSize:10.5, cursor:'pointer' }}>Done</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Same visual shape as the shared percentile Bar (TeamCard.js/PlayerCard.js —
+// label left, track, number, raw value), but coloured with radarColor so a given
+// percentile always reads as the same colour as its radar wedge/value pill/grade
+// badge on this card — the shared Bar is wired to the app's other colour scale
+// (divColor) and can't be recoloured, so this is its own small component instead
+// of a prop it doesn't have.
+function PctBar({ label, pct, val }) {
+  const v = Math.round(pct || 0), col = radarColor(v);
+  return (
+    <div style={{ display:'flex', alignItems:'center', gap:8, minHeight:20 }}>
+      <div style={{ width:138, fontSize:11, color:'#cbd5e1', textAlign:'right', flexShrink:0 }}>{label}</div>
+      <div style={{ flex:1, background:'#0c1120', borderRadius:3, height:7, position:'relative' }}>
+        <div style={{ width:`${v}%`, height:'100%', borderRadius:3, background:col, transition:'width 0.4s' }}/>
+        <div style={{ position:'absolute', left:'50%', top:-1, width:1, height:9, background:'#1e2d45' }}/>
+      </div>
+      <div style={{ width:26, fontSize:11, fontWeight:800, color:col, textAlign:'right', flexShrink:0 }}>{v}</div>
+      {val != null && <div style={{ width:50, fontSize:8, color:'#475569', textAlign:'right', flexShrink:0 }}>{val}</div>}
+    </div>
+  );
+}
+
+// Prominent header badge — same radarColor scale as the wedges/bars, so a given
+// Athletic grade always reads as the same colour everywhere on the card.
+// `lowMinutes`: the player cleared ATHLETIC_GRADE_MIN_MINUTES but not the fuller
+// ATHLETIC_GRADE_LOW_MINUTES sample — still graded, just flagged as a smaller one.
+function GradeBadge({ grade, lowMinutes }) {
+  const col = grade != null ? radarColor(grade) : '#475569';
+  return (
+    <div style={{ width:112, flexShrink:0, boxSizing:'border-box', display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:2, textAlign:'center', padding:'10px 8px', borderRadius:14, border:`1px solid ${grade != null ? toRgba(col, 0.5) : '#1e2d45'}`, background: grade != null ? toRgba(col, 0.12) : 'transparent' }}>
+      <div style={{ fontSize:9.5, fontWeight:700, letterSpacing:'0.07em', textTransform:'uppercase', color:'#94a3b8' }}>Grade</div>
+      <div style={{ fontSize:36, fontWeight:900, lineHeight:1, color:col }}>{grade != null ? grade : '—'}</div>
+      {grade != null && <div style={{ fontSize:12, fontWeight:700, color:col }}>{athleticGradeLabel(grade)}</div>}
+      {grade != null && lowMinutes && <div style={{ fontSize:8.5, fontWeight:600, color:'#64748b', marginTop:1 }}>Low minutes</div>}
+    </div>
+  );
+}
+
 export default function CustomScatter({ players = [] }) {
   const [fileName, setFileName] = useState('');
   const [parsed, setParsed] = useState(null); // { items, numericCols, labelCol, rowCount }
@@ -168,14 +392,380 @@ export default function CustomScatter({ players = [] }) {
   const clear = useCallback(() => {
     setParsed(null); setFileName(''); setError(''); setPasteText('');
     setLabelOverrides({}); setInvertCols(new Set()); setShowColumnEditor(false); setBadgePanel(false); setFixing(null);
+    setSelSeasons(new Set()); setSelLeagues(new Set()); setSelTeams(new Set()); setSelPosGroups(new Set());
+    setActiveBands(new Set()); setActiveRegions(new Set()); setActivePresets(new Set());
+    setAgeMin(''); setAgeMax(''); setMinMinutes(DEFAULT_MIN_MINUTES); setSelectedPlayer(null); setCohortScope('league');
   }, []);
 
   const renameCol = useCallback((key, value) => setLabelOverrides(prev => ({ ...prev, [key]: value })), []);
   const toggleInvert = useCallback(key => setInvertCols(prev => { const s = new Set(prev); s.has(key) ? s.delete(key) : s.add(key); return s; }), []);
 
+  // ── Filters (Season / League / Team / Position group / Age / Minimum minutes) ──
+  // Generic: each control only shows up when its column was found in the upload
+  // (parsed.filterCols). The result is what actually gets plotted — Sample, the
+  // row count, median split, the badge list and the exported PNG all read it,
+  // not the raw upload.
+  const filterCols = parsed?.filterCols || {};
+  const [selSeasons, setSelSeasons] = useState(() => new Set());
+  const [selLeagues, setSelLeagues] = useState(() => new Set());
+  const [selTeams, setSelTeams] = useState(() => new Set());
+  const [selPosGroups, setSelPosGroups] = useState(() => new Set());
+  const [ageMin, setAgeMin] = useState('');
+  const [ageMax, setAgeMax] = useState('');
+  const [minMinutes, setMinMinutes] = useState(DEFAULT_MIN_MINUTES);
+  const [activeBands, setActiveBands] = useState(() => new Set());
+  const [activeRegions, setActiveRegions] = useState(() => new Set());
+  const [activePresets, setActivePresets] = useState(() => new Set()); // PRESET_LEAGUES keys
+
+  // true/false/null: null means "no Wyscout league to judge it by" (never excludes
+  // a row unless a band/region/preset filter is actually active — see the callers below).
+  const bandOk = useCallback(p => {
+    if (!activeBands.size) return true;
+    if (!p.__wyLeague) return false;
+    return activeBands.has(leagueToBand(normWyLeague(p.__wyLeague)));
+  }, [activeBands]);
+  const regionOk = useCallback(p => {
+    if (!activeRegions.size) return true;
+    if (!p.__wyLeague) return false;
+    return activeRegions.has(leagueToRegion(normWyLeague(p.__wyLeague)));
+  }, [activeRegions]);
+  // Multiple presets selected = OR between them (same convention as every other
+  // multi-select pill group on this page) — matches PRESET_LEAGUES exactly, the
+  // same quick-filter sets App.js/TeamSimilarCalc.js/PlayerSimilarCalc.js use.
+  const presetOk = useCallback(p => {
+    if (!activePresets.size) return true;
+    if (!p.__wyLeague) return false;
+    const normed = normWyLeague(p.__wyLeague);
+    for (const name of activePresets) if (PRESET_LEAGUES[name]?.has(normed)) return true;
+    return false;
+  }, [activePresets]);
+
+  const minMinutesNum = minMinutes === '' ? null : Number(minMinutes);
+  // Base pool every league-shaped filter's "has data" check reads — Season + Min
+  // minutes only (not Band/Region/Preset/League/Team/Age/Position, so those controls
+  // don't hide each other's options; only the League dropdown narrows further, below).
+  const seasonMinutesPool = useMemo(() => {
+    if (!parsed) return [];
+    return parsed.items.filter(p =>
+      (!filterCols.season || !selSeasons.size || selSeasons.has(p.__season)) &&
+      (!filterCols.minutes || minMinutesNum == null || (p.__minutes != null && p.__minutes >= minMinutesNum)));
+  }, [parsed, filterCols.season, filterCols.minutes, selSeasons, minMinutesNum]);
+
+  const availableSeasons = useMemo(() => (!parsed || !filterCols.season) ? []
+    : [...new Set(parsed.items.map(p => p.__season).filter(Boolean))].sort().reverse(), [parsed, filterCols.season]);
+  const bandsWithData = useMemo(() => {
+    if (!filterCols.wyLeague) return new Set();
+    const s = new Set();
+    for (const p of seasonMinutesPool) if (p.__wyLeague) s.add(leagueToBand(normWyLeague(p.__wyLeague)));
+    return s;
+  }, [seasonMinutesPool, filterCols.wyLeague]);
+  const regionsWithData = useMemo(() => {
+    if (!filterCols.wyLeague) return new Set();
+    const s = new Set();
+    for (const p of seasonMinutesPool) if (p.__wyLeague) s.add(leagueToRegion(normWyLeague(p.__wyLeague)));
+    return s;
+  }, [seasonMinutesPool, filterCols.wyLeague]);
+  const presetsWithData = useMemo(() => {
+    if (!filterCols.wyLeague) return new Set();
+    const wyLeagues = new Set();
+    for (const p of seasonMinutesPool) if (p.__wyLeague) wyLeagues.add(normWyLeague(p.__wyLeague));
+    const s = new Set();
+    for (const name of Object.keys(PRESET_LEAGUES)) if ([...wyLeagues].some(l => PRESET_LEAGUES[name].has(l))) s.add(name);
+    return s;
+  }, [seasonMinutesPool, filterCols.wyLeague]);
+  // Narrowed by Season/Min minutes (has-data) and the active Band/Region/Preset
+  // filters, so the League picker only offers leagues actually reachable right now.
+  const availableLeagues = useMemo(() => {
+    if (!parsed || !filterCols.league) return [];
+    const pool = filterCols.wyLeague && (activeBands.size || activeRegions.size || activePresets.size)
+      ? seasonMinutesPool.filter(p => bandOk(p) && regionOk(p) && presetOk(p)) : seasonMinutesPool;
+    return [...new Set(pool.map(p => p.__league).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  }, [parsed, filterCols.league, filterCols.wyLeague, seasonMinutesPool, activeBands, activeRegions, activePresets, bandOk, regionOk, presetOk]);
+  const availableTeams = useMemo(() => {
+    if (!parsed || !filterCols.team) return [];
+    const pool = selLeagues.size && filterCols.league ? parsed.items.filter(p => selLeagues.has(p.__league)) : parsed.items;
+    return [...new Set(pool.map(p => p.__team).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  }, [parsed, filterCols.team, filterCols.league, selLeagues]);
+  // Narrowing the league selection can leave a selected team no longer on offer.
+  useEffect(() => {
+    if (!selTeams.size) return;
+    const avail = new Set(availableTeams);
+    setSelTeams(prev => { const next = new Set([...prev].filter(t => avail.has(t))); return next.size === prev.size ? prev : next; });
+  }, [availableTeams]);
+  // Same for a selected league that a Season/Band/Region/Preset change just made unreachable.
+  useEffect(() => {
+    if (!selLeagues.size) return;
+    const avail = new Set(availableLeagues);
+    setSelLeagues(prev => { const next = new Set([...prev].filter(l => avail.has(l))); return next.size === prev.size ? prev : next; });
+  }, [availableLeagues]);
+
+  const filteredItems = useMemo(() => {
+    if (!parsed) return [];
+    const minAge = ageMin === '' ? null : Number(ageMin), maxAge = ageMax === '' ? null : Number(ageMax);
+    return parsed.items.filter(p => {
+      if (filterCols.season && selSeasons.size && !selSeasons.has(p.__season)) return false;
+      if (filterCols.league && selLeagues.size && !selLeagues.has(p.__league)) return false;
+      if (filterCols.team && selTeams.size && !selTeams.has(p.__team)) return false;
+      if (filterCols.posGroup && selPosGroups.size && !selPosGroups.has(p.__posGroup)) return false;
+      if (filterCols.age && minAge != null && !(p.__age != null && p.__age >= minAge)) return false;
+      if (filterCols.age && maxAge != null && !(p.__age != null && p.__age <= maxAge)) return false;
+      if (filterCols.minutes && minMinutesNum != null && !(p.__minutes != null && p.__minutes >= minMinutesNum)) return false;
+      if (filterCols.wyLeague && !bandOk(p)) return false;
+      if (filterCols.wyLeague && !regionOk(p)) return false;
+      if (filterCols.wyLeague && !presetOk(p)) return false;
+      return true;
+    });
+  }, [parsed, filterCols, selSeasons, selLeagues, selTeams, selPosGroups, ageMin, ageMax, minMinutesNum, bandOk, regionOk, presetOk]);
+
+  // ── Badges by team name ────────────────────────────────────────────────
+  const [badgeFixes, setBadgeFixes] = useState(readBadgeFixes); // manual fixes, saved in this browser
+  const [badgePanel, setBadgePanel] = useState(false);
+  const [fixing, setFixing] = useState(null); // name whose picker is open
+  const setFix = useCallback((name, v) => setBadgeFixes(prev => {
+    const next = { ...prev };
+    if (v === undefined) delete next[fixKey(name)]; else next[fixKey(name)] = v;
+    writeBadgeFixes(next);
+    return next;
+  }), []);
+  const badgeMatches = useMemo(() => {
+    if (!parsed || !parsed.labelCol) return null;
+    const names = [...new Set(filteredItems.map(p => p.__label))];
+    // Past MAX_NAMES_FOR_FUZZY_MATCH, only the cheap checks run — see matchTeamName's
+    // `skipFuzzy` and the comment on the constant above.
+    const skipFuzzy = names.length > MAX_NAMES_FOR_FUZZY_MATCH;
+    const byName = new Map();
+    for (const name of names) {
+      const fix = badgeFixes[fixKey(name)];
+      if (fix) byName.set(name, fix.none ? { url: null, how: 'manual', manualNone: true } : { url: fix.url, key: fix.team, how: 'manual' });
+      else byName.set(name, matchTeamName(name, { skipFuzzy }) || { url: null });
+    }
+    const matched = names.filter(n => byName.get(n).url).length;
+    const autoMatched = names.filter(n => byName.get(n).url && byName.get(n).how !== 'manual').length;
+    const looksLikeTeams = autoMatched >= Math.min(MIN_BADGE_MATCHES, names.length) && autoMatched / names.length >= MIN_BADGE_SHARE;
+    return { names, byName, matched, looksLikeTeams };
+  }, [parsed, filteredItems, badgeFixes]);
+  const badgeOf = useMemo(() => (badgeMatches && (badgeMatches.looksLikeTeams || (Object.keys(badgeFixes).length > 0 && badgeMatches.matched > 0))
+    ? p => badgeMatches.byName.get(p.__label)?.url || null : null), [badgeMatches, badgeFixes]);
+
+  const [defaultX, defaultY] = useMemo(() => {
+    if (!parsed) return [null, null];
+    return [parsed.numericCols[0].key, parsed.numericCols[1].key];
+  }, [parsed]);
+
+  // ── Player breakdown panel (click a dot, or pick from "Highlight a player") ──
+  const [selectedPlayer, setSelectedPlayer] = useState(null); // the clicked row, or null when closed
+  const [cohortScope, setCohortScope] = useState('league'); // 'league' | 'all'
+  const openBreakdown = useCallback(p => setSelectedPlayer(p), []);
+
+  // The exact physical metrics the panel shows, in order — whichever of them exist
+  // in this upload (matched case-insensitively against the numeric columns).
+  const breakdownFields = useMemo(() => (!parsed ? [] :
+    BREAKDOWN_METRICS.map(name => parsed.numericCols.find(c => normHeader(c.key) === normHeader(name))).filter(Boolean)), [parsed]);
+
+  // Athletic grade needs ALL 7 weighted metrics present as real columns in this
+  // upload (not just whichever ones happen to exist) — resolved once, in the
+  // fixed ATHLETIC_GRADE_METRIC_NAMES order, so weight[i] always lines up with key[i].
+  const athleticWeightCols = useMemo(() => {
+    if (!parsed) return null;
+    const cols = ATHLETIC_GRADE_METRIC_NAMES.map(name => parsed.numericCols.find(c => normHeader(c.key) === normHeader(name)));
+    return cols.every(Boolean) ? cols.map(c => c.key) : null;
+  }, [parsed]);
+  // Scatter-wide percentile pool for the Athletic grade axis/colour field: every
+  // row's own (Position group, Season, League) cohort, computed once in a single
+  // pass (percentilePool groups internally) rather than per point. Grading needs a
+  // real minutes column to enforce the 900+ minimum, so this is null without one.
+  const athleticGradePP = useMemo(() => {
+    if (!parsed || !athleticWeightCols || !filterCols.minutes) return null;
+    const pool = parsed.items.filter(p => minMinutesNum == null || (p.__minutes != null && p.__minutes >= minMinutesNum));
+    return percentilePool(pool, p => `${p.__posGroup || ''}||${p.__season || ''}||${filterCols.league ? (p.__league || '') : ''}`);
+  }, [parsed, filterCols.minutes, filterCols.league, minMinutesNum, athleticWeightCols]);
+  // Ranking cohort for the scatter field: same (Position group, Season, League) key,
+  // but restricted to the ATHLETIC_GRADE_MIN_MINUTES+, non-GK rows the composite is
+  // re-ranked against — see athleticGradeOf's comment for why this second pool exists.
+  const athleticRankPP = useMemo(() => {
+    if (!parsed || !athleticWeightCols || !filterCols.minutes) return null;
+    const pool = parsed.items.filter(p => p.__posGroup !== 'GK' && p.__minutes != null && p.__minutes >= ATHLETIC_GRADE_MIN_MINUTES);
+    return percentilePool(pool, p => `${p.__posGroup || ''}||${p.__season || ''}||${filterCols.league ? (p.__league || '') : ''}`);
+  }, [parsed, filterCols.minutes, filterCols.league, athleticWeightCols]);
+
+  // Percentile pool for the selected player: same Position group + Season, meeting
+  // the Minimum minutes filter — reuses percentilePool (same mid-rank method/colour
+  // scale as every other percentile bar in the app), scoped to their own league
+  // unless "All leagues" is chosen.
+  const cohort = useMemo(() => {
+    if (!selectedPlayer || !parsed) return null;
+    const pool = parsed.items.filter(p =>
+      (!filterCols.posGroup || p.__posGroup === selectedPlayer.__posGroup) &&
+      (!filterCols.season || p.__season === selectedPlayer.__season) &&
+      (!filterCols.minutes || minMinutesNum == null || (p.__minutes != null && p.__minutes >= minMinutesNum)));
+    const byLeague = cohortScope === 'league' && !!filterCols.league;
+    const pp = percentilePool(pool, byLeague ? (p => p.__league) : null);
+    const size = byLeague ? pool.filter(p => p.__league === selectedPlayer.__league).length : pool.length;
+    return { pp, size };
+  }, [selectedPlayer, parsed, filterCols, cohortScope, minMinutesNum]);
+
+  // Ranking cohort for the panel/export grade — same shape as athleticRankPP
+  // above, but scoped to the selected player's own Position group/Season and
+  // respecting the League/All leagues toggle, same as `cohort` itself.
+  const athleticRankPool = useMemo(() => {
+    if (!selectedPlayer || !parsed || !athleticWeightCols) return null;
+    const pool = parsed.items.filter(p =>
+      p.__posGroup !== 'GK' &&
+      (!filterCols.posGroup || p.__posGroup === selectedPlayer.__posGroup) &&
+      (!filterCols.season || p.__season === selectedPlayer.__season) &&
+      p.__minutes != null && p.__minutes >= ATHLETIC_GRADE_MIN_MINUTES);
+    const byLeague = cohortScope === 'league' && !!filterCols.league;
+    return percentilePool(pool, byLeague ? (p => p.__league) : null);
+  }, [selectedPlayer, parsed, filterCols, cohortScope, athleticWeightCols]);
+
+  // Panel/export grade: same cohort as the bars/radar above (respects League/All
+  // leagues). The scatter's own axis field (in buildFields) uses athleticGradePP/
+  // athleticRankPP instead, which are always League-scoped per point.
+  const athleticGrade = useMemo(() => (selectedPlayer && cohort && athleticRankPool
+    ? athleticGradeOf(selectedPlayer, cohort.pp, athleticRankPool, athleticWeightCols) : null),
+    [selectedPlayer, cohort, athleticRankPool, athleticWeightCols]);
+  const athleticGradeLowMinutes = !!(selectedPlayer && selectedPlayer.__minutes != null && selectedPlayer.__minutes < ATHLETIC_GRADE_LOW_MINUTES);
+
+  // "vs 74 Championship FBs, 2026-27" — shared by the live panel and the exported card.
+  const cohortLine = useMemo(() => {
+    if (!selectedPlayer || !cohort) return '';
+    const leagueWord = cohortScope === 'league' && filterCols.league ? `${leagueShort(selectedPlayer.__league)} ` : '';
+    const allLeaguesNote = cohortScope === 'all' && filterCols.league ? ' (all leagues)' : '';
+    const seasonWord = selectedPlayer.__season ? `, ${selectedPlayer.__season}` : '';
+    return `vs ${cohort.size} ${leagueWord}${selectedPlayer.__posGroup ? `${selectedPlayer.__posGroup}s` : 'rows'}${allLeaguesNote}${seasonWord}`;
+  }, [selectedPlayer, cohort, cohortScope, filterCols.league]);
+
+  // Radar rows for the breakdown panel: [label, percentile] — plain metric names,
+  // no percentile on the wedge itself (the bars below carry the numbers). Same
+  // cohort as the bars, so the League/All-leagues toggle moves both.
+  const radarRows = useMemo(() => {
+    if (!selectedPlayer || !cohort) return [];
+    return breakdownFields.map(c => {
+      const pct = cohort.pp.make(c.key, p => p[c.key], false)(selectedPlayer);
+      if (pct == null) return null;
+      return [PHYSICAL_METRIC_LABEL[normHeader(c.key)] || c.key, pct];
+    }).filter(Boolean);
+  }, [selectedPlayer, cohort, breakdownFields]);
+  // True when every shown metric is a per-90 figure except the two that aren't
+  // (Top speed, High intensity %) — drives the small note under the radar.
+  const hasPer90Note = useMemo(() => breakdownFields.some(c => !NO_PER90_NOTE.has(normHeader(c.key))), [breakdownFields]);
+
+  // Photo via the "Wyscout player"/"Wyscout team" columns (same safe_filename
+  // convention photoUrl already ports from the pipeline) — falls back to the
+  // Sofascore name/team if those columns are missing, same as the crest/logo below.
+  const headerPhotoUrl = useMemo(() => (selectedPlayer
+    ? photoUrl(selectedPlayer.__wyPlayer || selectedPlayer.__label, selectedPlayer.__wyTeam || selectedPlayer.__team) : null), [selectedPlayer]);
+  const headerCrestUrl = useMemo(() => (selectedPlayer ? (teamCrest(selectedPlayer.__wyTeam || selectedPlayer.__team) || '') : ''), [selectedPlayer]);
+  const headerLeagueLogoUrl = useMemo(() => (selectedPlayer && selectedPlayer.__wyLeague
+    ? (leagueLogo(normWyLeague(selectedPlayer.__wyLeague)) || '') : ''), [selectedPlayer]);
+
+  // Export radar geometry — shared by the full card and the standalone radar so
+  // they match exactly. Fixed radius/gap/font per the card's exact spec, not the
+  // auto-fit formula (this is an explicit design, not "whatever fits").
+  const EXPORT_RADIUS = 330, EXPORT_LABEL_GAP = 18, EXPORT_FONT = 22;
+  const CARD_W = 1080, CARD_H = 1350, CARD_PAD = 56;
+
+  const [radarBusy, setRadarBusy] = useState(false);
+  const exportRadarPng = useCallback(async () => {
+    if (!selectedPlayer || !radarRows.length) return;
+    setRadarBusy(true);
+    try {
+      await ensureMontserratEmbedded();
+      const date = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+      const urls = [headerPhotoUrl, headerCrestUrl, headerLeagueLogoUrl, '/fallback.png'].filter(Boolean);
+      let imgs = {};
+      try { imgs = await preloadImages([...new Set(urls)]); } catch (e) { /* image-less beats no export */ }
+      const roundImg = (u, size) => {
+        const d = (u && imgs[u]) || imgs['/fallback.png'];
+        return d ? `<img src="${d}" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover;background:#111827;flex-shrink:0"/>`
+          : `<div style="width:${size}px;height:${size}px;border-radius:50%;background:#111827;flex-shrink:0"></div>`;
+      };
+      const iconImg = (u, size) => { const d = u && imgs[u]; return d ? `<img src="${d}" style="width:${size}px;height:${size}px;object-fit:contain;flex-shrink:0"/>` : ''; };
+      const gradeCol = athleticGrade != null ? radarColor(athleticGrade) : '#475569';
+      const gradeBadge = `
+        <div style="width:220px;height:190px;flex-shrink:0;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;border-radius:18px;border:1px solid ${athleticGrade != null ? toRgba(gradeCol, 0.5) : '#1e2d45'};background:${athleticGrade != null ? toRgba(gradeCol, 0.12) : 'transparent'}">
+          <div style="font-size:14px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#94a3b8">Athletic grade</div>
+          <div style="font-size:84px;font-weight:900;line-height:1;color:${gradeCol}">${athleticGrade != null ? athleticGrade : '—'}</div>
+          ${athleticGrade != null ? `<div style="font-size:22px;font-weight:800;color:${gradeCol}">${esc(athleticGradeLabel(athleticGrade))}</div>` : ''}
+          ${athleticGrade != null && athleticGradeLowMinutes ? '<div style="font-size:13px;font-weight:600;color:#64748b">Low minutes</div>' : ''}
+        </div>`;
+      // Small muted label above a bold value, a few of these in a row, evenly
+      // spaced — same treatment as the live panel's stat row.
+      const stat = (label, value) => `<div><div style="font-size:13px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:#64748b">${label}</div><div style="font-size:28px;font-weight:800;color:#e2e8f4;margin-top:4px">${esc(value)}</div></div>`;
+      const stats = [selectedPlayer.__position && stat('Position', selectedPlayer.__position),
+        selectedPlayer.__age != null && stat('Age', selectedPlayer.__age),
+        selectedPlayer.__minutes != null && stat('Minutes', selectedPlayer.__minutes)].filter(Boolean).join('');
+      // Wide enough for the longest wrapped line at EXPORT_FONT, tall enough for a
+      // 2-line label past the ring on every side — centred via the flex:1 wrapper
+      // below rather than hand-placed, so it isn't sensitive to the header/footer's
+      // own exact heights.
+      const radarBoxW = CARD_W - CARD_PAD * 2, radarBoxH = 840;
+      const radarSvg = radarRowsSvg(radarBoxW, radarBoxH, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT });
+      const el = document.createElement('div');
+      el.setAttribute('style', `width:${CARD_W}px;height:${CARD_H}px;box-sizing:border-box;padding:${CARD_PAD}px;background:#09111e;color:#e2e8f4;font-family:Montserrat,sans-serif;display:flex;flex-direction:column;position:fixed;left:-10000px;top:0`);
+      el.innerHTML = `
+        <div style="display:flex;align-items:center;gap:24px;flex-shrink:0">
+          ${roundImg(headerPhotoUrl, 150)}
+          <div style="flex:1;min-width:0">
+            <div style="font-size:14px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#64748b">Physical profile</div>
+            <div style="font-size:48px;font-weight:800;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(selectedPlayer.__label)}</div>
+            <div style="display:flex;align-items:center;gap:10px;margin-top:12px;font-size:22px;font-weight:500;color:#94a3b8">${iconImg(headerCrestUrl, 28)}<span>${esc(selectedPlayer.__team || '')}</span></div>
+            <div style="display:flex;align-items:center;gap:10px;margin-top:8px;font-size:22px;font-weight:500;color:#94a3b8">${iconImg(headerLeagueLogoUrl, 28)}<span>${esc([selectedPlayer.__league, selectedPlayer.__season].filter(Boolean).join(' · '))}</span></div>
+            <div style="display:flex;align-items:flex-start;gap:48px;margin-top:20px">${stats}</div>
+          </div>
+          ${gradeBadge}
+        </div>
+        <div style="border-top:1px solid #1e2d45;margin-top:24px;flex-shrink:0"></div>
+        <div style="flex:1;display:flex;align-items:center;justify-content:center;min-height:0;margin-top:24px">
+          <div style="position:relative;width:${radarBoxW}px;height:${radarBoxH}px">${radarSvg}</div>
+        </div>
+        <div style="text-align:center;flex-shrink:0;margin-top:24px">
+          <div style="font-size:22px;font-weight:500;color:#cbd5e1">${esc(cohortLine)}</div>
+          ${hasPer90Note ? '<div style="font-size:15px;color:#64748b;margin-top:6px">Per 90 minutes, except Top speed and High intensity %</div>' : ''}
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:24px;font-size:14px;color:#64748b;flex-shrink:0">
+          <span>Data: Sofascore</span><span>${esc(date)}</span>
+        </div>`;
+      document.body.appendChild(el);
+      try {
+        const { toPng } = await import('html-to-image');
+        const opts = { width: CARD_W, height: CARD_H, pixelRatio: 2, fontEmbedCSS: MONTSERRAT_EMBED_CSS, style: { position: 'static', left: '0', top: '0' } };
+        await toPng(el, opts); // first pass warms the font cache (same as the other cards)
+        const dataUrl = await toPng(el, opts);
+        const slug = s => String(s).replace(/[^\w]+/g, '_').replace(/^_|_$/g, '');
+        if (dataUrl) await deliverPng(dataUrl, `physical_${slug(selectedPlayer.__label)}_${slug(selectedPlayer.__season || '')}.png`);
+      } finally { el.remove(); }
+    } finally { setRadarBusy(false); }
+  }, [selectedPlayer, radarRows, cohortLine, athleticGrade, athleticGradeLowMinutes, hasPer90Note, headerPhotoUrl, headerCrestUrl, headerLeagueLogoUrl]);
+
+  // Radar only: same radius/label sizing as the full card, on a square 1080x1080
+  // canvas, centred, with no header/grade/cohort/footer.
+  const [radarOnlyBusy, setRadarOnlyBusy] = useState(false);
+  const exportRadarOnlyPng = useCallback(async () => {
+    if (!selectedPlayer || !radarRows.length) return;
+    setRadarOnlyBusy(true);
+    try {
+      await ensureMontserratEmbedded();
+      const size = 1080;
+      const radarSvg = radarRowsSvg(size, size, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT });
+      const el = document.createElement('div');
+      el.setAttribute('style', `width:${size}px;height:${size}px;box-sizing:border-box;background:#09111e;position:fixed;left:-10000px;top:0`);
+      el.innerHTML = `<div style="position:relative;width:${size}px;height:${size}px">${radarSvg}</div>`;
+      document.body.appendChild(el);
+      try {
+        const { toPng } = await import('html-to-image');
+        const opts = { width: size, height: size, pixelRatio: 2, fontEmbedCSS: MONTSERRAT_EMBED_CSS, style: { position: 'static', left: '0', top: '0' } };
+        await toPng(el, opts);
+        const dataUrl = await toPng(el, opts);
+        const slug = s => String(s).replace(/[^\w]+/g, '_').replace(/^_|_$/g, '');
+        if (dataUrl) await deliverPng(dataUrl, `physical_radar_${slug(selectedPlayer.__label)}_${slug(selectedPlayer.__season || '')}.png`);
+      } finally { el.remove(); }
+    } finally { setRadarOnlyBusy(false); }
+  }, [selectedPlayer, radarRows]);
+
   const buildFields = useCallback(() => {
     if (!parsed) return [];
-    return parsed.numericCols.map(c => {
+    const fields = parsed.numericCols.map(c => {
       const label = labelOverrides[c.key]?.trim() || c.key;
       const inverted = invertCols.has(c.key);
       // Inverting mirrors the plotted value (so "better" sits up/right), but
@@ -194,42 +784,22 @@ export default function CustomScatter({ players = [] }) {
         ...(needsFmt ? { fmt: v => { const real = toTrue(v); return c.isPercent ? `${real.toFixed(2)}%` : (Number.isInteger(real) ? String(real) : real.toFixed(2)); } } : {}),
       };
     });
-  }, [parsed, labelOverrides, invertCols]);
-
-  // ── Badges by team name ────────────────────────────────────────────────
-  const [badgeFixes, setBadgeFixes] = useState(readBadgeFixes); // manual fixes, saved in this browser
-  const [badgePanel, setBadgePanel] = useState(false);
-  const [fixing, setFixing] = useState(null); // name whose picker is open
-  const setFix = useCallback((name, v) => setBadgeFixes(prev => {
-    const next = { ...prev };
-    if (v === undefined) delete next[fixKey(name)]; else next[fixKey(name)] = v;
-    writeBadgeFixes(next);
-    return next;
-  }), []);
-  const badgeMatches = useMemo(() => {
-    if (!parsed || !parsed.labelCol) return null;
-    const names = [...new Set(parsed.items.map(p => p.__label))];
-    const byName = new Map();
-    for (const name of names) {
-      const fix = badgeFixes[fixKey(name)];
-      if (fix) byName.set(name, fix.none ? { url: null, how: 'manual', manualNone: true } : { url: fix.url, key: fix.team, how: 'manual' });
-      else byName.set(name, matchTeamName(name) || { url: null });
+    // Position-weighted Athletic grade — a plottable/colour-by field exactly like
+    // any CSV column, scoped per point to its own (Position group, Season, League)
+    // cohort via athleticGradePP/athleticRankPP. Only offered when every metric it
+    // needs is present.
+    if (athleticGradePP && athleticRankPP && athleticWeightCols) {
+      fields.push({
+        key: '__athleticGrade', group: 'CSV columns', label: 'Athletic grade', short: 'Athletic grade', neutral: true,
+        get: p => athleticGradeOf(p, athleticGradePP, athleticRankPP, athleticWeightCols),
+      });
     }
-    const matched = names.filter(n => byName.get(n).url).length;
-    const autoMatched = names.filter(n => byName.get(n).url && byName.get(n).how !== 'manual').length;
-    const looksLikeTeams = autoMatched >= Math.min(MIN_BADGE_MATCHES, names.length) && autoMatched / names.length >= MIN_BADGE_SHARE;
-    return { names, byName, matched, looksLikeTeams };
-  }, [parsed, badgeFixes]);
-  const badgeOf = useMemo(() => (badgeMatches && (badgeMatches.looksLikeTeams || (Object.keys(badgeFixes).length > 0 && badgeMatches.matched > 0))
-    ? p => badgeMatches.byName.get(p.__label)?.url || null : null), [badgeMatches, badgeFixes]);
-
-  const [defaultX, defaultY] = useMemo(() => {
-    if (!parsed) return [null, null];
-    return [parsed.numericCols[0].key, parsed.numericCols[1].key];
-  }, [parsed]);
+    return fields;
+  }, [parsed, labelOverrides, invertCols, athleticGradePP, athleticRankPP, athleticWeightCols]);
 
   const sel = { background:'#0d1220', border:'1px solid #1e2d45', borderRadius:5, color:'#e2e8f4', padding:'5px 6px', fontSize:11, outline:'none' };
   const btn = { padding:'6px 12px', borderRadius:5, border:'1px solid #1e2d45', background:'#0d1624', color:'#94a3b8', fontSize:10.5, fontWeight:600, cursor:'pointer' };
+  const pillBtn = active => ({ ...btn, ...(active ? { borderColor:'#3b7de8', color:'#93c5fd' } : {}) });
 
   if (!parsed) {
     return (
@@ -258,10 +828,75 @@ export default function CustomScatter({ players = [] }) {
     <div style={{ flex:1, overflow:'auto', display:'flex', flexDirection:'column' }}>
       <div style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 16px', borderBottom:'1px solid #1e2d45' }}>
         <span style={{ fontSize:11.5, color:'#e2e8f4', fontWeight:600 }}>Custom Scatter</span>
-        <span style={{ fontSize:10.5, color:'#64748b' }}>{fileName} · {parsed.rowCount} rows · {parsed.numericCols.length} numeric columns</span>
+        <span style={{ fontSize:10.5, color:'#64748b' }}>{fileName} · {filteredItems.length} of {parsed.rowCount} rows · {parsed.numericCols.length} numeric columns</span>
         <button style={{ ...btn, ...(showColumnEditor ? { borderColor:'#3b7de8', color:'#93c5fd' } : {}) }} onClick={() => setShowColumnEditor(v => !v)}>✎ Edit columns</button>
         <button style={{ ...btn, marginLeft:'auto' }} onClick={clear}>⬆ Upload a different file</button>
       </div>
+      {(filterCols.season || filterCols.league || filterCols.team || filterCols.posGroup || filterCols.age || filterCols.minutes || filterCols.wyLeague) && (
+        <div style={{ display:'flex', flexWrap:'wrap', alignItems:'center', gap:14, padding:'10px 16px', borderBottom:'1px solid #1e2d45' }}>
+          {filterCols.season && availableSeasons.length > 0 && (
+            <div style={{ display:'flex', alignItems:'center', gap:6, flexWrap:'wrap' }}>
+              <span style={{ fontSize:10, color:'#64748b' }}>Season</span>
+              {availableSeasons.map(s => (
+                <button key={s} style={pillBtn(selSeasons.has(s))}
+                  onClick={() => setSelSeasons(prev => { const n = new Set(prev); n.has(s) ? n.delete(s) : n.add(s); return n; })}>{s}</button>
+              ))}
+            </div>
+          )}
+          {filterCols.wyLeague && LEAGUE_BANDS.some(b => bandsWithData.has(b)) && (
+            <div style={{ display:'flex', alignItems:'center', gap:6, flexWrap:'wrap' }}>
+              <span style={{ fontSize:10, color:'#64748b' }}>Band</span>
+              {LEAGUE_BANDS.filter(b => bandsWithData.has(b)).map(b => (
+                <button key={b} style={pillBtn(activeBands.has(b))}
+                  onClick={() => setActiveBands(prev => { const n = new Set(prev); n.has(b) ? n.delete(b) : n.add(b); return n; })}>Band {b}</button>
+              ))}
+            </div>
+          )}
+          {filterCols.wyLeague && LEAGUE_REGIONS.some(r => regionsWithData.has(r)) && (
+            <div style={{ display:'flex', alignItems:'center', gap:6, flexWrap:'wrap' }}>
+              <span style={{ fontSize:10, color:'#64748b' }}>Region</span>
+              {LEAGUE_REGIONS.filter(r => regionsWithData.has(r)).map(r => (
+                <button key={r} style={pillBtn(activeRegions.has(r))}
+                  onClick={() => setActiveRegions(prev => { const n = new Set(prev); n.has(r) ? n.delete(r) : n.add(r); return n; })}>{r}</button>
+              ))}
+            </div>
+          )}
+          {filterCols.wyLeague && presetsWithData.size > 0 && (
+            <div style={{ display:'flex', alignItems:'center', gap:6, flexWrap:'wrap' }}>
+              <span style={{ fontSize:10, color:'#64748b' }}>Preset</span>
+              {Object.keys(PRESET_LEAGUES).filter(name => presetsWithData.has(name)).map(name => (
+                <button key={name} style={pillBtn(activePresets.has(name))}
+                  onClick={() => setActivePresets(prev => { const n = new Set(prev); n.has(name) ? n.delete(name) : n.add(name); return n; })}>{name}</button>
+              ))}
+            </div>
+          )}
+          {filterCols.league && availableLeagues.length > 0 && <FilterMultiSelect label="League" options={availableLeagues} selected={selLeagues} onChange={setSelLeagues} btn={btn}/>}
+          {filterCols.team && availableTeams.length > 0 && <FilterMultiSelect label="Team" options={availableTeams} selected={selTeams} onChange={setSelTeams} btn={btn}/>}
+          {filterCols.posGroup && (
+            <div style={{ display:'flex', alignItems:'center', gap:6, flexWrap:'wrap' }}>
+              <span style={{ fontSize:10, color:'#64748b' }}>Position group</span>
+              {POSITION_GROUPS.map(g => (
+                <button key={g} style={pillBtn(selPosGroups.has(g))}
+                  onClick={() => setSelPosGroups(prev => { const n = new Set(prev); n.has(g) ? n.delete(g) : n.add(g); return n; })}>{g}</button>
+              ))}
+            </div>
+          )}
+          {filterCols.age && (
+            <div style={{ display:'flex', alignItems:'center', gap:6 }}>
+              <span style={{ fontSize:10, color:'#64748b' }}>Age</span>
+              <input aria-label="Minimum age" type="number" value={ageMin} onChange={e => setAgeMin(e.target.value)} placeholder="min" style={{ ...sel, width:48, padding:'4px 6px' }}/>
+              <span style={{ fontSize:10, color:'#64748b' }}>–</span>
+              <input aria-label="Maximum age" type="number" value={ageMax} onChange={e => setAgeMax(e.target.value)} placeholder="max" style={{ ...sel, width:48, padding:'4px 6px' }}/>
+            </div>
+          )}
+          {filterCols.minutes && (
+            <div style={{ display:'flex', alignItems:'center', gap:6 }}>
+              <span style={{ fontSize:10, color:'#64748b' }}>Min minutes</span>
+              <input aria-label="Minimum minutes" type="number" value={minMinutes} onChange={e => setMinMinutes(e.target.value)} style={{ ...sel, width:60, padding:'4px 6px' }}/>
+            </div>
+          )}
+        </div>
+      )}
       {showColumnEditor && (
         <div style={{ display:'flex', flexDirection:'column', gap:6, padding:'10px 16px', borderBottom:'1px solid #1e2d45', background:'#0a0f1a' }}>
           <span style={{ fontSize:10, color:'#64748b' }}>Rename a column's axis/legend label, or invert it so a lower-is-better metric (e.g. goals conceded) plots with "better" up/right. The underlying data and column matching never change.</span>
@@ -309,21 +944,101 @@ export default function CustomScatter({ players = [] }) {
           </div>
         );
       })()}
-      <ScatterView
-        items={parsed.items} idOf={customId} nameOf={customName} subOf={customSub} tooltipLines={customTip}
-        buildFields={buildFields} defaultX={defaultX} defaultY={defaultY} metricLabel="Value"
-        colorModes={[]} colorOf={noColorOf} legendBase={noLegend}
-        scoreQuad={null} targetTiers={null} groups={[]} noun={badgeMatches && badgeMatches.looksLikeTeams ? 'team' : 'player'}
-        defaultMedianOn={false} defaultSample={parsed.rowCount}
-        contextLabel={`${fileName} · ${parsed.rowCount} rows`} shortSubtitle
-        badgeOf={badgeOf} badgeLabel="Show badges"
-        badgeNote={badgeMatches && (
-          <button data-badge-note onClick={() => setBadgePanel(v => !v)} title="See unmatched names and fix them"
-            style={{ ...btn, padding:'3px 8px', fontWeight:500, color: badgeMatches.matched < badgeMatches.names.length ? '#fbbf24' : '#94a3b8' }}>
-            {badgeMatches.matched} of {badgeMatches.names.length} matched
-          </button>
+      <div style={{ display:'flex', alignItems:'flex-start' }}>
+        <div style={{ flex:1, minWidth:0 }}>
+          <ScatterView
+            items={filteredItems} idOf={customId} nameOf={customName} subOf={customSub} tooltipLines={customTip}
+            buildFields={buildFields} defaultX={defaultX} defaultY={defaultY} metricLabel="Value"
+            colorModes={[]} colorOf={noColorOf} legendBase={noLegend}
+            scoreQuad={null} targetTiers={null} groups={[]} noun={badgeMatches && badgeMatches.looksLikeTeams ? 'team' : 'player'}
+            defaultMedianOn={false} defaultSample={filteredItems.length}
+            contextLabel={`${fileName} · ${filteredItems.length} rows`} shortSubtitle
+            badgeOf={badgeOf} badgeLabel="Show badges"
+            onSelect={openBreakdown} selectOnClick openLabel="View breakdown"
+            badgeNote={badgeMatches && (
+              <button data-badge-note onClick={() => setBadgePanel(v => !v)} title="See unmatched names and fix them"
+                style={{ ...btn, padding:'3px 8px', fontWeight:500, color: badgeMatches.matched < badgeMatches.names.length ? '#fbbf24' : '#94a3b8' }}>
+                {badgeMatches.matched} of {badgeMatches.names.length} matched
+              </button>
+            )}
+          />
+        </div>
+        {selectedPlayer && (
+          <div style={{ width:460, flexShrink:0, borderLeft:'1px solid #1e2d45', padding:'14px 16px', background:'#0a0f1a', maxHeight:680, overflowY:'auto' }}>
+            <div style={{ position:'relative', paddingTop:12 }}>
+              <button aria-label="Close breakdown" style={{ ...btn, position:'absolute', top:-2, right:-6, padding:'3px 7px', zIndex:1 }} onClick={() => setSelectedPlayer(null)}>✕</button>
+              <div style={{ display:'flex', alignItems:'center', gap:10 }}>
+                <Photo name={selectedPlayer.__wyPlayer || selectedPlayer.__label} team={selectedPlayer.__wyTeam || selectedPlayer.__team} size={78}/>
+                <div style={{ flex:1, minWidth:0 }}>
+                  <div style={{ fontSize:14.5, fontWeight:800, color:'#f8fafc', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{selectedPlayer.__label}</div>
+                  <div style={{ display:'flex', alignItems:'center', gap:5, marginTop:4, fontSize:10.5, color:'#94a3b8' }}>
+                    {headerCrestUrl && <img src={headerCrestUrl} alt="" style={{ width:14, height:14, objectFit:'contain', flexShrink:0 }} onError={e => { e.target.style.display = 'none'; }}/>}
+                    <span style={{ whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{selectedPlayer.__team}</span>
+                  </div>
+                  <div style={{ display:'flex', alignItems:'center', gap:5, marginTop:2, fontSize:10.5, color:'#94a3b8' }}>
+                    {headerLeagueLogoUrl && <img src={headerLeagueLogoUrl} alt="" style={{ width:14, height:14, objectFit:'contain', flexShrink:0 }} onError={e => { e.target.style.display = 'none'; }}/>}
+                    <span style={{ whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{[selectedPlayer.__league, selectedPlayer.__season].filter(Boolean).join(' · ')}</span>
+                  </div>
+                  <div style={{ display:'flex', alignItems:'flex-start', gap:28, marginTop:9 }}>
+                    {[['Position', selectedPlayer.__position], ['Age', selectedPlayer.__age], ['Minutes', selectedPlayer.__minutes]]
+                      .filter(([, v]) => v != null).map(([label, value]) => (
+                        <div key={label}>
+                          <div style={{ fontSize:8.5, fontWeight:700, letterSpacing:'0.07em', textTransform:'uppercase', color:'#64748b' }}>{label}</div>
+                          <div style={{ fontSize:13, fontWeight:800, color:'#e2e8f4', marginTop:1 }}>{value}</div>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+                <GradeBadge grade={athleticGrade} lowMinutes={athleticGradeLowMinutes}/>
+              </div>
+            </div>
+            {filterCols.league && (
+              <div style={{ display:'flex', gap:6, margin:'12px 0 0' }}>
+                <button style={pillBtn(cohortScope === 'league')} onClick={() => setCohortScope('league')}>League</button>
+                <button style={pillBtn(cohortScope === 'all')} onClick={() => setCohortScope('all')}>All leagues</button>
+              </div>
+            )}
+            <div style={{ borderTop:'1px solid #1e2d45', margin:'14px 0 0' }}/>
+            {radarRows.length > 0 && (
+              // radarRowsSvg's <svg> carries position:absolute;left:0;top:0 (fine inside
+              // the fixed-size export card it was built for) — this wrapper gives it a
+              // sized, position:relative box to anchor to instead of escaping to the page.
+              <div style={{ position:'relative', width:420, height:290, margin:'14px auto 0' }}
+                dangerouslySetInnerHTML={{ __html: radarRowsSvg(420, 290, radarRows, { wrapLabels: true, radius: 100, labelGap: 10, fontSize: 13.5 }) }}/>
+            )}
+            <div style={{ textAlign:'center', margin:'26px 0 10px' }}>
+              {cohort && <div style={{ fontSize:10.5, color:'#94a3b8' }}>{cohortLine}</div>}
+              {hasPer90Note && <div style={{ fontSize:9, color:'#475569', marginTop:1 }}>Per 90 minutes, except Top speed and High intensity %</div>}
+            </div>
+            {radarRows.length > 0 && (
+              <div style={{ display:'flex', gap:6, marginBottom:12 }}>
+                <button style={{ ...btn, flex:1, opacity: radarBusy ? 0.6 : 1 }} disabled={radarBusy} onClick={exportRadarPng}>
+                  {radarBusy ? 'Exporting…' : '⬇ Download PNG'}
+                </button>
+                <button style={{ ...btn, flex:1, opacity: radarOnlyBusy ? 0.6 : 1 }} disabled={radarOnlyBusy} onClick={exportRadarOnlyPng}>
+                  {radarOnlyBusy ? 'Exporting…' : '⬇ Radar only'}
+                </button>
+              </div>
+            )}
+            <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
+              {breakdownFields.length === 0 && <div style={{ fontSize:10.5, color:'#64748b' }}>No recognised physical metrics in this file.</div>}
+              {breakdownFields.map(c => {
+                const val = selectedPlayer[c.key];
+                const pct = cohort ? cohort.pp.make(c.key, p => p[c.key], false)(selectedPlayer) : null;
+                const label = labelOverrides[c.key]?.trim() || PHYSICAL_METRIC_LABEL[normHeader(c.key)] || c.key;
+                if (pct == null) return (
+                  <div key={c.key} style={{ display:'flex', alignItems:'center', gap:8, minHeight:20 }}>
+                    <div style={{ width:138, fontSize:11, color:'#64748b', textAlign:'right', flexShrink:0 }}>{label}</div>
+                    <div style={{ fontSize:10, color:'#475569' }}>{val == null ? 'no data' : 'no cohort data'}</div>
+                  </div>
+                );
+                const valText = c.isPercent ? `${val.toFixed(2)}%` : (Number.isInteger(val) ? String(val) : val.toFixed(2));
+                return <PctBar key={c.key} label={label} pct={pct} val={valText}/>;
+              })}
+            </div>
+          </div>
         )}
-      />
+      </div>
     </div>
   );
 }

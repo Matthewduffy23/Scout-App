@@ -88,7 +88,7 @@ function ScoreCard({ label, score, sub, showBand = true, showStars = true }) {
 
 // Percentile bar — same visual as PlayerCard.js's Bar component (label left, bar,
 // value right, optional raw stat further right).
-function Bar({ label, pct, val }) {
+export function Bar({ label, pct, val }) {
   const v = Math.round(pct || 0);
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 20 }}>

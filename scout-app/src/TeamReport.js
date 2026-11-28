@@ -1398,7 +1398,127 @@ export function radarColor(p) {
 }
 
 function radarPanelHtml(w, h, team, allTeams) {
-  const rows = radarPercentiles(team, allTeams);
+  return radarRowsSvg(w, h, radarPercentiles(team, allTeams));
+}
+
+// ── wrapLabels-only label placement (pure geometry, no SVG) ─────────────────
+// Used only by radarRowsSvg's opt-in wrapLabels path — the default path (Team
+// Report) keeps its original single-line, multiplier-of-R placement untouched.
+// Exported so zz_radarlayout.test.js can assert its invariants directly, without
+// parsing the SVG string it ends up drawn into.
+
+// Crude per-character width estimate for bold Montserrat, deliberately a bit
+// generous (vs. real glyph metrics) so collision avoidance stays conservative:
+// if our own overestimate says two labels clear each other, real (narrower)
+// text clears by more, not less.
+const RADAR_CHAR_W = 0.62;
+function radarLineWidth(line, fontSize) { return line.length * fontSize * RADAR_CHAR_W; }
+
+// Same "balance the two halves" split as before, just pulled out so both the
+// layout pass and the draw pass use the exact same lines.
+function radarSplitLines(label, wrapChars) {
+  if (label.length <= wrapChars) return [label];
+  const words = label.split(' ');
+  if (words.length < 2) return [label];
+  let best = 1, bestDiff = Infinity;
+  for (let k = 1; k < words.length; k++) {
+    const diff = Math.abs(words.slice(0, k).join(' ').length - words.slice(k).join(' ').length);
+    if (diff < bestDiff) { bestDiff = diff; best = k; }
+  }
+  return [words.slice(0, best).join(' '), words.slice(best).join(' ')];
+}
+function radarCircleHitsRect(cx, cy, radius, rect) {
+  const nx = Math.max(rect.left, Math.min(cx, rect.right));
+  const ny = Math.max(rect.top, Math.min(cy, rect.bottom));
+  const dx = cx - nx, dy = cy - ny;
+  return (dx * dx + dy * dy) < radius * radius;
+}
+function radarRectsOverlap(a, b) {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+
+// labels/rot are parallel arrays (rot[i] = the CENTRE angle radarRowsSvg already
+// draws wedge i at — label and wedge read off the exact same angle value, so
+// they can't be out of sync). Returns the R the layout actually succeeded at
+// (<= initialR — shrunk in 4px steps until every block fits the canvas) and
+// each label's placed rectangle/lines, ready to draw from.
+export function layoutRadarLabels({ w, h, cx, cy, rot, labels, initialR, labelGap, fontSize, wrapChars, canvasPad = 6, minR = 30 }) {
+  const lineHeight = fontSize * 1.25;
+  const linesByLabel = labels.map(l => radarSplitLines(l, wrapChars));
+
+  const place = (R) => {
+    const collideR = R + labelGap / 2;
+    const blocks = rot.map((theta, i) => {
+      const lines = linesByLabel[i];
+      const blockW = Math.max(...lines.map(l => radarLineWidth(l, fontSize)));
+      const blockH = lines.length * lineHeight;
+      const cosT = Math.cos(theta);
+      // "sinScreen": positive = toward the bottom of the screen (pt() computes
+      // screen y as cy - r*sin(theta), so a math-positive sin is screen-UP —
+      // this flips that so the down/up branches below read naturally).
+      const sinScreen = -Math.sin(theta);
+      const hAlign = cosT > 0.3 ? 'start' : cosT < -0.3 ? 'end' : 'middle';
+      const vAlign = sinScreen > 0.3 ? 'down' : sinScreen < -0.3 ? 'up' : 'middle';
+      const rectAt = (r) => {
+        const ax = cx + r * cosT, ay = cy - r * Math.sin(theta);
+        const left = hAlign === 'start' ? ax : hAlign === 'end' ? ax - blockW : ax - blockW / 2;
+        const top = vAlign === 'down' ? ay : vAlign === 'up' ? ay - blockH : ay - blockH / 2;
+        return { left, top, right: left + blockW, bottom: top + blockH };
+      };
+      let r = R + labelGap, rect = rectAt(r);
+      for (let iter = 0; iter < 300 && radarCircleHitsRect(cx, cy, collideR, rect); iter++) {
+        r += 2; rect = rectAt(r);
+      }
+      return { lines, rect, r, theta, hAlign, vAlign, cosT };
+    });
+    // Two labels that still overlap each other (not the dial, just each other):
+    // push both further out along their own angle until clear.
+    for (let pass = 0; pass < 60; pass++) {
+      let moved = false;
+      for (let i = 0; i < blocks.length; i++) {
+        for (let j = i + 1; j < blocks.length; j++) {
+          if (!radarRectsOverlap(blocks[i].rect, blocks[j].rect)) continue;
+          moved = true;
+          [blocks[i], blocks[j]].forEach(b => {
+            b.r += 2;
+            const ax = cx + b.r * b.cosT, ay = cy - b.r * Math.sin(b.theta);
+            const w2 = b.rect.right - b.rect.left, h2 = b.rect.bottom - b.rect.top;
+            const left = b.hAlign === 'start' ? ax : b.hAlign === 'end' ? ax - w2 : ax - w2 / 2;
+            const top = b.vAlign === 'down' ? ay : b.vAlign === 'up' ? ay - h2 : ay - h2 / 2;
+            b.rect = { left, top, right: left + w2, bottom: top + h2 };
+          });
+        }
+      }
+      if (!moved) break;
+    }
+    const within = blocks.every(b => b.rect.left >= canvasPad && b.rect.right <= w - canvasPad
+      && b.rect.top >= canvasPad && b.rect.bottom <= h - canvasPad);
+    return { blocks, within };
+  };
+
+  let R = initialR, result = place(R), guard = 0;
+  while (!result.within && R > minR && guard < 60) { R -= 4; result = place(R); guard++; }
+  return { R, lineHeight, blocks: result.blocks };
+}
+
+// Same wedge/polar radar as Team Report's own Performance panel, pulled out so any
+// caller with its own [label, percentile] rows can draw it (Team Report itself just
+// feeds it radarPercentiles' output above — pixel-identical to before this split).
+// `opts` is entirely opt-in — omitted (as Team Report itself does), every flag
+// defaults off/unset and this renders byte-for-byte what it always has:
+//   showValues  - also print each row's own percentile at its wedge's outer tip,
+//                 in that wedge's own colour, instead of baking it into the label.
+//   wrapLabels  - switches on the layoutRadarLabels placement above (long labels
+//                 split onto two lines, placed/collision-checked properly,
+//                 R itself shrunk if needed to keep every label on-canvas) and
+//                 draws labels at `fontSize`/800 weight instead of the default
+//                 8.5px/700. Also switches R to an explicit `radius` when given.
+//   wrapChars   - the length threshold for wrapLabels (default 12).
+//   radius      - only read when wrapLabels is on: a starting R for the layout.
+//   fontSize    - only read when wrapLabels is on: label font size (default 8.5).
+//   labelGap    - only read when wrapLabels is on: fixed px gap past R (default 14).
+export function radarRowsSvg(w, h, rows, opts = {}) {
+  const { showValues = false, wrapLabels = false, wrapChars = 12, radius = null, fontSize = 8.5, labelGap = 14 } = opts;
   const N = rows.length;
 
   // Nine metrics in a taller tile means the labels go back on the ring like the
@@ -1407,7 +1527,6 @@ function radarPanelHtml(w, h, team, allTeams) {
   // Labels sit at LABEL_R and need their own text height on top, or the bottom
   // one ("GOALS AGAINST") clips against the tile edge.
   const LABEL_PAD = 12;
-  const R = Math.floor(Math.min((h / 2 - LABEL_PAD) / LABEL_R, w / 2 / (LABEL_R + 0.42)));
   const cx = w / 2, cy = h / 2;
 
   const angles = Array.from({ length: N }, (_, i) => (2 * Math.PI * i) / N).reverse();
@@ -1423,6 +1542,19 @@ function radarPanelHtml(w, h, team, allTeams) {
              A ${r.toFixed(1)} ${r.toFixed(1)} 0 0 0 ${x2.toFixed(1)} ${y2.toFixed(1)} Z"
              fill="${fill}"${stroke ? ` stroke="${stroke}" stroke-width="${sw}"` : ''}/>`;
   };
+
+  // wrapLabels: lay the labels out FIRST (it may shrink R to keep every block
+  // on-canvas), then draw the wedges/rings/spokes at whatever R that settled on,
+  // so the dial and the labels always agree on R. Default path: unchanged formula.
+  let R, labelLayout = null;
+  if (wrapLabels) {
+    const WRAP_TEXT_H = fontSize * 1.7, WRAP_TEXT_W = fontSize * 8.5;
+    const initialR = radius != null ? radius : Math.min(h / 2 - labelGap - WRAP_TEXT_H, w / 2 - labelGap - WRAP_TEXT_W);
+    labelLayout = layoutRadarLabels({ w, h, cx, cy, rot, labels: rows.map(r => r[0]), initialR, labelGap, fontSize, wrapChars });
+    R = labelLayout.R;
+  } else {
+    R = Math.floor(Math.min((h / 2 - LABEL_PAD) / LABEL_R, w / 2 / (LABEL_R + 0.42)));
+  }
   const rScale = (p) => (p / 100) * R;
 
   let svg = '';
@@ -1430,7 +1562,7 @@ function radarPanelHtml(w, h, team, allTeams) {
   rows.forEach(([, p], i) => { svg += wedge(rot[i], rScale(p), radarColor(p), '#ffffff', 1.3); });
   [25, 50, 75, 90].forEach(rp => {
     svg += `<circle cx="${cx}" cy="${cy}" r="${rScale(rp).toFixed(1)}" fill="none"
-             stroke="#c9d2e0" stroke-opacity="0.4" stroke-width="0.9" stroke-dasharray="2 3"/>`;
+             stroke="#c9d2e0" stroke-opacity="${wrapLabels ? 0.22 : 0.4}" stroke-width="0.9" stroke-dasharray="2 3"/>`;
   });
   rot.forEach(a => {
     const sep = a - barW / 2;
@@ -1440,15 +1572,36 @@ function radarPanelHtml(w, h, team, allTeams) {
     svg += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"
              stroke="#fff" stroke-opacity="${cross ? 1 : 0.25}" stroke-width="${cross ? 1.4 : 0.8}"/>`;
   });
-  rows.forEach(([label], i) => {
-    const [x, y] = pt(rot[i], R * LABEL_R);
-    // Anchor by side so long labels grow outward rather than over the dial.
-    const c = Math.cos(rot[i]);
-    const anchor = c > 0.25 ? 'start' : c < -0.25 ? 'end' : 'middle';
-    svg += `<text x="${x.toFixed(1)}" y="${(y + 3).toFixed(1)}" text-anchor="${anchor}"
-             font-family="Montserrat,sans-serif" font-size="8.5" font-weight="700"
-             fill="#c8d2e0" letter-spacing="0.04em">${label}</text>`;
-  });
+  if (wrapLabels) {
+    const attrs = `font-family="Montserrat,sans-serif" font-size="${fontSize}" font-weight="800" fill="#c8d2e0" letter-spacing="0.02em"`;
+    labelLayout.blocks.forEach(({ lines, rect, hAlign }) => {
+      const x = hAlign === 'start' ? rect.left : hAlign === 'end' ? rect.right : (rect.left + rect.right) / 2;
+      lines.forEach((line, li) => {
+        const y = rect.top + labelLayout.lineHeight * (li + 0.8);
+        svg += `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="${hAlign}" ${attrs}>${line}</text>`;
+      });
+    });
+  } else {
+    // Original single-line placement — byte-for-byte what Team Report has always drawn.
+    rows.forEach(([label], i) => {
+      const [x, y] = pt(rot[i], R * LABEL_R);
+      const c = Math.cos(rot[i]);
+      const anchor = c > 0.25 ? 'start' : c < -0.25 ? 'end' : 'middle';
+      const attrs = `text-anchor="${anchor}" font-family="Montserrat,sans-serif" font-size="8.5" font-weight="700" fill="#c8d2e0" letter-spacing="0.04em"`;
+      svg += `<text x="${x.toFixed(1)}" y="${(y + 3).toFixed(1)}" ${attrs}>${label}</text>`;
+    });
+  }
+  // Each row's own percentile, just past its wedge's own tip (not the dial's outer
+  // edge) so it reads as "this wedge is 86", not another ring label.
+  if (showValues) {
+    rows.forEach(([, p], i) => {
+      const vr = Math.min(rScale(p) + 13, R + 9);
+      const [vx, vy] = pt(rot[i], vr);
+      svg += `<text x="${vx.toFixed(1)}" y="${(vy + 3).toFixed(1)}" text-anchor="middle"
+               font-family="Montserrat,sans-serif" font-size="10" font-weight="800"
+               fill="${radarColor(p)}">${Math.round(p)}</text>`;
+    });
+  }
 
   return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"
            xmlns="http://www.w3.org/2000/svg" style="position:absolute;left:0;top:0;">${svg}</svg>`;

@@ -135,7 +135,13 @@ const FUZZY_MARGIN = 0.08;
 const hit = (id, key, how) => ({ id, key, how, url: `${CREST_BASE}${id}.png` });
 
 // -> { id, key (crest-map name), how, url } or null (not confident).
-export function matchTeamName(name) {
+// opts.skipFuzzy: skip the "contained" and "closest spelling" passes below, which
+// each scan every known club (~3,400) — cheap per call, but a CSV with tens of
+// thousands of unique labels that are NOT club names (e.g. a player-name column)
+// would otherwise run that full scan for every single one and lock up the tab.
+// Callers with a lot of unique labels use this to fall back to only the O(1)
+// exact/alias/normalised checks once the data clearly isn't club names.
+export function matchTeamName(name, opts) {
   const raw = String(name || '').trim();
   if (!raw) return null;
   const exact = TEAM_FOTMOB_MAP[raw] || TEAM_FOTMOB_MAP[raw.toLowerCase()];
@@ -150,6 +156,7 @@ export function matchTeamName(name) {
     const [[id, key]] = [...same];
     return hit(id, key, 'normalised');
   }
+  if (opts && opts.skipFuzzy) return null;
   const q = n.split(' ');
   const qReserve = q.some(t => RESERVE.test(t));
   // Contained: every typed word is a word (or a 5+ letter start of one) of exactly one club.
