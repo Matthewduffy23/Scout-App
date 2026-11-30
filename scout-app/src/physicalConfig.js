@@ -26,8 +26,10 @@ export const GRADE_WEIGHTS = {
   ATT:     { 'Sprints p90': 20, 'Sprint m p90': 20, 'HSR m p90': 15, 'Top speed kmh': 20, 'High intensity %': 15, 'Distance km p90': 5, 'Running m p90': 5 },
   CF:      { 'Sprints p90': 20, 'Sprint m p90': 20, 'HSR m p90': 15, 'Top speed kmh': 25, 'High intensity %': 10, 'Distance km p90': 5, 'Running m p90': 5 },
 };
-// No Athletic Grade is computed for these position groups.
-export const NO_GRADE_POSITIONS = new Set(['GK']);
+// physical.json never contains a GK row (build_physical.py drops them before
+// writing it), so this table only ever sees outfield position groups. Custom
+// Scatter's own uploaded-CSV data can still contain GK rows — it excludes
+// them explicitly (see CustomScatter.js's athleticGradeOf/archetypeOf).
 
 export const GRADE_BANDS = [
   { min: 90, word: 'Elite', color: '#15803d' },
@@ -72,17 +74,21 @@ export const ARCHETYPE_INPUT_METRICS = {
 
 // First match wins — same order and thresholds as Pipeline\physical_config.py's
 // ARCHETYPE_RULES. `pos` restricts a rule to those position groups (empty = any).
+// Loosened 2026-11-30 — see physical_config.py's ARCHETYPE_RULES comment for
+// the before/after numbers and why (cut Mixed a lot, barely moved Intensity
+// Runner/Speedster, made the Repeat Sprinter/Intensity Runner overlap worse —
+// known, accepted).
 const ARCHETYPE_RULES = [
-  ['Complete Athlete', null, (v, i, r, s) => v >= 70 && i >= 70 && r >= 70 && s >= 70],
-  ['Engine', null, (v, i, r, s) => v >= 75 && i >= 55],
-  ['Repeat Sprinter', null, (v, i, r, s) => r >= 75 && v < 75],
-  ['Speedster', null, (v, i, r, s) => s >= 80 && r >= 60 && v < 50],
-  ['Intensity Runner', null, (v, i, r, s) => i >= 75 && r >= 55],
-  ['Workhorse', null, (v, i, r, s) => v >= 70 && i < 45],
-  ['Recovery Defender', new Set(['CB', 'FB']), (v, i, r, s) => s >= 75],
-  ['Pace Threat', new Set(['ATT', 'CF']), (v, i, r, s) => s >= 75 && v < 50 && i < 50 && r < 50],
-  ['Limited Athlete', null, (v, i, r, s) => v < 35 && i < 35 && r < 35 && s < 35],
-  ['Balanced', null, (v, i, r, s) => v >= 45 && i >= 45 && r >= 45 && s >= 45],
+  ['Complete Athlete', null, (v, i, r, s) => v >= 65 && i >= 65 && r >= 65 && s >= 65],
+  ['Engine', null, (v, i, r, s) => v >= 70 && i >= 50],
+  ['Repeat Sprinter', null, (v, i, r, s) => r >= 70 && v < 80],
+  ['Speedster', null, (v, i, r, s) => s >= 75 && r >= 55 && v < 55],
+  ['Intensity Runner', null, (v, i, r, s) => i >= 70 && r >= 50],
+  ['Workhorse', null, (v, i, r, s) => v >= 65 && i < 50],
+  ['Recovery Defender', new Set(['CB', 'FB']), (v, i, r, s) => s >= 70],
+  ['Pace Threat', new Set(['ATT', 'CF']), (v, i, r, s) => s >= 70 && v < 55 && i < 55 && r < 55],
+  ['Limited Athlete', null, (v, i, r, s) => v < 40 && i < 40 && r < 40 && s < 40],
+  ['Balanced', null, (v, i, r, s) => v >= 40 && i >= 40 && r >= 40 && s >= 40],
 ];
 
 export function classifyArchetype(posGroup, volume, intensity, repeatability, speed) {

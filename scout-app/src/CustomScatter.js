@@ -122,7 +122,7 @@ function athleticGradeOf(p, metricPP, rankPP, weightCols) {
 // Sprints, Sprint m, HSR m, Top speed, HI%, Distance, Running), reused as-is —
 // archetype needs exactly those same 7, just regrouped and never re-ranked.
 function archetypeOf(p, metricPP, weightCols) {
-  if (!metricPP || !weightCols) return null;
+  if (!metricPP || !weightCols || p.__posGroup === 'GK') return null;
   const pct = i => metricPP.make(weightCols[i], q => q[weightCols[i]], false)(p);
   const [sprints, sprintM, hsrM, topSpeed, hiPct, distance, running] = weightCols.map((_, i) => pct(i));
   if ([sprints, sprintM, hsrM, topSpeed, hiPct, distance, running].some(v => v == null)) return null;
