@@ -115,16 +115,17 @@ export const ARCHETYPE_COLORS = {
 };
 
 // Raw physical metrics physical.json carries (key = the JSON field's prefix,
-// before '_pct'/'_pct' suffixes) — label + unit for Custom Scatter's picker.
+// before '_pct'/'_pct' suffixes) — label + unit for Custom Scatter's picker,
+// `short` for tight spaces (sort buttons, table headers).
 export const PHYSICAL_METRICS = [
-  { key: 'Sprints_p90', label: 'Sprints per 90' },
-  { key: 'Sprint_m_p90', label: 'Sprint Distance per 90 (m)' },
-  { key: 'HSR_m_p90', label: 'High-Speed Running per 90 (m)' },
-  { key: 'Top_speed_kmh', label: 'Top Speed (km/h)' },
-  { key: 'High_intensity_%', label: 'High Intensity %' },
-  { key: 'Distance_km_p90', label: 'Distance per 90 (km)' },
-  { key: 'Running_m_p90', label: 'Running Distance per 90 (m)' },
-  { key: 'High_intensity_m_p90', label: 'High Intensity Distance per 90 (m)' },
+  { key: 'Sprints_p90', label: 'Sprints per 90', short: 'Sprints' },
+  { key: 'Sprint_m_p90', label: 'Sprint Distance per 90 (m)', short: 'Sprint m' },
+  { key: 'HSR_m_p90', label: 'High-Speed Running per 90 (m)', short: 'HSR m' },
+  { key: 'Top_speed_kmh', label: 'Top Speed (km/h)', short: 'Top speed' },
+  { key: 'High_intensity_%', label: 'High Intensity %', short: 'HI %' },
+  { key: 'Distance_km_p90', label: 'Distance per 90 (km)', short: 'Distance' },
+  { key: 'Running_m_p90', label: 'Running Distance per 90 (m)', short: 'Running m' },
+  { key: 'High_intensity_m_p90', label: 'High Intensity Distance per 90 (m)', short: 'HI dist.' },
 ];
 
 // physical.json keys a player-season as players[String(wyscoutId)][season].
