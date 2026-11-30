@@ -466,6 +466,15 @@ export default function App(){
   const groupCacheRef=React.useRef({}); // mobile only: {gk:[...players], cf:[...players], ...}
   const manifestRef=React.useRef(null);
   const rk=useMemo(()=>Object.entries(ROLE_KEY_LABELS).find(([,v])=>v===pos)?.[0]||'',[pos]);
+  // Physical data (Pipeline\build_physical.py), optional: Custom Scatter's only
+  // consumer so far. Its own fetch, its own state, never touches `all`/`loading`
+  // — if physical.json 404s or isn't there yet, this just stays null forever
+  // and every physical field's get() returns null, same as any other missing
+  // optional field. Nothing else in the app changes.
+  const [physicalData,setPhysicalData]=useState(null);
+  useEffect(()=>{
+    fetch('/physical.json').then(r=>r.ok?r.json():null).catch(()=>null).then(setPhysicalData);
+  },[]);
 
   // Desktop: unchanged — load every position group upfront.
   useEffect(()=>{
@@ -1433,7 +1442,7 @@ export default function App(){
           {mainView==='scatter'?(
             <ScatterChart players={sorted} allPlayers={all} getDisplayScore={getDisplayScore} seasonFilter={seasonFilter} scoreMode={scoreMode}
               rawMode={rawMode} outlierMode={outlierMode} roleKey={rk} leagues={leagues} onSelect={setSel} onClose={()=>setMainView('table')}
-              contextLabel={`${pos==='All'?'All positions':pos}${seasonFilter!=='all'?' · '+seasonFilter:''}`}/>
+              contextLabel={`${pos==='All'?'All positions':pos}${seasonFilter!=='all'?' · '+seasonFilter:''}`} physicalData={physicalData}/>
           ):(<>
           <div style={isMobile?T.listMobile:T.tw}>
             {sorted.length===0

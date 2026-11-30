@@ -8,6 +8,8 @@ import { radarRowsSvg, radarColor, preloadImages } from './TeamReport';
 import { ensureMontserratEmbedded, MONTSERRAT_EMBED_CSS } from './CoachCard';
 import { esc } from './TeamSimilarCalc';
 import { deliverPng, Photo, photoUrl } from './utils';
+import { ATHLETIC_GRADE_METRIC_NAMES, GRADE_WEIGHTS, MIN_PHYSICAL_MINUTES, gradeWord,
+  classifyArchetype } from './physicalConfig';
 
 // Custom Scatter: upload any CSV (one label column + any number of numeric
 // columns) and plot it with the same engine as the real scatter charts —
@@ -70,31 +72,13 @@ const NO_PER90_NOTE = new Set(['high intensity %', 'top speed kmh']);
 // ── Athletic grade ───────────────────────────────────────────────────────────
 // Position-weighted average of the player's percentiles against their cohort.
 // 'High intensity m p90' is deliberately excluded — it's HSR + Sprint, so
-// weighting it too would double-count both. Edit the weights here only; every
-// caller (panel, radar export, scatter field) reads this one table.
-const ATHLETIC_GRADE_METRIC_NAMES = ['Sprints p90', 'Sprint m p90', 'HSR m p90', 'Top speed kmh', 'High intensity %', 'Distance km p90', 'Running m p90'];
-const ATHLETIC_GRADE_MIN_MINUTES = 400; // minimum to be graded (and to join the ranking cohort) at all
-const ATHLETIC_GRADE_LOW_MINUTES = 900; // below this, still graded but flagged "Low minutes" in the badge
-const ATHLETIC_GRADE_WEIGHTS = {
-  default: { 'Sprints p90': 20, 'Sprint m p90': 15, 'HSR m p90': 20, 'Top speed kmh': 20, 'High intensity %': 10, 'Distance km p90': 10, 'Running m p90': 5 },
-  CB:      { 'Sprints p90': 20, 'Sprint m p90': 15, 'HSR m p90': 15, 'Top speed kmh': 25, 'High intensity %': 10, 'Distance km p90': 10, 'Running m p90': 5 },
-  FB:      { 'Sprints p90': 20, 'Sprint m p90': 20, 'HSR m p90': 20, 'Top speed kmh': 15, 'High intensity %': 10, 'Distance km p90': 10, 'Running m p90': 5 },
-  CM:      { 'Sprints p90': 15, 'Sprint m p90': 10, 'HSR m p90': 20, 'Top speed kmh': 10, 'High intensity %': 10, 'Distance km p90': 20, 'Running m p90': 15 },
-  ATT:     { 'Sprints p90': 20, 'Sprint m p90': 20, 'HSR m p90': 15, 'Top speed kmh': 20, 'High intensity %': 15, 'Distance km p90': 5, 'Running m p90': 5 },
-  CF:      { 'Sprints p90': 20, 'Sprint m p90': 20, 'HSR m p90': 15, 'Top speed kmh': 25, 'High intensity %': 10, 'Distance km p90': 5, 'Running m p90': 5 },
-};
-// A physical percentile within the player's own cohort, not a level rating — its
-// labels are a plain spread, not the player-score tiers shown elsewhere in the app.
-// Colour comes from radarColor (TeamReport.js) — the same red-orange-yellow-green
-// ramp the radar wedges/value pills/percentile bars use, so one value is always
-// one colour everywhere on this card.
-function athleticGradeLabel(v) {
-  if (v >= 90) return 'Elite';
-  if (v >= 75) return 'Strong';
-  if (v >= 50) return 'Above average';
-  if (v >= 25) return 'Below average';
-  return 'Low';
-}
+// weighting it too would double-count both. Weights/metric order/minutes floor/
+// grade words now live in physicalConfig.js — the same table
+// Pipeline\build_physical.py uses — not a second hand-copied ladder here.
+// Colour still comes from radarColor (TeamReport.js) — the same red-orange-
+// yellow-green ramp the radar wedges/value pills/percentile bars use, so one
+// value is always one colour everywhere on this card; gradeWord's bands are
+// just the words, not a second colour scale.
 
 // Raw weighted average of the player's percentiles (metricPP) — no GK/minutes
 // gating here, since this also runs for every OTHER member of the ranking cohort
@@ -104,7 +88,7 @@ function athleticGradeLabel(v) {
 // the scatter-wide one) — both expose the same `.make(key, valOf, flip)` call.
 function athleticCompositeOf(p, metricPP, weightCols) {
   if (!metricPP || !weightCols) return null;
-  const table = ATHLETIC_GRADE_WEIGHTS[p.__posGroup] || ATHLETIC_GRADE_WEIGHTS.default;
+  const table = GRADE_WEIGHTS[p.__posGroup] || GRADE_WEIGHTS.default;
   let sum = 0, totalW = 0;
   for (let i = 0; i < ATHLETIC_GRADE_METRIC_NAMES.length; i++) {
     const key = weightCols[i], w = table[ATHLETIC_GRADE_METRIC_NAMES[i]] || 0;
@@ -115,21 +99,37 @@ function athleticCompositeOf(p, metricPP, weightCols) {
   return totalW > 0 ? sum / totalW : null;
 }
 // GKs never get a grade (their physical demands don't match these weights), and
-// a grade needs a real sample — ATHLETIC_GRADE_MIN_MINUTES raw minutes,
-// independent of the page's own (lower default) Minimum minutes filter. A
-// weighted average of percentiles compresses towards 50, so the composite above
-// is itself re-ranked as a percentile within rankPP — the same cohort (Position
-// group + League/All + Season), but restricted to other qualifying, non-GK rows,
-// so the final grade spans a true spread instead of bunching in the middle.
-// Scaled 0-99 and rounded, like every other score in the app, rather than left
-// as a 0-100 float. Callers separately flag anyone under ATHLETIC_GRADE_LOW_MINUTES
-// as "Low minutes" (still graded, just a smaller/less reliable sample).
+// a grade needs a real sample — MIN_PHYSICAL_MINUTES raw minutes, independent of
+// the page's own (lower default) Minimum minutes filter. A weighted average of
+// percentiles compresses towards 50, so the composite above is itself re-ranked
+// as a percentile within rankPP — the same cohort (Position group + League/All +
+// Season), but restricted to other qualifying, non-GK rows, so the final grade
+// spans a true spread instead of bunching in the middle. Scaled 0-99 and
+// rounded, like every other score in the app, rather than left as a 0-100 float.
 function athleticGradeOf(p, metricPP, rankPP, weightCols) {
   if (!metricPP || !rankPP || !weightCols || p.__posGroup === 'GK') return null;
-  if (p.__minutes == null || p.__minutes < ATHLETIC_GRADE_MIN_MINUTES) return null;
+  if (p.__minutes == null || p.__minutes < MIN_PHYSICAL_MINUTES) return null;
   if (athleticCompositeOf(p, metricPP, weightCols) == null) return null;
   const pctRank = rankPP.make('__athleticComposite', q => athleticCompositeOf(q, metricPP, weightCols), false)(p);
   return pctRank == null ? null : Math.round(pctRank * 99 / 100);
+}
+
+// Running archetype: unweighted cohort percentiles (not position-weighted like
+// the grade above) of the same 7 columns, paired into volume/intensity/
+// repeatability/speed and classified by physicalConfig.js's shared rules — see
+// Pipeline\build_physical.py's identical ARCHETYPE_INPUTS/ARCHETYPE_RULES.
+// `weightCols` is ATHLETIC_GRADE_METRIC_NAMES's resolved columns (same order:
+// Sprints, Sprint m, HSR m, Top speed, HI%, Distance, Running), reused as-is —
+// archetype needs exactly those same 7, just regrouped and never re-ranked.
+function archetypeOf(p, metricPP, weightCols) {
+  if (!metricPP || !weightCols) return null;
+  const pct = i => metricPP.make(weightCols[i], q => q[weightCols[i]], false)(p);
+  const [sprints, sprintM, hsrM, topSpeed, hiPct, distance, running] = weightCols.map((_, i) => pct(i));
+  if ([sprints, sprintM, hsrM, topSpeed, hiPct, distance, running].some(v => v == null)) return null;
+  const volume = (distance + running) / 2, intensity = (hsrM + hiPct) / 2,
+    repeatability = (sprints + sprintM) / 2, speed = topSpeed;
+  return { name: classifyArchetype(p.__posGroup, volume, intensity, repeatability, speed),
+    volume, intensity, repeatability, speed };
 }
 
 const normHeader = s => String(s || '').trim().toLowerCase();
@@ -333,16 +333,13 @@ function PctBar({ label, pct, val }) {
 
 // Prominent header badge — same radarColor scale as the wedges/bars, so a given
 // Athletic grade always reads as the same colour everywhere on the card.
-// `lowMinutes`: the player cleared ATHLETIC_GRADE_MIN_MINUTES but not the fuller
-// ATHLETIC_GRADE_LOW_MINUTES sample — still graded, just flagged as a smaller one.
-function GradeBadge({ grade, lowMinutes }) {
+function GradeBadge({ grade }) {
   const col = grade != null ? radarColor(grade) : '#475569';
   return (
     <div style={{ width:112, flexShrink:0, boxSizing:'border-box', display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', gap:2, textAlign:'center', padding:'10px 8px', borderRadius:14, border:`1px solid ${grade != null ? toRgba(col, 0.5) : '#1e2d45'}`, background: grade != null ? toRgba(col, 0.12) : 'transparent' }}>
       <div style={{ fontSize:9.5, fontWeight:700, letterSpacing:'0.07em', textTransform:'uppercase', color:'#94a3b8' }}>Grade</div>
       <div style={{ fontSize:36, fontWeight:900, lineHeight:1, color:col }}>{grade != null ? grade : '—'}</div>
-      {grade != null && <div style={{ fontSize:12, fontWeight:700, color:col }}>{athleticGradeLabel(grade)}</div>}
-      {grade != null && lowMinutes && <div style={{ fontSize:8.5, fontWeight:600, color:'#64748b', marginTop:1 }}>Low minutes</div>}
+      {grade != null && <div style={{ fontSize:12, fontWeight:700, color:col }}>{gradeWord(grade)}</div>}
     </div>
   );
 }
@@ -580,11 +577,11 @@ export default function CustomScatter({ players = [] }) {
     return percentilePool(pool, p => `${p.__posGroup || ''}||${p.__season || ''}||${filterCols.league ? (p.__league || '') : ''}`);
   }, [parsed, filterCols.minutes, filterCols.league, minMinutesNum, athleticWeightCols]);
   // Ranking cohort for the scatter field: same (Position group, Season, League) key,
-  // but restricted to the ATHLETIC_GRADE_MIN_MINUTES+, non-GK rows the composite is
+  // but restricted to the MIN_PHYSICAL_MINUTES+, non-GK rows the composite is
   // re-ranked against — see athleticGradeOf's comment for why this second pool exists.
   const athleticRankPP = useMemo(() => {
     if (!parsed || !athleticWeightCols || !filterCols.minutes) return null;
-    const pool = parsed.items.filter(p => p.__posGroup !== 'GK' && p.__minutes != null && p.__minutes >= ATHLETIC_GRADE_MIN_MINUTES);
+    const pool = parsed.items.filter(p => p.__posGroup !== 'GK' && p.__minutes != null && p.__minutes >= MIN_PHYSICAL_MINUTES);
     return percentilePool(pool, p => `${p.__posGroup || ''}||${p.__season || ''}||${filterCols.league ? (p.__league || '') : ''}`);
   }, [parsed, filterCols.minutes, filterCols.league, athleticWeightCols]);
 
@@ -613,7 +610,7 @@ export default function CustomScatter({ players = [] }) {
       p.__posGroup !== 'GK' &&
       (!filterCols.posGroup || p.__posGroup === selectedPlayer.__posGroup) &&
       (!filterCols.season || p.__season === selectedPlayer.__season) &&
-      p.__minutes != null && p.__minutes >= ATHLETIC_GRADE_MIN_MINUTES);
+      p.__minutes != null && p.__minutes >= MIN_PHYSICAL_MINUTES);
     const byLeague = cohortScope === 'league' && !!filterCols.league;
     return percentilePool(pool, byLeague ? (p => p.__league) : null);
   }, [selectedPlayer, parsed, filterCols, cohortScope, athleticWeightCols]);
@@ -624,7 +621,11 @@ export default function CustomScatter({ players = [] }) {
   const athleticGrade = useMemo(() => (selectedPlayer && cohort && athleticRankPool
     ? athleticGradeOf(selectedPlayer, cohort.pp, athleticRankPool, athleticWeightCols) : null),
     [selectedPlayer, cohort, athleticRankPool, athleticWeightCols]);
-  const athleticGradeLowMinutes = !!(selectedPlayer && selectedPlayer.__minutes != null && selectedPlayer.__minutes < ATHLETIC_GRADE_LOW_MINUTES);
+  // Running archetype: same cohort as the grade/radar (cohort.pp, League/All
+  // leagues respected), but unweighted and never re-ranked — see archetypeOf.
+  const archetype = useMemo(() => (selectedPlayer && cohort
+    ? archetypeOf(selectedPlayer, cohort.pp, athleticWeightCols) : null),
+    [selectedPlayer, cohort, athleticWeightCols]);
 
   // "vs 74 Championship FBs, 2026-27" — shared by the live panel and the exported card.
   const cohortLine = useMemo(() => {
@@ -686,15 +687,15 @@ export default function CustomScatter({ players = [] }) {
         <div style="width:220px;height:190px;flex-shrink:0;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;border-radius:18px;border:1px solid ${athleticGrade != null ? toRgba(gradeCol, 0.5) : '#1e2d45'};background:${athleticGrade != null ? toRgba(gradeCol, 0.12) : 'transparent'}">
           <div style="font-size:14px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#94a3b8">Athletic grade</div>
           <div style="font-size:84px;font-weight:900;line-height:1;color:${gradeCol}">${athleticGrade != null ? athleticGrade : '—'}</div>
-          ${athleticGrade != null ? `<div style="font-size:22px;font-weight:800;color:${gradeCol}">${esc(athleticGradeLabel(athleticGrade))}</div>` : ''}
-          ${athleticGrade != null && athleticGradeLowMinutes ? '<div style="font-size:13px;font-weight:600;color:#64748b">Low minutes</div>' : ''}
+          ${athleticGrade != null ? `<div style="font-size:22px;font-weight:800;color:${gradeCol}">${esc(gradeWord(athleticGrade))}</div>` : ''}
         </div>`;
       // Small muted label above a bold value, a few of these in a row, evenly
       // spaced — same treatment as the live panel's stat row.
       const stat = (label, value) => `<div><div style="font-size:13px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:#64748b">${label}</div><div style="font-size:28px;font-weight:800;color:#e2e8f4;margin-top:4px">${esc(value)}</div></div>`;
       const stats = [selectedPlayer.__position && stat('Position', selectedPlayer.__position),
         selectedPlayer.__age != null && stat('Age', selectedPlayer.__age),
-        selectedPlayer.__minutes != null && stat('Minutes', selectedPlayer.__minutes)].filter(Boolean).join('');
+        selectedPlayer.__minutes != null && stat('Minutes', selectedPlayer.__minutes),
+        archetype && stat('Archetype', archetype.name)].filter(Boolean).join('');
       // Wide enough for the longest wrapped line at EXPORT_FONT, tall enough for a
       // 2-line label past the ring on every side — centred via the flex:1 wrapper
       // below rather than hand-placed, so it isn't sensitive to the header/footer's
@@ -736,7 +737,7 @@ export default function CustomScatter({ players = [] }) {
         if (dataUrl) await deliverPng(dataUrl, `physical_${slug(selectedPlayer.__label)}_${slug(selectedPlayer.__season || '')}.png`);
       } finally { el.remove(); }
     } finally { setRadarBusy(false); }
-  }, [selectedPlayer, radarRows, cohortLine, athleticGrade, athleticGradeLowMinutes, hasPer90Note, headerPhotoUrl, headerCrestUrl, headerLeagueLogoUrl]);
+  }, [selectedPlayer, radarRows, cohortLine, athleticGrade, archetype, hasPer90Note, headerPhotoUrl, headerCrestUrl, headerLeagueLogoUrl]);
 
   // Radar only: same radius/label sizing as the full card, on a square 1080x1080
   // canvas, centred, with no header/grade/cohort/footer.
@@ -980,7 +981,7 @@ export default function CustomScatter({ players = [] }) {
                     <span style={{ whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{[selectedPlayer.__league, selectedPlayer.__season].filter(Boolean).join(' · ')}</span>
                   </div>
                   <div style={{ display:'flex', alignItems:'flex-start', gap:28, marginTop:9 }}>
-                    {[['Position', selectedPlayer.__position], ['Age', selectedPlayer.__age], ['Minutes', selectedPlayer.__minutes]]
+                    {[['Position', selectedPlayer.__position], ['Age', selectedPlayer.__age], ['Minutes', selectedPlayer.__minutes], ['Archetype', archetype?.name]]
                       .filter(([, v]) => v != null).map(([label, value]) => (
                         <div key={label}>
                           <div style={{ fontSize:8.5, fontWeight:700, letterSpacing:'0.07em', textTransform:'uppercase', color:'#64748b' }}>{label}</div>
@@ -989,7 +990,7 @@ export default function CustomScatter({ players = [] }) {
                       ))}
                   </div>
                 </div>
-                <GradeBadge grade={athleticGrade} lowMinutes={athleticGradeLowMinutes}/>
+                <GradeBadge grade={athleticGrade}/>
               </div>
             </div>
             {filterCols.league && (

@@ -7,6 +7,7 @@ import { roleScoresFor, roleScoresForSeason, classifyArchetypeWithFallback, fall
 import { ARCHETYPE_CONFIG } from './archetypeConfig';
 import { METRIC_PALETTES, METRIC_PALETTE_GROUPS, paletteColorAt, paletteGradientStops, valueToUnitT, percentileOf,
   SOLID_PRESETS, solidMonoFor, QUADRANT_THEMES, QUADRANT_THEME_ORDER } from './scatterPalettes';
+import { PHYSICAL_METRICS, physicalFor } from './physicalConfig';
 
 // Scatter view of the current Scout Index result list: plots the top N of the
 // already filtered + sorted players (App passes `sorted`). Canvas, drawn by one
@@ -174,7 +175,38 @@ function buildFields(ctx) {
       pctDomain: ctx.metricMode === 'pct',
     });
   }
+  // Physical (Sofascore via physical.json, see Pipeline\build_physical.py).
+  // Absent entirely when physical.json didn't load (ctx.physicalData null) or
+  // for a player-season under its 350-minute floor / too-small a league pool
+  // — get() just returns null then, same "no data" behaviour as any other
+  // optional field above, never a crash or a missing-file error.
+  for (const m of PHYSICAL_METRICS) {
+    f.push({
+      key:'phys:'+m.key, group:`Physical (${seasonTag})`, metric:true, neutral:true,
+      label: ctx.metricMode === 'pct' ? `${m.label} (percentile)` : m.label,
+      get: p => {
+        const rec = physicalFor(ctx.physicalData, p.id, physicalSeasonFor(p, ctx));
+        if (!rec) return null;
+        return ctx.metricMode === 'pct' ? rec[m.key + '_pct'] : rec[m.key];
+      },
+      pctDomain: ctx.metricMode === 'pct',
+    });
+  }
+  f.push({ key:'phys:grade', group:'Physical', neutral:true, label:'Athletic Grade',
+    get: p => physicalFor(ctx.physicalData, p.id, physicalSeasonFor(p, ctx))?.athleticGrade ?? null });
+  for (const comp of ['volume', 'intensity', 'repeatability', 'speed']) {
+    f.push({ key:'phys:'+comp, group:'Physical', neutral:true,
+      label: `Running archetype: ${comp[0].toUpperCase()}${comp.slice(1)}`,
+      get: p => physicalFor(ctx.physicalData, p.id, physicalSeasonFor(p, ctx))?.archetypeScores?.[comp] ?? null });
+  }
   return f;
+}
+// Same season a player's other per-90/season-detail fields resolve to for the
+// current season filter (seasonRowForCtx), just read as a plain string so it
+// can index physical.json's players[id][season] shape directly.
+function physicalSeasonFor(p, ctx) {
+  const h = seasonRowForCtx(p, ctx);
+  return h ? h.s : null;
 }
 
 function niceStep(raw) {
@@ -2014,7 +2046,7 @@ const archetypeLegendSimple = pos => {
   ];
 };
 
-export default function ScatterChart({ players, allPlayers, getDisplayScore, seasonFilter, scoreMode, rawMode, outlierMode, roleKey, leagues, onSelect, onClose, contextLabel }) {
+export default function ScatterChart({ players, allPlayers, getDisplayScore, seasonFilter, scoreMode, rawMode, outlierMode, roleKey, leagues, onSelect, onClose, contextLabel, physicalData }) {
   const hasArchetype = !!ARCHETYPE_CONFIG[roleKey];
   // Both the quadrant axes and the archetype colour follow the sidebar's
   // season filter, same convention as every other season-aware field in
@@ -2077,8 +2109,8 @@ export default function ScatterChart({ players, allPlayers, getDisplayScore, sea
   // colour mode, or a non-archetype position group) — same wording as the
   // rest of the app's "All seasons" convention (e.g. the Minutes field).
   const genericSeasonLabel = seasonFilter === 'all' ? 'latest season' : seasonFilter;
-  const buildFieldsFor = useCallback(metricMode => buildFields({ getDisplayScore, seasonFilter, scoreMode, rawMode, outlierMode, metricMode, roleKey, leagues, archPoolScores }),
-    [getDisplayScore, seasonFilter, scoreMode, rawMode, outlierMode, roleKey, leagues, archPoolScores]);
+  const buildFieldsFor = useCallback(metricMode => buildFields({ getDisplayScore, seasonFilter, scoreMode, rawMode, outlierMode, metricMode, roleKey, leagues, archPoolScores, physicalData }),
+    [getDisplayScore, seasonFilter, scoreMode, rawMode, outlierMode, roleKey, leagues, archPoolScores, physicalData]);
   const displayIsScore = tableIsScore({ seasonFilter, scoreMode, rawMode, outlierMode });
   const colorModes = useMemo(() => [
     ['position', 'Position'], ['careerScore', 'Career score'], ['potentialScore', 'Potential'],
