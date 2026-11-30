@@ -411,7 +411,7 @@ export const SCORE_TIERS=[
   {min:81,label:'Elite Premier League',short:'Elite PL',stars:5.0,color:'#22c55e'},
   {min:77,label:'Excellent Premier League',short:'Excellent PL',stars:4.5,color:'#4ade80'},
   {min:72,label:'Premier League Level',short:'PL Level',stars:4.0,color:'#86efac'},
-  {min:68,label:'Strong Championship / Borderline PL',short:'Strong Champ',stars:3.5,color:'#fde047'},
+  {min:68,label:'Very Good Championship',short:'V.Good Champ',stars:3.5,color:'#fde047'},
   {min:64,label:'Championship Level',short:'Championship',stars:3.0,color:'#fb923c'},
   {min:59,label:'League One Level',short:'League One',stars:2.5,color:'#f87171'},
   {min:55,label:'League Two Level',short:'League Two',stars:2.0,color:'#ef4444'},
@@ -488,11 +488,30 @@ export function starLabel(stars){
   return (nonWorldClass||matches[0]).label;
 }
 
+// marketValue/xValue arrive from the pipeline in euros (Wyscout's native
+// currency); formatMV is the one place that turns that into the £ figure
+// shown everywhere (PlayerCard, QuickCard, PlayerScoutingCard, PlayerPager,
+// PlayerOnePager, App.js/ClubTool.js chips+tables). One fixed rate so every
+// surface converts the same way instead of just relabelling euros as pounds.
+export const EUR_TO_GBP=0.86;
+// Single source for the xValue-vs-market-value gap. Computed from the same
+// xValue/marketValue fields every surface displays (both euros, so the %
+// is currency-invariant), never from the pipeline's stored xValueGapPct —
+// that field is computed in build_players.py before the model/CIES
+// overrides applied just below it, so it can disagree with the xValue or
+// marketValue actually shown. Positive = xValue > MV = undervalued;
+// negative = MV > xValue = overvalued. Null (not 0) when there's no real MV,
+// so callers render "—" instead of a misleading 0%.
+export function valueGapPct(p){
+  if(!p||!(p.marketValue>0)||p.xValue==null) return null;
+  return (p.xValue-p.marketValue)/p.marketValue*100;
+}
 export function formatMV(v){
   if(!v||v<=0) return '—';
-  if(v>=1000000) return `£${(v/1000000).toFixed(1)}m`;
-  if(v>=1000) return `£${Math.round(v/1000)}k`;
-  return `£${v}`;
+  const g=v*EUR_TO_GBP;
+  if(g>=1000000) return `£${(g/1000000).toFixed(1)}m`;
+  if(g>=1000) return `£${Math.round(g/1000)}k`;
+  return `£${Math.round(g)}`;
 }
 export function formatFoot(f){
   if(!f||f==='unknown'||f==='nan') return '—';

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { SCORE_TIERS, POS_COLORS, METRIC_OPTIONS, METRIC_OPTIONS_EXTRA, seasonDetailFor, metricFromDetail, ROLES_BY_KEY, ROLE_KEY_LABELS,
-  SCORE_DOT_STEPS, SCORE_DOT_LOW, scoreDotColor, EXPORT_W, EXPORT_H, seasonClubFor, seasonRowFor, seasonPositionFor, ALL_SEASONS } from './constants';
+  SCORE_DOT_STEPS, SCORE_DOT_LOW, scoreDotColor, EXPORT_W, EXPORT_H, seasonClubFor, seasonRowFor, seasonPositionFor, ALL_SEASONS, EUR_TO_GBP, valueGapPct } from './constants';
 import { useIsMobile, deliverPng } from './utils';
 import { ensureMontserratEmbedded } from './CoachCard';
 import { roleScoresFor, roleScoresForSeason, classifyArchetypeWithFallback, fallbackRoleScoreFor, fallbackRoleScoreForSeason, simpleFamilyOf, computeQuadrantScores, computeQuadrantScoresCareerBlend } from './archetypeEngine';
@@ -49,7 +49,9 @@ const THEMES = {
   },
 };
 
-const money = v => v >= 1e6 ? `£${(v/1e6).toFixed(1)}m` : `£${Math.round(v/1e3)}k`;
+// v is euros (same marketValue/xValue fields PlayerCard shows) — convert with
+// the same EUR_TO_GBP constant formatMV uses, rather than relabelling euros as £.
+const money = v => { const g=v*EUR_TO_GBP; return g >= 1e6 ? `£${(g/1e6).toFixed(1)}m` : `£${Math.round(g/1e3)}k`; };
 const posOrNull = v => (v != null && v > 0 ? v : null);
 // Used to be a display-only override splitting the old 61-67 gap into an extra
 // "L1-CH"/63 line — Version R's table already has tiers at 64 and 68 (a 4-point
@@ -125,7 +127,7 @@ function buildFields(ctx) {
     { key:'zCareer', group:'Score', label:'Z-score (career)', short:'Z career', get:p=>(Number.isFinite(p.zScore) ? p.zScore : null) },
     { key:'xValue', group:'Value', neutral:true, label:'xValue', get:p=>posOrNull(p.xValue), fmt:money },
     { key:'marketValue', group:'Value', neutral:true, label:'Market value', get:p=>posOrNull(p.marketValue), fmt:money },
-    { key:'xValueGapPct', group:'Value', neutral:true, label:'Value gap %', get:p=>p.xValueGapPct },
+    { key:'xValueGapPct', group:'Value', neutral:true, label:'Value gap %', get:p=>valueGapPct(p) },
     { key:'age', group:'Profile', label:'Age', get:p=>p.age, words:['Older', 'Younger'], neutral:true },
     { key:'height', group:'Profile', neutral:true, label:'Height (cm)', get:p=>posOrNull(p.height) },
     { key:'minutes', group:'Profile', neutral:true, label:`Minutes (${ctx.seasonFilter==='all'?'latest season':ctx.seasonFilter})`, get:p=>seasonDetailFor(p,ctx.seasonFilter,ctx.leagues)?.minutes ?? null },

@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { YOUTH_LEAGUES, scoreBandColor, formatMV, formatFoot, ROLE_KEY_LABELS, divColor, LEAGUE_STRENGTHS, scoreLabel, scoreToStars, POSITION_ATTRIBUTES, playerHasAttribute, GBE_LEAGUE_BANDS, CURRENT_SEASON, latestSeasonDetail, POS_COLORS, metricLabel, SCORE_TIERS, tierLineColor } from './constants';
+import { YOUTH_LEAGUES, scoreBandColor, formatMV, valueGapPct, formatFoot, ROLE_KEY_LABELS, divColor, LEAGUE_STRENGTHS, scoreLabel, scoreToStars, POSITION_ATTRIBUTES, playerHasAttribute, GBE_LEAGUE_BANDS, CURRENT_SEASON, latestSeasonDetail, POS_COLORS, metricLabel, SCORE_TIERS, tierLineColor } from './constants';
 
 const APP_ROLES = {
   GK:  ['Shot Stopper GK','Ball Playing GK','Sweeper GK'],
@@ -1130,7 +1130,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                 return <>{allFlags.map((ctry,i)=>flagUrl(ctry)?<img key={i} src={flagUrl(ctry)} alt={ctry} title={ctry} style={{width:20,height:15,objectFit:'cover',borderRadius:1,opacity:i>=passports.length?0.7:1}}/>:null)}</>;
               })()}
               </div>}
-              {player.marketValue&&<Tag label={`💰 ${formatMV(player.marketValue)}`} bg='#0d1220' color='#94a3b8'/>}
+              {player.marketValue>0&&<Tag label={`💰 ${formatMV(player.marketValue)}`} bg='#0d1220' color='#94a3b8'/>}
               {player.onLoan&&<Tag label='On Loan' bg='#160f30' color='#a78bfa'/>}
             </div>
           </div>
@@ -1175,7 +1175,9 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
               </div>
             </div>
 
-            {player.xValue&&(
+            {player.xValue&&(()=>{
+              const gapPct=valueGapPct(player);
+              return (
               <div style={{background:'#0d1624',border:'1px solid #1e2d45',borderRadius:9,padding:'14px'}}>
                 <div style={{...SEC,marginBottom:8}}>xValue Analysis</div>
                 <div style={{display:'grid',gridTemplateColumns:isMobile?'repeat(2,1fr)':'repeat(3,1fr)',gap:10,marginBottom:10}}>
@@ -1188,8 +1190,11 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                     // — "—" rather than the old flat £200k-per-league guess. Pipeline-side
                     // (Pipeline\build_players.py/train_xvalue.py), 2026-10-27.
                     {label:'xValue',val:player.xValue!=null?formatMV(player.xValue):'—',color:'#93c5fd',sub:player.xValueMvSource==='model'?'Model estimate':player.xValueMvSource==='wyscout'?'Wyscout':'no MV or model value'},
-                    {label:'Actual MV',val:player.marketValue?formatMV(player.marketValue):'No MV data',color:'#94a3b8',sub:player.marketValue?'Wyscout':''},
-                    {label:'Value Gap',val:player.marketValue>0?(player.xValueGapPct>0?'+':'')+player.xValueGapPct?.toFixed(0)+'%':'—',color:player.xValueGapPct>20?'#22c55e':player.xValueGapPct<-20?'#ef4444':'#94a3b8',sub:player.xValueGapPct>20?'Undervalued':player.xValueGapPct<-20?'Overvalued':'Fair value'},
+                    // marketValueSource is 'cies' when there's no real Wyscout MV and
+                    // build_players.py fell back to train_xvalue.py's CIES-matched
+                    // estimate (see the NOTE above xvalue_source in build_players.py).
+                    {label:'Actual MV',val:player.marketValue>0?formatMV(player.marketValue):'No MV data',color:'#94a3b8',sub:player.marketValue>0?(player.marketValueSource==='cies'?'CIES estimate':'Wyscout'):''},
+                    {label:'Value Gap',val:gapPct!=null?(gapPct>0?'+':'')+gapPct.toFixed(0)+'%':'—',color:gapPct>20?'#22c55e':gapPct<-20?'#ef4444':'#94a3b8',sub:gapPct==null?'':gapPct>20?'Undervalued':gapPct<-20?'Overvalued':'Fair value'},
                   ].map(({label,val,color,sub})=>(
                     <div key={label} style={{background:'#07090f',border:'1px solid #131c2e',borderRadius:7,padding:'10px',textAlign:'center'}}>
                       <div style={{fontSize:8,fontWeight:700,color:'#475569',letterSpacing:'0.1em',textTransform:'uppercase',marginBottom:4}}>{label}</div>
@@ -1200,7 +1205,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                 </div>
                 <div style={{display:'flex',gap:12,fontSize:10,color:'#64748b'}}>
                   <span>Performance: <strong style={{color:'#c8d4e8'}}>{player.rawPct?.toFixed(0) ?? player.perfPct?.toFixed(0)}th pct</strong> in league (raw)</span>
-                  <span>Multiplier: <strong style={{color:'#c8d4e8'}}>{player.xMultiplier?.toFixed(2)}x</strong></span>
+                  {player.xMultiplier!=null&&<span>Multiplier: <strong style={{color:'#c8d4e8'}}>{player.xMultiplier.toFixed(2)}x</strong></span>}
                   {/* xValueContractYrs is now actually computed by compute_xvalue() in
                       Pipeline\build_players.py (2026-10-27) — null only when the player's
                       own contract-expiry date couldn't be parsed at all, not a dead field
@@ -1210,10 +1215,11 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                   <span>Contract: <strong style={{color:'#c8d4e8'}}>{player.xValueContractYrs ?? '—'}{player.xValueContractYrs!=null?' yrs':''}</strong>{player.isEnglish&&<span style={{marginLeft:6}}>🏴󠁧󠁢󠁥󠁮󠁧󠁿 English +20%</span>}</span>
                 </div>
                 <div style={{marginTop:6,fontSize:9,color:'#334155'}}>
-                  xValue = base MV adjusted by raw league percentile, then × (performance +50%/+30%) × age × nationality × contract. Gap vs Transfermarkt listing.
+                  xValue = base MV adjusted by raw league percentile, then × (performance +50%/+30%) × age × nationality × contract. Gap vs {player.marketValueSource==='cies'?'CIES estimate':'Transfermarkt'} listing.
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {/* Season selector */}
             {allStdRows.length>0&&(

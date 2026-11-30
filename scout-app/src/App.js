@@ -29,7 +29,7 @@ function TcRange({cat,min,max,on,onChange}){
 }
 const tcRangeText=(min,max)=>min<=0&&max>=100?'any':min<=0?`bottom ${max}%`:max>=100?`top ${100-min}%`:`${min}–${max} pct`;
 import { Photo, Crest, photoUrl, useIsMobile, deliverJson } from './utils';
-import { scoreBandColor, formatMV, formatFoot, ROLE_KEY_LABELS, ROLES_BY_KEY, POSITION_ATTRIBUTES, playerHasAttribute, ALL_LEAGUES, DEFAULT_LEAGUES, HIDDEN_LEAGUES, YOUTH_LEAGUES, PRESET_LEAGUES, COUNTRY_TO_REGION, GBE_LEAGUE_BANDS, leagueToRegion, leagueToBand, scoreLabel, scoreToStars, promotionBadge, ALL_SEASONS, CURRENT_SEASON, PREV_SEASON, seasonRoleKeyFor, seasonBucketMatch, seasonDetailFor, seasonRowFor, seasonEntryFor, seasonClubFor, leagueSeasonMatch, seasonLeagueFor, metricFromDetail, METRIC_OPTIONS, LEAGUE_STRENGTHS, CAREER_POSITION_GROUPS, styleRolesFor, styleScoreDisplay } from './constants';
+import { scoreBandColor, formatMV, valueGapPct, formatFoot, ROLE_KEY_LABELS, ROLES_BY_KEY, POSITION_ATTRIBUTES, playerHasAttribute, ALL_LEAGUES, DEFAULT_LEAGUES, HIDDEN_LEAGUES, YOUTH_LEAGUES, PRESET_LEAGUES, COUNTRY_TO_REGION, GBE_LEAGUE_BANDS, leagueToRegion, leagueToBand, scoreLabel, scoreToStars, promotionBadge, ALL_SEASONS, CURRENT_SEASON, PREV_SEASON, seasonRoleKeyFor, seasonBucketMatch, seasonDetailFor, seasonRowFor, seasonEntryFor, seasonClubFor, leagueSeasonMatch, seasonLeagueFor, metricFromDetail, METRIC_OPTIONS, LEAGUE_STRENGTHS, CAREER_POSITION_GROUPS, styleRolesFor, styleScoreDisplay } from './constants';
 
 // Re-exported so anything that already imports these from App.js keeps working —
 // but there is now ONE implementation, in utils.js, rather than a second copy here.
@@ -746,9 +746,9 @@ export default function App(){
       }
       if(showXValueFilter&&p.xValue&&p.xValue<xValueMin*1000000) return false;
       if(showXValueFilter&&xValueMax<50&&p.xValue&&p.xValue>xValueMax*1000000) return false;
-      if(xValueFilter==='undervalued'&&!(p.xValueGapPct>20&&p.marketValue>0)) return false;
-      if(xValueFilter==='gems'&&!(p.xValueGapPct>50&&p.marketValue>0)) return false;
-      if(xValueFilter==='overvalued'&&!(p.xValueGapPct<-20&&p.marketValue>0)) return false;
+      if(xValueFilter==='undervalued'&&!(valueGapPct(p)>20)) return false;
+      if(xValueFilter==='gems'&&!(valueGapPct(p)>50)) return false;
+      if(xValueFilter==='overvalued'&&!(valueGapPct(p)<-20)) return false;
       for(const mf of metricFilters){
         if(!mf.key) continue;
         const m=getMetricPct(p,mf.key,seasonFilter,leagues);
@@ -778,6 +778,11 @@ export default function App(){
       if(sort.col==='careerScore'){
         const av=getDisplayScore(x)??(sort.asc?Infinity:-Infinity);
         const bv=getDisplayScore(y)??(sort.asc?Infinity:-Infinity);
+        return sort.asc?av-bv:bv-av;
+      }
+      if(sort.col==='xValueGapPct'){
+        const av=valueGapPct(x)??(sort.asc?Infinity:-Infinity);
+        const bv=valueGapPct(y)??(sort.asc?Infinity:-Infinity);
         return sort.asc?av-bv:bv-av;
       }
       const av=x[sort.col]??(sort.asc?Infinity:-Infinity);
@@ -1479,7 +1484,7 @@ export default function App(){
                         <span style={{...T.chip,color:'#22c55e'}}>Pot {(p.potentialScore||p.careerScore).toFixed(1)}</span>
                         {p.xValue!=null?<span style={{...T.chip,color:'#93c5fd'}}>xV {formatMV(p.xValue)}</span>:null}
                         {p.marketValue>0&&<span style={T.chip}>MV {formatMV(p.marketValue)}</span>}
-                        {p.xValue&&p.marketValue>0&&p.xValueGapPct!=null&&<span style={{...T.chip,color:p.xValueGapPct>20?'#22c55e':p.xValueGapPct<-20?'#ef4444':'#94a3b8'}}>{p.xValueGapPct>0?'+':''}{p.xValueGapPct.toFixed(0)}% vs MV</span>}
+                        {(()=>{const gp=valueGapPct(p);return gp!=null&&<span style={{...T.chip,color:gp>20?'#22c55e':gp<-20?'#ef4444':'#94a3b8'}}>{gp>0?'+':''}{gp.toFixed(0)}% vs MV</span>;})()}
                         {p.contract&&p.contract!=='nan'&&<span style={{...T.chip,color:p.contractYear<=2026?'#fbbf24':'#94a3b8'}}>{p.contract}</span>}
                         {!outlierMode&&promo&&<span style={{...T.chip,color:'#22c55e'}}>{promo}</span>}
                       </div>
@@ -1550,7 +1555,7 @@ export default function App(){
                           {!hiddenCols.has('seasons')&&<td style={{...T.td,color:'#94a3b8'}}>{p.seasons}</td>}
                           {!hiddenCols.has('potentialScore')&&<td style={T.td}><div style={{display:'flex',alignItems:'center',gap:4}}><div style={{width:6,height:6,borderRadius:'50%',background:'#22c55e',flexShrink:0}}/><span style={{fontWeight:600,color:'#22c55e',fontSize:11}}>{(p.potentialScore||p.careerScore)?.toFixed(1) ?? '—'}</span></div></td>}
                           {!hiddenCols.has('xValue')&&<td style={T.td}>{p.xValue!=null?<span style={{fontSize:11,fontWeight:700,color:'#93c5fd'}}>{formatMV(p.xValue)}</span>:<span style={{color:'#475569'}}>—</span>}</td>}
-                          {!hiddenCols.has('xValueGapPct')&&<td style={T.td}>{p.xValue&&p.marketValue>0&&p.xValueGapPct!=null?<span style={{fontSize:11,fontWeight:700,color:p.xValueGapPct>20?'#22c55e':p.xValueGapPct<-20?'#ef4444':'#94a3b8'}}>{p.xValueGapPct>0?'+':''}{p.xValueGapPct.toFixed(0)}%</span>:<span style={{color:'#475569'}}>—</span>}</td>}
+                          {!hiddenCols.has('xValueGapPct')&&<td style={T.td}>{(()=>{const gp=valueGapPct(p);return gp!=null?<span style={{fontSize:11,fontWeight:700,color:gp>20?'#22c55e':gp<-20?'#ef4444':'#94a3b8'}}>{gp>0?'+':''}{gp.toFixed(0)}%</span>:<span style={{color:'#475569'}}>—</span>;})()}</td>}
                           {!hiddenCols.has('marketValue')&&<td style={{...T.td,color:'#94a3b8'}}>{formatMV(p.marketValue)}</td>}
                           {!hiddenCols.has('contract')&&<td style={{...T.td,color:p.contractYear<=2026?'#fbbf24':'#94a3b8',fontSize:11}}>{p.contract&&p.contract!=='nan'?p.contract:'—'}</td>}
                         </tr>

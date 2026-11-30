@@ -1,7 +1,7 @@
 // ClubTool.js v5 - Template League dropdown sorted alphabetically. Height filter (v4), Nationality/Min Role Score/Scoring Mode (v2-3) kept.
 import React, { useState, useMemo } from 'react';
 import PlayerCard from './PlayerCard';
-import { scoreBandColor, scoreLabel, formatMV, ROLE_KEY_LABELS, ROLES_BY_KEY,
+import { scoreBandColor, scoreLabel, formatMV, valueGapPct, ROLE_KEY_LABELS, ROLES_BY_KEY,
          ALL_LEAGUES, LEAGUE_STRENGTHS, promotionBadge, divColor, PRESET_LEAGUES,
          leagueToRegion, leagueToBand,
          POSITION_ATTRIBUTES, playerHasAttribute, ALL_SEASONS, CURRENT_SEASON, METRIC_OPTIONS } from './constants';
@@ -427,10 +427,10 @@ export default function ClubTool({players}){
       if(role&&!(p.roleCareerScores||{})[role]) return false;
       if(sideFilter!=='Any'&&p.side&&p.side!=='C'&&p.side!==sideFilter) return false;
       if(footFilter!=='Any'&&p.foot&&p.foot!=='unknown'&&p.foot!=='nan'&&p.foot!==footFilter) return false;
-      if(xValueOnly&&!(p.xValueGapPct>15&&p.marketValue>0)) return false;
-      if(xValueFilter==='undervalued'&&!(p.xValueGapPct>20&&p.marketValue>0)) return false;
-      if(xValueFilter==='gems'&&!(p.xValueGapPct>50&&p.marketValue>0)) return false;
-      if(xValueFilter==='overvalued'&&!(p.xValueGapPct<-20&&p.marketValue>0)) return false;
+      if(xValueOnly&&!(valueGapPct(p)>15)) return false;
+      if(xValueFilter==='undervalued'&&!(valueGapPct(p)>20)) return false;
+      if(xValueFilter==='gems'&&!(valueGapPct(p)>50)) return false;
+      if(xValueFilter==='overvalued'&&!(valueGapPct(p)<-20)) return false;
       if(showXValueFilter&&p.xValue&&p.xValue<xValueMin*1000000) return false;
       if(showXValueFilter&&xValueMax<50&&p.xValue&&p.xValue>xValueMax*1000000) return false;
       const sdEntries=p.seasonsDetail||{};
