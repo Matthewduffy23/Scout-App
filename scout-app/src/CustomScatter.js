@@ -62,12 +62,12 @@ const BREAKDOWN_METRICS = ['Distance km p90', 'Running m p90', 'HSR m p90', 'Spr
 // spokes and the percentile bars below them, keyed by the lowercased CSV column
 // name. Everything here except Top speed/High intensity % is a per-90 figure
 // (see NO_PER90_NOTE), which the panel/export note under the radar explains.
-const PHYSICAL_METRIC_LABEL = {
+export const PHYSICAL_METRIC_LABEL = {
   'distance km p90': 'Distance covered', 'running m p90': 'Running distance', 'hsr m p90': 'High-speed running',
   'sprint m p90': 'Sprint distance', 'high intensity m p90': 'High-intensity distance', 'high intensity %': 'High intensity %',
   'sprints p90': 'Sprints', 'top speed kmh': 'Top speed',
 };
-const NO_PER90_NOTE = new Set(['high intensity %', 'top speed kmh']);
+export const NO_PER90_NOTE = new Set(['high intensity %', 'top speed kmh']);
 
 // ── Athletic grade ───────────────────────────────────────────────────────────
 // Position-weighted average of the player's percentiles against their cohort.
@@ -316,7 +316,7 @@ function FilterMultiSelect({ label, options, selected, onChange, btn }) {
 // badge on this card — the shared Bar is wired to the app's other colour scale
 // (divColor) and can't be recoloured, so this is its own small component instead
 // of a prop it doesn't have.
-function PctBar({ label, pct, val }) {
+export function PctBar({ label, pct, val }) {
   const v = Math.round(pct || 0), col = radarColor(v);
   return (
     <div style={{ display:'flex', alignItems:'center', gap:8, minHeight:20 }}>
@@ -342,6 +342,86 @@ function GradeBadge({ grade }) {
       {grade != null && <div style={{ fontSize:12, fontWeight:700, color:col }}>{gradeWord(grade)}</div>}
     </div>
   );
+}
+
+// Builds and downloads the "Physical profile" card PNG — the ONE layout both
+// this page's own Download button and PlayerCard.js's physical-profile
+// section use (see that file's exportPhysicalPng), so there's a single
+// implementation rather than two hand-synced copies. Every player-specific
+// value is a parameter; the only side effects are the DOM scratch element,
+// the Montserrat/toPng/deliverPng calls, and the download itself.
+// `cohortLine` is optional ("vs 74 Championship FBs, 2026-27" — omit for no
+// line). `archetypeName` is the running archetype alone (e.g. "Speedster"),
+// never paired with anything else, on this card.
+export async function exportPhysicalCard({
+  label, team, league, season, position, age, minutes,
+  athleticGrade, archetypeName, radarRows, cohortLine, hasPer90Note,
+  headerPhotoUrl, headerCrestUrl, headerLeagueLogoUrl, filenamePrefix = 'physical',
+}) {
+  if (!radarRows || !radarRows.length) return;
+  await ensureMontserratEmbedded();
+  const date = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const urls = [headerPhotoUrl, headerCrestUrl, headerLeagueLogoUrl, '/fallback.png'].filter(Boolean);
+  let imgs = {};
+  try { imgs = await preloadImages([...new Set(urls)]); } catch (e) { /* image-less beats no export */ }
+  const roundImg = (u, size) => {
+    const d = (u && imgs[u]) || imgs['/fallback.png'];
+    return d ? `<img src="${d}" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover;background:#111827;flex-shrink:0"/>`
+      : `<div style="width:${size}px;height:${size}px;border-radius:50%;background:#111827;flex-shrink:0"></div>`;
+  };
+  const iconImg = (u, size) => { const d = u && imgs[u]; return d ? `<img src="${d}" style="width:${size}px;height:${size}px;object-fit:contain;flex-shrink:0"/>` : ''; };
+  const gradeCol = athleticGrade != null ? radarColor(athleticGrade) : '#475569';
+  const gradeBadge = `
+    <div style="width:190px;height:170px;flex-shrink:0;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;border-radius:18px;border:1px solid ${athleticGrade != null ? toRgba(gradeCol, 0.5) : '#1e2d45'};background:${athleticGrade != null ? toRgba(gradeCol, 0.12) : 'transparent'}">
+      <div style="font-size:13px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#94a3b8">Athletic grade</div>
+      <div style="font-size:76px;font-weight:900;line-height:1;color:${gradeCol}">${athleticGrade != null ? athleticGrade : '—'}</div>
+      ${athleticGrade != null ? `<div style="font-size:20px;font-weight:800;color:${gradeCol}">${esc(gradeWord(athleticGrade))}</div>` : ''}
+    </div>`;
+  // Each stat gets an equal flex share and never wraps (ellipsis instead) —
+  // Position/Age/Minutes/Archetype sit evenly spaced on one line even when
+  // Archetype's value is a long name like "Recovery Defender".
+  const stat = (lbl, value) => `<div style="flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><div style="font-size:13px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:#64748b;white-space:nowrap">${lbl}</div><div style="font-size:23px;font-weight:800;color:#e2e8f4;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(value)}</div></div>`;
+  const stats = [position && stat('Position', position),
+    age != null && stat('Age', age),
+    minutes != null && stat('Minutes', minutes),
+    archetypeName && stat('Archetype', archetypeName)].filter(Boolean).join('');
+  const CARD_W = 1080, CARD_H = 1350, CARD_PAD = 56, EXPORT_RADIUS = 330, EXPORT_LABEL_GAP = 18, EXPORT_FONT = 22;
+  const radarBoxW = CARD_W - CARD_PAD * 2, radarBoxH = 840;
+  const radarSvg = radarRowsSvg(radarBoxW, radarBoxH, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT, showValues: true });
+  const el = document.createElement('div');
+  el.setAttribute('style', `width:${CARD_W}px;height:${CARD_H}px;box-sizing:border-box;padding:${CARD_PAD}px;background:#09111e;color:#e2e8f4;font-family:Montserrat,sans-serif;display:flex;flex-direction:column;position:fixed;left:-10000px;top:0`);
+  el.innerHTML = `
+    <div style="display:flex;align-items:center;gap:20px;flex-shrink:0">
+      ${roundImg(headerPhotoUrl, 130)}
+      <div style="flex:1;min-width:0">
+        <div style="font-size:14px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#64748b">Physical profile</div>
+        <div style="font-size:44px;font-weight:800;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(label)}</div>
+        <div style="display:flex;align-items:center;gap:10px;margin-top:10px;font-size:20px;font-weight:500;color:#94a3b8">${iconImg(headerCrestUrl, 26)}<span>${esc(team || '')}</span></div>
+        <div style="display:flex;align-items:center;gap:10px;margin-top:6px;font-size:20px;font-weight:500;color:#94a3b8">${iconImg(headerLeagueLogoUrl, 26)}<span>${esc([league, season].filter(Boolean).join(' · '))}</span></div>
+        <div style="display:flex;align-items:flex-start;gap:20px;margin-top:18px">${stats}</div>
+      </div>
+      ${gradeBadge}
+    </div>
+    <div style="border-top:1px solid #1e2d45;margin-top:24px;flex-shrink:0"></div>
+    <div style="flex:1;display:flex;align-items:center;justify-content:center;min-height:0;margin-top:24px">
+      <div style="position:relative;width:${radarBoxW}px;height:${radarBoxH}px">${radarSvg}</div>
+    </div>
+    <div style="text-align:center;flex-shrink:0;margin-top:24px">
+      ${cohortLine ? `<div style="font-size:22px;font-weight:500;color:#cbd5e1">${esc(cohortLine)}</div>` : ''}
+      ${hasPer90Note ? '<div style="font-size:15px;color:#64748b;margin-top:6px">Per 90 minutes, except Top speed and High intensity %</div>' : ''}
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:24px;font-size:14px;color:#64748b;flex-shrink:0">
+      <span>Data: Sofascore</span><span>${esc(date)}</span>
+    </div>`;
+  document.body.appendChild(el);
+  try {
+    const { toPng } = await import('html-to-image');
+    const opts = { width: CARD_W, height: CARD_H, pixelRatio: 2, fontEmbedCSS: MONTSERRAT_EMBED_CSS, style: { position: 'static', left: '0', top: '0' } };
+    await toPng(el, opts); // first pass warms the font cache (same as the other cards)
+    const dataUrl = await toPng(el, opts);
+    const slug = s => String(s).replace(/[^\w]+/g, '_').replace(/^_|_$/g, '');
+    if (dataUrl) await deliverPng(dataUrl, `${filenamePrefix}_${slug(label)}_${slug(season || '')}.png`);
+  } finally { el.remove(); }
 }
 
 export default function CustomScatter({ players = [] }) {
@@ -671,71 +751,12 @@ export default function CustomScatter({ players = [] }) {
     if (!selectedPlayer || !radarRows.length) return;
     setRadarBusy(true);
     try {
-      await ensureMontserratEmbedded();
-      const date = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-      const urls = [headerPhotoUrl, headerCrestUrl, headerLeagueLogoUrl, '/fallback.png'].filter(Boolean);
-      let imgs = {};
-      try { imgs = await preloadImages([...new Set(urls)]); } catch (e) { /* image-less beats no export */ }
-      const roundImg = (u, size) => {
-        const d = (u && imgs[u]) || imgs['/fallback.png'];
-        return d ? `<img src="${d}" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover;background:#111827;flex-shrink:0"/>`
-          : `<div style="width:${size}px;height:${size}px;border-radius:50%;background:#111827;flex-shrink:0"></div>`;
-      };
-      const iconImg = (u, size) => { const d = u && imgs[u]; return d ? `<img src="${d}" style="width:${size}px;height:${size}px;object-fit:contain;flex-shrink:0"/>` : ''; };
-      const gradeCol = athleticGrade != null ? radarColor(athleticGrade) : '#475569';
-      const gradeBadge = `
-        <div style="width:220px;height:190px;flex-shrink:0;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;border-radius:18px;border:1px solid ${athleticGrade != null ? toRgba(gradeCol, 0.5) : '#1e2d45'};background:${athleticGrade != null ? toRgba(gradeCol, 0.12) : 'transparent'}">
-          <div style="font-size:14px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#94a3b8">Athletic grade</div>
-          <div style="font-size:84px;font-weight:900;line-height:1;color:${gradeCol}">${athleticGrade != null ? athleticGrade : '—'}</div>
-          ${athleticGrade != null ? `<div style="font-size:22px;font-weight:800;color:${gradeCol}">${esc(gradeWord(athleticGrade))}</div>` : ''}
-        </div>`;
-      // Small muted label above a bold value, a few of these in a row, evenly
-      // spaced — same treatment as the live panel's stat row.
-      const stat = (label, value) => `<div><div style="font-size:13px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:#64748b">${label}</div><div style="font-size:28px;font-weight:800;color:#e2e8f4;margin-top:4px">${esc(value)}</div></div>`;
-      const stats = [selectedPlayer.__position && stat('Position', selectedPlayer.__position),
-        selectedPlayer.__age != null && stat('Age', selectedPlayer.__age),
-        selectedPlayer.__minutes != null && stat('Minutes', selectedPlayer.__minutes),
-        archetype && stat('Archetype', archetype.name)].filter(Boolean).join('');
-      // Wide enough for the longest wrapped line at EXPORT_FONT, tall enough for a
-      // 2-line label past the ring on every side — centred via the flex:1 wrapper
-      // below rather than hand-placed, so it isn't sensitive to the header/footer's
-      // own exact heights.
-      const radarBoxW = CARD_W - CARD_PAD * 2, radarBoxH = 840;
-      const radarSvg = radarRowsSvg(radarBoxW, radarBoxH, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT });
-      const el = document.createElement('div');
-      el.setAttribute('style', `width:${CARD_W}px;height:${CARD_H}px;box-sizing:border-box;padding:${CARD_PAD}px;background:#09111e;color:#e2e8f4;font-family:Montserrat,sans-serif;display:flex;flex-direction:column;position:fixed;left:-10000px;top:0`);
-      el.innerHTML = `
-        <div style="display:flex;align-items:center;gap:24px;flex-shrink:0">
-          ${roundImg(headerPhotoUrl, 150)}
-          <div style="flex:1;min-width:0">
-            <div style="font-size:14px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#64748b">Physical profile</div>
-            <div style="font-size:48px;font-weight:800;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(selectedPlayer.__label)}</div>
-            <div style="display:flex;align-items:center;gap:10px;margin-top:12px;font-size:22px;font-weight:500;color:#94a3b8">${iconImg(headerCrestUrl, 28)}<span>${esc(selectedPlayer.__team || '')}</span></div>
-            <div style="display:flex;align-items:center;gap:10px;margin-top:8px;font-size:22px;font-weight:500;color:#94a3b8">${iconImg(headerLeagueLogoUrl, 28)}<span>${esc([selectedPlayer.__league, selectedPlayer.__season].filter(Boolean).join(' · '))}</span></div>
-            <div style="display:flex;align-items:flex-start;gap:48px;margin-top:20px">${stats}</div>
-          </div>
-          ${gradeBadge}
-        </div>
-        <div style="border-top:1px solid #1e2d45;margin-top:24px;flex-shrink:0"></div>
-        <div style="flex:1;display:flex;align-items:center;justify-content:center;min-height:0;margin-top:24px">
-          <div style="position:relative;width:${radarBoxW}px;height:${radarBoxH}px">${radarSvg}</div>
-        </div>
-        <div style="text-align:center;flex-shrink:0;margin-top:24px">
-          <div style="font-size:22px;font-weight:500;color:#cbd5e1">${esc(cohortLine)}</div>
-          ${hasPer90Note ? '<div style="font-size:15px;color:#64748b;margin-top:6px">Per 90 minutes, except Top speed and High intensity %</div>' : ''}
-        </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:24px;font-size:14px;color:#64748b;flex-shrink:0">
-          <span>Data: Sofascore</span><span>${esc(date)}</span>
-        </div>`;
-      document.body.appendChild(el);
-      try {
-        const { toPng } = await import('html-to-image');
-        const opts = { width: CARD_W, height: CARD_H, pixelRatio: 2, fontEmbedCSS: MONTSERRAT_EMBED_CSS, style: { position: 'static', left: '0', top: '0' } };
-        await toPng(el, opts); // first pass warms the font cache (same as the other cards)
-        const dataUrl = await toPng(el, opts);
-        const slug = s => String(s).replace(/[^\w]+/g, '_').replace(/^_|_$/g, '');
-        if (dataUrl) await deliverPng(dataUrl, `physical_${slug(selectedPlayer.__label)}_${slug(selectedPlayer.__season || '')}.png`);
-      } finally { el.remove(); }
+      await exportPhysicalCard({
+        label: selectedPlayer.__label, team: selectedPlayer.__team, league: selectedPlayer.__league, season: selectedPlayer.__season,
+        position: selectedPlayer.__position, age: selectedPlayer.__age, minutes: selectedPlayer.__minutes,
+        athleticGrade, archetypeName: archetype?.name, radarRows, cohortLine, hasPer90Note,
+        headerPhotoUrl, headerCrestUrl, headerLeagueLogoUrl,
+      });
     } finally { setRadarBusy(false); }
   }, [selectedPlayer, radarRows, cohortLine, athleticGrade, archetype, hasPer90Note, headerPhotoUrl, headerCrestUrl, headerLeagueLogoUrl]);
 
@@ -748,7 +769,7 @@ export default function CustomScatter({ players = [] }) {
     try {
       await ensureMontserratEmbedded();
       const size = 1080;
-      const radarSvg = radarRowsSvg(size, size, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT });
+      const radarSvg = radarRowsSvg(size, size, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT, showValues: true });
       const el = document.createElement('div');
       el.setAttribute('style', `width:${size}px;height:${size}px;box-sizing:border-box;background:#09111e;position:fixed;left:-10000px;top:0`);
       el.innerHTML = `<div style="position:relative;width:${size}px;height:${size}px">${radarSvg}</div>`;
@@ -1005,7 +1026,7 @@ export default function CustomScatter({ players = [] }) {
               // the fixed-size export card it was built for) — this wrapper gives it a
               // sized, position:relative box to anchor to instead of escaping to the page.
               <div style={{ position:'relative', width:420, height:290, margin:'14px auto 0' }}
-                dangerouslySetInnerHTML={{ __html: radarRowsSvg(420, 290, radarRows, { wrapLabels: true, radius: 100, labelGap: 10, fontSize: 13.5 }) }}/>
+                dangerouslySetInnerHTML={{ __html: radarRowsSvg(420, 290, radarRows, { wrapLabels: true, radius: 100, labelGap: 10, fontSize: 13.5, showValues: true }) }}/>
             )}
             <div style={{ textAlign:'center', margin:'26px 0 10px' }}>
               {cohort && <div style={{ fontSize:10.5, color:'#94a3b8' }}>{cohortLine}</div>}

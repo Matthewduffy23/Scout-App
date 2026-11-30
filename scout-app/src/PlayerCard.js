@@ -35,11 +35,13 @@ import { Photo, Crest, useIsMobile, deliverPng, photoUrl } from './utils';
 import ScoutingCardModal from './ScoutingCardModal';
 import QuickCardModal from './QuickCard';
 import PlayerPagerModal from './PlayerPager';
-import { roleScoresFor, fallbackRoleScoreFor, classifyArchetypeWithFallback, computeQuadrantScoresCareerBlend } from './archetypeEngine';
 import { PHYSICAL_METRICS, physicalFor, gradeWord } from './physicalConfig';
-import { radarRowsSvg, radarColor, preloadImages } from './TeamReport';
-import { ensureMontserratEmbedded, MONTSERRAT_EMBED_CSS } from './CoachCard';
+import { radarColor } from './TeamReport';
 import { teamCrest, leagueLogo } from './cardAssets';
+// Same physical-card layout/labels/export Custom Scatter uses — one
+// implementation, not a second hand-synced copy (see that file's
+// exportPhysicalCard/PHYSICAL_METRIC_LABEL/NO_PER90_NOTE/PctBar).
+import { exportPhysicalCard, PHYSICAL_METRIC_LABEL, NO_PER90_NOTE, PctBar } from './CustomScatter';
 
 const INTERNATIONAL_LEAGUES = new Set(['UEFA WC Qualifiers.','UEFA U21 Euros.','UEFA U19 Euros.','Asia WC Qualifiers.','AFCON.','AFCON U20.','AFCON U17.','AFCON Qualifiers.','S.America Qualifiers.','U20 World Cup.','U17 World Cup.','FIFA World Cup.']);
 const CONTINENTAL_LEAGUES = new Set(['Conference League.','Conference League Qualifiers.','Europa League.','Europa League Qualifiers.','Champions League.','Champions League Qualifiers.','Asia Champions League.','Africa Champions League.','Copa Libertadores.','U20 Copa.','Club World Cup.','UEFA Youth League.']);
@@ -1093,91 +1095,40 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
     }
     return null;
   },[physicalData,player.id,selSKey]);
+  // [label, pct] pairs in Custom Scatter's own plain-English wording
+  // (PHYSICAL_METRIC_LABEL, keyed by lowercased "metric name" — physical.json's
+  // own keys are the same name with spaces swapped for underscores, so the
+  // conversion back is exact and never falls back to a raw key).
   const physRadarRows=React.useMemo(()=>{
     if(!physRecord) return [];
-    return PHYSICAL_METRICS.filter(m=>m.key!=='High_intensity_m_p90')
-      .map(m=>[m.short,physRecord[m.key+'_pct']]).filter(([,v])=>v!=null);
+    return PHYSICAL_METRICS.filter(m=>m.key!=='High_intensity_m_p90').map(m=>{
+      const norm=m.key.replace(/_/g,' ').toLowerCase();
+      return [PHYSICAL_METRIC_LABEL[norm]||m.key,physRecord[m.key+'_pct']];
+    }).filter(([,v])=>v!=null);
   },[physRecord]);
-  // Tactical archetype (archetypeEngine.js) — the existing "Poacher"-style
-  // label, career blend (same default ScatterChart uses with All seasons).
-  // Needs this player's quadrant axis score ranked against the full player
-  // pool (`players` prop) — same computeQuadrantScoresCareerBlend call
-  // ScatterChart already makes for its whole plotted pool, just read for one
-  // point here. Only run once there's a physical record to pair it with.
-  const tacticalArchetype=React.useMemo(()=>{
-    if(!physRecord||!player.roleKey||!players?.length) return null;
-    const pool=computeQuadrantScoresCareerBlend(player.roleKey,players);
-    const axisScore=pool?.get(player.id)||null;
-    const types=roleScoresFor(player.roleKey,player);
-    const fallbackScore=fallbackRoleScoreFor(player.roleKey,player);
-    return classifyArchetypeWithFallback(player.roleKey,types,fallbackScore,axisScore);
-  },[physRecord,player,players]);
+  const physHasPer90Note=React.useMemo(()=>
+    PHYSICAL_METRICS.some(m=>m.key!=='High_intensity_m_p90'&&!NO_PER90_NOTE.has(m.key.replace(/_/g,' ').toLowerCase())&&physRecord?.[m.key+'_pct']!=null),
+  [physRecord]);
   const physHeaderPhotoUrl=React.useMemo(()=>photoUrl(player.name,player.team),[player.name,player.team]);
   const physHeaderCrestUrl=React.useMemo(()=>teamCrest(player.team)||'',[player.team]);
   const physHeaderLeagueLogoUrl=React.useMemo(()=>leagueLogo(player.league)||'',[player.league]);
   const [physExportBusy,setPhysExportBusy]=useState(false);
+  // Same card Custom Scatter's own Download button produces — one
+  // implementation (exportPhysicalCard), not a second hand-synced copy. Only
+  // the running archetype (never paired with anything else) goes on this card.
   const exportPhysicalPng=React.useCallback(async()=>{
     if(!physRecord||!physRadarRows.length) return;
     setPhysExportBusy(true);
     try{
-      await ensureMontserratEmbedded();
-      const date=new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
-      const urls=[physHeaderPhotoUrl,physHeaderCrestUrl,physHeaderLeagueLogoUrl,'/fallback.png'].filter(Boolean);
-      let imgs={};
-      try{ imgs=await preloadImages([...new Set(urls)]); }catch(e){ /* image-less beats no export */ }
-      const roundImg=(u,size)=>{
-        const d=(u&&imgs[u])||imgs['/fallback.png'];
-        return d?`<img src="${d}" style="width:${size}px;height:${size}px;border-radius:50%;object-fit:cover;background:#111827;flex-shrink:0"/>`
-          :`<div style="width:${size}px;height:${size}px;border-radius:50%;background:#111827;flex-shrink:0"></div>`;
-      };
-      const iconImg=(u,size)=>{ const d=u&&imgs[u]; return d?`<img src="${d}" style="width:${size}px;height:${size}px;object-fit:contain;flex-shrink:0"/>`:''; };
-      const grade=physRecord.athleticGrade;
-      const gradeCol=grade!=null?radarColor(grade):'#475569';
-      const archetypeLabel=[tacticalArchetype?.label,physRecord.archetype].filter(Boolean).join(' · ');
-      const gradeBadge=`
-        <div style="width:220px;height:190px;flex-shrink:0;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;border-radius:18px;border:1px solid ${grade!=null?gradeCol:'#1e2d45'};background:${grade!=null?'rgba(255,255,255,0.04)':'transparent'}">
-          <div style="font-size:14px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#94a3b8">Athletic grade</div>
-          <div style="font-size:84px;font-weight:900;line-height:1;color:${gradeCol}">${grade!=null?grade:'—'}</div>
-          ${grade!=null?`<div style="font-size:22px;font-weight:800;color:${gradeCol}">${gradeWord(grade)}</div>`:''}
-        </div>`;
-      const stat=(label,value)=>`<div><div style="font-size:13px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:#64748b">${label}</div><div style="font-size:26px;font-weight:800;color:#e2e8f4;margin-top:4px">${value}</div></div>`;
-      const stats=[stat('Position',player.position||player.roleKey||'—'),stat('Age',player.age),stat('Minutes',physRecord.minutes),
-        archetypeLabel&&stat('Archetype',archetypeLabel)].filter(Boolean).join('');
-      const CARD_W=1080,CARD_H=1350,CARD_PAD=56,EXPORT_RADIUS=330,EXPORT_LABEL_GAP=18,EXPORT_FONT=22;
-      const radarBoxW=CARD_W-CARD_PAD*2,radarBoxH=840;
-      const radarSvg=radarRowsSvg(radarBoxW,radarBoxH,physRadarRows,{wrapLabels:true,radius:EXPORT_RADIUS,labelGap:EXPORT_LABEL_GAP,fontSize:EXPORT_FONT});
-      const el=document.createElement('div');
-      el.setAttribute('style',`width:${CARD_W}px;height:${CARD_H}px;box-sizing:border-box;padding:${CARD_PAD}px;background:#09111e;color:#e2e8f4;font-family:Montserrat,sans-serif;display:flex;flex-direction:column;position:fixed;left:-10000px;top:0`);
-      el.innerHTML=`
-        <div style="display:flex;align-items:center;gap:24px;flex-shrink:0">
-          ${roundImg(physHeaderPhotoUrl,150)}
-          <div style="flex:1;min-width:0">
-            <div style="font-size:14px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#64748b">Physical profile</div>
-            <div style="font-size:48px;font-weight:800;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${player.name}</div>
-            <div style="display:flex;align-items:center;gap:10px;margin-top:12px;font-size:22px;font-weight:500;color:#94a3b8">${iconImg(physHeaderCrestUrl,28)}<span>${player.team||''}</span></div>
-            <div style="display:flex;align-items:center;gap:10px;margin-top:8px;font-size:22px;font-weight:500;color:#94a3b8">${iconImg(physHeaderLeagueLogoUrl,28)}<span>${[player.league,physRecord.season].filter(Boolean).join(' · ')}</span></div>
-            <div style="display:flex;align-items:flex-start;gap:40px;margin-top:20px">${stats}</div>
-          </div>
-          ${gradeBadge}
-        </div>
-        <div style="border-top:1px solid #1e2d45;margin-top:24px;flex-shrink:0"></div>
-        <div style="flex:1;display:flex;align-items:center;justify-content:center;min-height:0;margin-top:24px">
-          <div style="position:relative;width:${radarBoxW}px;height:${radarBoxH}px">${radarSvg}</div>
-        </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:24px;font-size:14px;color:#64748b;flex-shrink:0">
-          <span>Data: Sofascore</span><span>${date}</span>
-        </div>`;
-      document.body.appendChild(el);
-      try{
-        const {toPng}=await import('html-to-image');
-        const opts={width:CARD_W,height:CARD_H,pixelRatio:2,fontEmbedCSS:MONTSERRAT_EMBED_CSS,style:{position:'static',left:'0',top:'0'}};
-        await toPng(el,opts);
-        const dataUrl=await toPng(el,opts);
-        const slug=s=>String(s).replace(/[^\w]+/g,'_').replace(/^_|_$/g,'');
-        if(dataUrl) await deliverPng(dataUrl,`physical_${slug(player.name)}_${slug(physRecord.season||'')}.png`);
-      }finally{ el.remove(); }
+      await exportPhysicalCard({
+        label:player.name,team:player.team,league:player.league,season:physRecord.season,
+        position:player.position||ROLE_KEY_LABELS[player.roleKey]||null,age:player.age,minutes:physRecord.minutes,
+        athleticGrade:physRecord.athleticGrade,archetypeName:physRecord.archetype,radarRows:physRadarRows,
+        hasPer90Note:physHasPer90Note,
+        headerPhotoUrl:physHeaderPhotoUrl,headerCrestUrl:physHeaderCrestUrl,headerLeagueLogoUrl:physHeaderLeagueLogoUrl,
+      });
     }finally{ setPhysExportBusy(false); }
-  },[physRecord,physRadarRows,tacticalArchetype,physHeaderPhotoUrl,physHeaderCrestUrl,physHeaderLeagueLogoUrl,player]);
+  },[physRecord,physRadarRows,physHasPer90Note,physHeaderPhotoUrl,physHeaderCrestUrl,physHeaderLeagueLogoUrl,player]);
   const strengths=sd.strengths||player.latestStrengths||[];
   const weaknesses=sd.weaknesses||player.latestWeaknesses||[];
   const styles=sd.styles||player.latestStyles||[];
@@ -1331,32 +1282,33 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
 
             {/* Physical (Pipeline\build_physical.py) — outfield only, whatever
                 season has data (see physRecord above); absent entirely for a
-                player with none, same as every other optional section here. */}
+                player with none, same as every other optional section here.
+                Compact by design: no radar here (that's what the PNG is for) —
+                just the grade, the running archetype alone, and thin bars in
+                the same labels/colour scale (radarColor) as the graph. */}
             {physRecord&&(
-              <div style={{background:'#0d1624',border:'1px solid #1e2d45',borderRadius:9,padding:'14px'}}>
+              <div style={{background:'#0d1624',border:'1px solid #1e2d45',borderRadius:9,padding:'12px 14px'}}>
                 <div style={{...SEC,marginBottom:8,display:'flex',alignItems:'center',justifyContent:'space-between'}}>
                   <span>Physical · {physRecord.season}</span>
-                  <button onClick={exportPhysicalPng} disabled={physExportBusy} style={{background:'#0e2040',border:'1px solid #3b7de8',color:'#93c5fd',borderRadius:6,padding:'3px 9px',fontSize:10,fontWeight:700,cursor:'pointer',opacity:physExportBusy?0.6:1}}>⬇ PNG</button>
+                  <button onClick={exportPhysicalPng} disabled={physExportBusy} style={{background:'#0e2040',border:'1px solid #3b7de8',color:'#93c5fd',borderRadius:6,padding:'3px 9px',fontSize:10,fontWeight:700,cursor:'pointer',opacity:physExportBusy?0.6:1}}>{physExportBusy?'Exporting…':'⬇ PNG'}</button>
                 </div>
-                <div style={{display:'flex',gap:14,flexWrap:'wrap',alignItems:'center'}}>
-                  <div style={{width:112,flexShrink:0,boxSizing:'border-box',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:2,textAlign:'center',padding:'10px 8px',borderRadius:14,border:`1px solid ${physRecord.athleticGrade!=null?radarColor(physRecord.athleticGrade):'#1e2d45'}`,background:'rgba(255,255,255,0.03)'}}>
-                    <div style={{fontSize:9.5,fontWeight:700,letterSpacing:'0.07em',textTransform:'uppercase',color:'#94a3b8'}}>Grade</div>
-                    <div style={{fontSize:32,fontWeight:900,lineHeight:1,color:physRecord.athleticGrade!=null?radarColor(physRecord.athleticGrade):'#475569'}}>{physRecord.athleticGrade??'—'}</div>
-                    {physRecord.athleticGrade!=null&&<div style={{fontSize:11,fontWeight:700,color:radarColor(physRecord.athleticGrade)}}>{gradeWord(physRecord.athleticGrade)}</div>}
+                <div style={{display:'flex',gap:12,alignItems:'center',marginBottom:10}}>
+                  <div style={{width:72,flexShrink:0,boxSizing:'border-box',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:1,textAlign:'center',padding:'7px 4px',borderRadius:10,border:`1px solid ${physRecord.athleticGrade!=null?radarColor(physRecord.athleticGrade):'#1e2d45'}`,background:'rgba(255,255,255,0.03)'}}>
+                    <div style={{fontSize:8,fontWeight:700,letterSpacing:'0.06em',textTransform:'uppercase',color:'#94a3b8'}}>Grade</div>
+                    <div style={{fontSize:22,fontWeight:900,lineHeight:1,color:physRecord.athleticGrade!=null?radarColor(physRecord.athleticGrade):'#475569'}}>{physRecord.athleticGrade??'—'}</div>
+                    {physRecord.athleticGrade!=null&&<div style={{fontSize:8,fontWeight:700,color:radarColor(physRecord.athleticGrade)}}>{gradeWord(physRecord.athleticGrade)}</div>}
                   </div>
-                  <div style={{flex:1,minWidth:160}}>
-                    <div style={{fontSize:9,fontWeight:700,letterSpacing:'0.07em',textTransform:'uppercase',color:'#64748b',marginBottom:3}}>Running archetype</div>
-                    <div style={{fontSize:15,fontWeight:800,color:'#e2e8f4'}}>
-                      {tacticalArchetype?.label?`${tacticalArchetype.label} · `:''}{physRecord.archetype}
-                    </div>
-                    <div style={{fontSize:9.5,color:'#64748b',marginTop:2}}>{physRecord.minutes} minutes this season</div>
+                  <div style={{flex:1,minWidth:0}}>
+                    <div style={{fontSize:8,fontWeight:700,letterSpacing:'0.06em',textTransform:'uppercase',color:'#64748b',marginBottom:2}}>Running archetype</div>
+                    <div style={{fontSize:14,fontWeight:800,color:'#e2e8f4',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{physRecord.archetype}</div>
+                    <div style={{fontSize:9,color:'#64748b',marginTop:1}}>{physRecord.minutes} minutes</div>
                   </div>
                 </div>
-                {physRadarRows.length>0&&(
-                  <div style={{position:'relative',width:'100%',height:260,marginTop:10}}
-                    dangerouslySetInnerHTML={{__html:radarRowsSvg(420,260,physRadarRows,{wrapLabels:true,radius:95,labelGap:10,fontSize:12})}}/>
-                )}
-                <div style={{marginTop:6,fontSize:9,color:'#334155'}}>Physical data: Sofascore. Running archetype vs same position + league + season; left label (when present) is the existing tactical archetype.</div>
+                <div style={{display:'flex',flexDirection:'column',gap:3}}>
+                  {physRadarRows.map(([label,pct])=><PctBar key={label} label={label} pct={pct}/>)}
+                </div>
+                {physHasPer90Note&&<div style={{marginTop:4,fontSize:8.5,color:'#475569'}}>Per 90 minutes, except Top speed and High intensity %</div>}
+                <div style={{marginTop:6,fontSize:9,color:'#334155'}}>Physical data: Sofascore. Vs same position + league + season.</div>
               </div>
             )}
 
