@@ -28,6 +28,9 @@ import TeamScatter from './TeamScatter';
 import { useIsMobile } from './utils';
 import { LEAGUE_STRENGTHS, ALL_LEAGUES, DEFAULT_LEAGUES, HIDDEN_LEAGUES, YOUTH_LEAGUES,
          PRESET_LEAGUES, COUNTRY_TO_REGION, GBE_LEAGUE_BANDS, leagueToRegion, leagueToBand, teamScoreColor } from './constants';
+import { PHYSICAL_METRICS } from './physicalConfig';
+import { buildTeamPhysicalAverages, teamPhysicalRanks, teamPhysicalKey } from './teamPhysical';
+import LeagueStyleView from './LeagueStyleView';
 
 // teams_final.json's `league` field has no trailing period ('England 1'), but constants.js's
 // LEAGUE_STRENGTHS/ALL_LEAGUES use the player-CSV format with a trailing period ('England 1.').
@@ -145,7 +148,7 @@ const scoreColor = teamScoreColor; // cut-offs live in constants.js (shared with
 // guard was added, which would have left TeamIndex flipping to phone layout on desktop
 // zoom while every other tab stayed put.
 
-export default function TeamIndex({ players = [] }) {
+export default function TeamIndex({ players = [], physicalData = null }) {
   const isMobile = useIsMobile();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [all, setAll] = useState([]);
@@ -191,6 +194,21 @@ export default function TeamIndex({ players = [] }) {
     return sums;
   }, [players]);
   const getTotalMV = (team, league) => totalMVByTeam[String(team).toLowerCase() + '|' + normLeague(league)] ?? null;
+
+  // Team physical averages (item 4, league-style-v1) — minutes-weighted across
+  // outfield players (350+ mins each) in physical.json, per team-season.
+  const teamPhysicalAverages = useMemo(() => buildTeamPhysicalAverages(players, physicalData), [players, physicalData]);
+  const teamPhysicalPct = useMemo(() => teamPhysicalRanks(teamPhysicalAverages), [teamPhysicalAverages]);
+  const [physicalTeamOn, setPhysicalTeamOn] = useState(false);
+  const [physTeamMode, setPhysTeamMode] = useState('pct'); // 'raw' | 'pct' | 'z'
+  const teamPhysicalFor = (t) => teamPhysicalAverages.get(teamPhysicalKey(t.team, t.league, t.season)) || null;
+  const teamPhysicalValue = (t, key) => {
+    const rec = teamPhysicalFor(t);
+    if (!rec) return null;
+    if (physTeamMode === 'raw') return key === 'athleticGrade' ? rec.athleticGrade : rec.metrics[key];
+    const ranks = teamPhysicalPct.get(teamPhysicalKey(t.team, t.league, t.season));
+    return ranks && ranks[key] ? ranks[key][physTeamMode] : null;
+  };
 
   const [search, setSearch] = useState('');
   const [scoreMode, setScoreMode] = useState('Overall');
@@ -513,6 +531,7 @@ export default function TeamIndex({ players = [] }) {
       else if (sort.col === 'avgXValue') { av = getAvgXValue(a.team, a.league); bv = getAvgXValue(b.team, b.league); }
       else if (sort.col === 'totalMV') { av = getTotalMV(a.team, a.league); bv = getTotalMV(b.team, b.league); }
       else if (sort.col === 'mvPerf') { av = getMVPerf(a.team, a.league); bv = getMVPerf(b.team, b.league); }
+      else if (sort.col.startsWith('phys:')) { const key = sort.col.slice(5); av = teamPhysicalValue(a, key); bv = teamPhysicalValue(b, key); }
       else { av = a[sort.col]; bv = b[sort.col]; }
       av = av ?? (sort.col === 'mvPerf' ? -Infinity : sort.asc ? Infinity : -Infinity);
       bv = bv ?? (sort.col === 'mvPerf' ? -Infinity : sort.asc ? Infinity : -Infinity);
@@ -520,7 +539,7 @@ export default function TeamIndex({ players = [] }) {
       return sort.asc ? av - bv : bv - av;
     });
     return arr;
-  }, [filtered, sort, scoreMode, rawMode, xValueByTeam, mostImproved, improvedMode, improvementMap]);
+  }, [filtered, sort, scoreMode, rawMode, xValueByTeam, mostImproved, improvedMode, improvementMap, teamPhysicalAverages, teamPhysicalPct, physTeamMode]);
 
   const onSort = (col) => setSort(p => p.col === col ? { col, asc: !p.asc } : { col, asc: false });
   const paged = sorted.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
@@ -745,6 +764,22 @@ export default function TeamIndex({ players = [] }) {
         <div style={T.dv} />
 
         <div style={T.fg}>
+          <label style={T.cr} title="Per team-season physical columns, minutes-weighted across outfield players (350+ mins each) in physical.json." onClick={() => setPhysicalTeamOn(v => !v)}>
+            <div style={T.cb(physicalTeamOn)}>{physicalTeamOn && <span style={{ color: '#fff', fontSize: 8 }}>✓</span>}</div>
+            <span style={T.cl(physicalTeamOn)}>Physical (team averages)</span>
+          </label>
+          {physicalTeamOn && (
+            <div style={{ display: 'flex', gap: 3, marginTop: 6 }}>
+              {[['raw', 'Raw'], ['pct', 'Percentile'], ['z', 'Z-score']].map(([k, lbl]) => (
+                <button key={k} onClick={() => setPhysTeamMode(k)} style={{ flex: 1, padding: '3px 4px', borderRadius: 5, border: `1px solid ${physTeamMode === k ? '#3b7de8' : '#1e2d45'}`, background: physTeamMode === k ? '#0e2040' : 'transparent', color: physTeamMode === k ? '#60a5fa' : '#64748b', fontSize: 10, fontWeight: 600, cursor: 'pointer' }}>{lbl}</button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div style={T.dv} />
+
+        <div style={T.fg}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
             <span style={T.fl}>Metric Filter ({metricFilters.length}/10)</span>
             {metricFilters.length < 10 && <button onClick={() => setMetricFilters(f => [...f, { key: '', label: '', min: 0, max: 100, mode: 'pct' }])} style={{ fontSize: 9, padding: '1px 6px', borderRadius: 4, border: '1px solid #1e2d45', background: 'transparent', color: '#60a5fa', cursor: 'pointer' }}>+ Add</button>}
@@ -796,6 +831,11 @@ export default function TeamIndex({ players = [] }) {
             border: `1px solid ${mainView === 'scatter' ? '#3b7de8' : '#1e2d45'}`, background: mainView === 'scatter' ? '#0e2040' : 'none', color: mainView === 'scatter' ? '#93c5fd' : '#94a3b8' }}>
           {mainView === 'scatter' ? '☰ Table view' : 'Scatter chart'}
         </button>
+        <button onClick={() => { setMainView(v => (v === 'leagueStyles' ? 'table' : 'leagueStyles')); if (isMobile) setFiltersOpen(false); }}
+          style={{ width: '100%', padding: '6px', marginTop: 6, borderRadius: 5, fontSize: 10.5, cursor: 'pointer',
+            border: `1px solid ${mainView === 'leagueStyles' ? '#3b7de8' : '#1e2d45'}`, background: mainView === 'leagueStyles' ? '#0e2040' : 'none', color: mainView === 'leagueStyles' ? '#93c5fd' : '#94a3b8' }}>
+          {mainView === 'leagueStyles' ? '☰ Table view' : 'League Styles'}
+        </button>
       </aside>
       )}
       {isMobile && !filtersOpen && (
@@ -830,6 +870,8 @@ export default function TeamIndex({ players = [] }) {
             onSelect={t => setSelTeam({ ...t, crest: teamCrest(t.team), avgXValue: getAvgXValue(t.team, t.league), totalMV: getTotalMV(t.team, t.league), mvPerf: getMVPerf(t.team, t.league) })}
             onClose={() => setMainView('table')}
             contextLabel={season === 'latest' ? 'Latest season' : season === 'weighted' ? 'All seasons (weighted)' : season}/>
+        ) : mainView === 'leagueStyles' ? (
+          <LeagueStyleView onClose={() => setMainView('table')}/>
         ) : (<>
         <div style={T.tw}>
           {sorted.length === 0
@@ -911,6 +953,8 @@ export default function TeamIndex({ players = [] }) {
                   <Th col="mvPerf" label="£ Perf" sort={sort} onSort={onSort} />
                   <Th col="totalMV" label="Squad MV" sort={sort} onSort={onSort} />
                   <Th col="avgXValue" label="Avg xValue" sort={sort} onSort={onSort} />
+                  {physicalTeamOn && <Th col="phys:athleticGrade" label="Grade" sort={sort} onSort={onSort} />}
+                  {physicalTeamOn && PHYSICAL_METRICS.map(m => <Th key={m.key} col={`phys:${m.key}`} label={m.short} sort={sort} onSort={onSort} />)}
                 </tr></thead>
                 <tbody>
                   {paged.map((t, i) => {
@@ -967,6 +1011,8 @@ export default function TeamIndex({ players = [] }) {
                         </td>
                         <td style={{ ...T.td, color: '#c084fc', fontWeight: 700 }}>{totMV != null ? `£${(totMV / 1000000).toFixed(1)}m` : '—'}</td>
                         <td style={{ ...T.td, color: '#93c5fd', fontWeight: 700 }}>{avgXV != null ? `£${(avgXV / 1000000).toFixed(1)}m` : '—'}</td>
+                        {physicalTeamOn && (() => { const v = teamPhysicalValue(t, 'athleticGrade'); return <td style={{ ...T.td, fontWeight: 700, color: v != null ? '#93c5fd' : '#475569' }}>{v != null ? Math.round(v) : '—'}</td>; })()}
+                        {physicalTeamOn && PHYSICAL_METRICS.map(m => { const v = teamPhysicalValue(t, m.key); return <td key={m.key} style={{ ...T.td, color: '#94a3b8' }}>{v != null ? Math.round(v * 100) / 100 : '—'}</td>; })}
                       </tr>
                     );
                   })}
@@ -991,6 +1037,8 @@ export default function TeamIndex({ players = [] }) {
           allTeams={all}
           onOpenTeam={t => setSelTeam({ ...t, crest: teamCrest(t.team), avgXValue: getAvgXValue(t.team, t.league), totalMV: getTotalMV(t.team, t.league), mvPerf: getMVPerf(t.team, t.league) })}
           onClose={() => setSelTeam(null)}
+          teamPhysicalAverages={teamPhysicalAverages}
+          teamPhysicalRanks={teamPhysicalPct}
         />
       )}
       {showCoaches && (
