@@ -869,7 +869,8 @@ export default function TeamIndex({ players = [], physicalData = null }) {
             getImprovement={getImprovement} improvedMode={improvedMode} improvementAnchored={improvementAnchored}
             onSelect={t => setSelTeam({ ...t, crest: teamCrest(t.team), avgXValue: getAvgXValue(t.team, t.league), totalMV: getTotalMV(t.team, t.league), mvPerf: getMVPerf(t.team, t.league) })}
             onClose={() => setMainView('table')}
-            contextLabel={season === 'latest' ? 'Latest season' : season === 'weighted' ? 'All seasons (weighted)' : season}/>
+            contextLabel={season === 'latest' ? 'Latest season' : season === 'weighted' ? 'All seasons (weighted)' : season}
+            teamPhysicalRanks={teamPhysicalPct}/>
         ) : mainView === 'leagueStyles' ? (
           <LeagueStyleView onClose={() => setMainView('table')}/>
         ) : (<>

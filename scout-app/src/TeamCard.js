@@ -8,6 +8,10 @@ import { scoreBandColor, scoreLabel, divColor, scoreToStars } from './constants'
 import { useIsMobile } from './utils';
 import { buildTeamSeasonMetrics, teamSeasonMetricsFor, signed } from './teamSeasonMetrics';
 import TeamSimilarCalc from './TeamSimilarCalc';
+import { PHYSICAL_METRICS, gradeWord } from './physicalConfig';
+import { PHYSICAL_METRIC_LABEL, PctBar } from './CustomScatter';
+import { radarColor } from './TeamReport';
+import { teamPhysicalKey } from './teamPhysical';
 
 function Stars({ score, size = 14 }) {
   const stars = scoreToStars(score);
@@ -154,7 +158,7 @@ const CATEGORY_BARS = [
   ['completeScore', 'Overall'], ['attack', 'Attack'], ['defence', 'Defence'], ['possession', 'Possession'], ['pressing', 'Pressing'],
 ];
 
-export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onOpenTeam, onClose }) {
+export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onOpenTeam, onClose, teamPhysicalAverages = null, teamPhysicalRanks = null }) {
   const isMobile = useIsMobile();
   // Season selector — defaults to whichever row was clicked, but the user can switch
   // to any season on file for this team (same pattern as PlayerCard.js's Season
@@ -177,6 +181,22 @@ export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onO
       .sort((a, b) => a.season < b.season ? -1 : 1)
       .map(t => ({ season: t.season, score: t.completeScore }));
   }, [allTeamSeasons]);
+
+  // Physical (team averages) — item 4, league-style-v1. Recomputed off
+  // activeTeam so switching the season selector moves the physical section
+  // with it, not just the score panels above.
+  const physKey = teamPhysicalKey(activeTeam.team, activeTeam.league, activeTeam.season);
+  const teamPhys = teamPhysicalAverages ? teamPhysicalAverages.get(physKey) : null;
+  const teamPhysRank = teamPhysicalRanks ? teamPhysicalRanks.get(physKey) : null;
+  const teamPhysRows = useMemo(() => {
+    if (!teamPhys) return [];
+    return PHYSICAL_METRICS.map(m => {
+      const pct = teamPhysRank?.[m.key]?.pct;
+      if (pct == null) return null;
+      const norm = m.key.replace(/_/g, ' ').toLowerCase();
+      return [PHYSICAL_METRIC_LABEL[norm] || m.key, pct];
+    }).filter(Boolean);
+  }, [teamPhys, teamPhysRank]);
 
   const record = activeTeam.wins != null ? `${activeTeam.wins}W ${activeTeam.draws}D ${activeTeam.losses}L` : null;
   const [grpTab, setGrpTab] = useState('Attack');
@@ -344,6 +364,28 @@ export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onO
                 {(activeTeam.metricGroups[grpTab] || []).map(([label, pct, val]) => (<Bar key={label} label={label} pct={pct} val={val} />))}
               </div>
               <div style={{ marginTop: 6, fontSize: 9.5, color: '#334155' }}>Midline = league average (50th pct) · Right value = raw per 90 (or raw %).</div>
+            </div>
+          )}
+
+          {/* Physical (team averages) — minutes-weighted across outfield players
+              (350+ mins each) in physical.json, same bar style as the player
+              profile's physical section. Grade/metrics are this TEAM's own
+              composite, vs other teams in the same league+season. */}
+          {teamPhys && (
+            <div style={{ background: '#0d1624', border: '1px solid #1e2d45', borderRadius: 9, padding: '12px 14px' }}>
+              <div style={{ fontSize: 9, fontWeight: 700, color: '#c8d4e8', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 10 }}>Physical — {activeTeam.season} · vs {activeTeam.league}</div>
+              <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 10 }}>
+                <div style={{ width: 72, flexShrink: 0, boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1, textAlign: 'center', padding: '7px 4px', borderRadius: 10, border: `1px solid ${teamPhys.athleticGrade != null ? radarColor(teamPhys.athleticGrade) : '#1e2d45'}`, background: 'rgba(255,255,255,0.03)' }}>
+                  <div style={{ fontSize: 8, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#94a3b8' }}>Grade</div>
+                  <div style={{ fontSize: 22, fontWeight: 900, lineHeight: 1, color: teamPhys.athleticGrade != null ? radarColor(teamPhys.athleticGrade) : '#475569' }}>{teamPhys.athleticGrade != null ? Math.round(teamPhys.athleticGrade) : '—'}</div>
+                  {teamPhys.athleticGrade != null && <div style={{ fontSize: 8, fontWeight: 700, color: radarColor(teamPhys.athleticGrade) }}>{gradeWord(Math.round(teamPhys.athleticGrade))}</div>}
+                </div>
+                <div style={{ fontSize: 10, color: '#64748b' }}>{teamPhys.players} outfield player{teamPhys.players === 1 ? '' : 's'} (350+ mins each) averaged into this team-season.</div>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                {teamPhysRows.map(([label, pct]) => <PctBar key={label} label={label} pct={pct} />)}
+              </div>
+              <div style={{ marginTop: 6, fontSize: 9, color: '#334155' }}>Physical data: Sofascore. Minutes-weighted, vs other teams in the same league + season.</div>
             </div>
           )}
 

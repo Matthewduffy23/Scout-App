@@ -1,8 +1,9 @@
-import React, { useMemo, useCallback, useRef } from 'react';
+import React, { useMemo, useCallback, useRef, useState } from 'react';
 import { ScatterView } from './ScatterChart';
 import { TEAM_SCORE_STEPS, TEAM_SCORE_LOW, teamScoreColor } from './constants';
 import { teamCrest } from './cardAssets';
 import { buildTeamSeasonMetrics, teamSeasonMetricsFor } from './teamSeasonMetrics';
+import { teamPhysicalKey, teamPhysicalStyleLabel } from './teamPhysical';
 
 // Team Index scatter chart: the shared ScatterView (same engine as the player
 // chart) with team axes, colours, tooltip and group conditions. Results are per
@@ -40,17 +41,32 @@ const TEAM_GROUPS = [
   { key: 'avgAge', label: 'Avg age', kind: 'number', get: t => t.avgAge, def: 25, step: 0.5 },
 ];
 const teamId = t => `${t.team}|${t.league}|${t.season}`;
-const teamName = t => t.team;
 const teamSub = t => `${t.league} · ${t.season}`;
 const teamLeague = t => t.league;
 const teamBadge = t => teamCrest(t.team);
 const teamTip = t => [`${t.league} · ${t.season}`, `${t.style || 'No style'}${t.pointsRank ? ` · ${t.pointsRank}/${t.leagueSize || '?'} in league` : ''}`];
 
-export default function TeamScatter({ teams, allTeams = [], getDisplayScore, scoreLabel, styleColors, getAvgXValue, getTotalMV, getMVPerf, getImprovement, improvedMode, improvementAnchored, onSelect, onClose, contextLabel }) {
+export default function TeamScatter({ teams, allTeams = [], getDisplayScore, scoreLabel, styleColors, getAvgXValue, getTotalMV, getMVPerf, getImprovement, improvedMode, improvementAnchored, onSelect, onClose, contextLabel, teamPhysicalRanks = null }) {
   // Latest lookup functions via a ref, so axis getters stay current without
   // rebuilding every field on each Team Index render.
   const fns = useRef({});
   fns.current = { getDisplayScore, getAvgXValue, getTotalMV, getMVPerf, getImprovement };
+  // Chart labels (item 5, league-style-v1) — both default OFF. Appended to
+  // the point's name label (not a colour mode — this is about what text
+  // shows next to each dot), so a reactive nameOf closing over this state,
+  // not the plain module-level function every other ScatterView page uses.
+  const [showStyleTag, setShowStyleTag] = useState(false);
+  const [showPhysicalTag, setShowPhysicalTag] = useState(false);
+  const teamName = useCallback(t => {
+    const tags = [];
+    if (showStyleTag && t.style) tags.push(t.style);
+    if (showPhysicalTag && teamPhysicalRanks) {
+      const rank = teamPhysicalRanks.get(teamPhysicalKey(t.team, t.league, t.season));
+      const label = teamPhysicalStyleLabel(rank);
+      if (label) tags.push(label);
+    }
+    return tags.length ? `${t.team} (${tags.join(', ')})` : t.team;
+  }, [showStyleTag, showPhysicalTag, teamPhysicalRanks]);
   // xPosition / league-table differences per team-season (teamSeasonMetrics.js), over
   // every team row so the previous season is always there to compare with.
   const seasonMetrics = useMemo(() => buildTeamSeasonMetrics(allTeams.length ? allTeams : teams), [allTeams, teams]);
@@ -118,10 +134,23 @@ export default function TeamScatter({ teams, allTeams = [], getDisplayScore, sco
     : [...TEAM_SCORE_BUCKETS, { key: 'none', label: 'No data', color: '#64748b' }]), [styleColors]);
 
   return (
-    <ScatterView items={teams} idOf={teamId} nameOf={teamName} subOf={teamSub} tooltipLines={teamTip} leagueOf={teamLeague}
-      buildFields={buildFields} defaultX="xppm" defaultY="ppm" metricLabel="Raw value"
-      colorModes={colorModes} colorOf={colorOf} legendBase={legendBase} scoreQuad={null} targetTiers={null}
-      groups={TEAM_GROUPS} noun="team" openLabel="Open team card" onSelect={onSelect} onClose={onClose} contextLabel={contextLabel}
-      badgeOf={teamBadge} indexMode/>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+      <div style={{ display: 'flex', gap: 14, padding: '6px 14px', borderBottom: '1px solid #1e2d45', flexShrink: 0 }}>
+        <span style={{ fontSize: 9.5, color: '#64748b', alignSelf: 'center' }}>Chart labels:</span>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10.5, color: '#94a3b8', cursor: 'pointer' }} onClick={() => setShowStyleTag(v => !v)}>
+          <input type="checkbox" checked={showStyleTag} onChange={() => {}} /> Style tag
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10.5, color: '#94a3b8', cursor: 'pointer' }} onClick={() => setShowPhysicalTag(v => !v)}>
+          <input type="checkbox" checked={showPhysicalTag} onChange={() => {}} /> Physical style tag
+        </label>
+      </div>
+      <div style={{ flex: 1, minHeight: 0 }}>
+        <ScatterView items={teams} idOf={teamId} nameOf={teamName} subOf={teamSub} tooltipLines={teamTip} leagueOf={teamLeague}
+          buildFields={buildFields} defaultX="xppm" defaultY="ppm" metricLabel="Raw value"
+          colorModes={colorModes} colorOf={colorOf} legendBase={legendBase} scoreQuad={null} targetTiers={null}
+          groups={TEAM_GROUPS} noun="team" openLabel="Open team card" onSelect={onSelect} onClose={onClose} contextLabel={contextLabel}
+          badgeOf={teamBadge} indexMode/>
+      </div>
+    </div>
   );
 }

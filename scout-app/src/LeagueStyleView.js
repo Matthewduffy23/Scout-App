@@ -108,7 +108,9 @@ export default function LeagueStyleView({ onClose }) {
           <div style={{ fontSize: 9.5, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>
             Top 10 most similar leagues{blendPhysical ? ' (physical-blended)' : ''}
           </div>
-          {(blendPhysical ? selected.similarPhysical : selected.similar || []).map((s, i) => (
+          {blendPhysical && !selected.similarPhysical ? (
+            <div style={{ fontSize: 10.5, color: '#64748b' }}>{selected.league} has no physical.json coverage for this season — no physical-blended comparison available.</div>
+          ) : (blendPhysical ? selected.similarPhysical : (selected.similar || [])).map((s, i) => (
             <div key={s.league} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid #131c2e', fontSize: 11 }}>
               <span style={{ color: '#e2e8f4' }}>{i + 1}. {s.league}</span>
               <span style={{ color: '#60a5fa', fontWeight: 700 }}>{s.similarity}%</span>

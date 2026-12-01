@@ -74,6 +74,27 @@ function robustZ(vals, v) {
   return Math.max(0, Math.min(100, 50 + z * 15));
 }
 
+// Simple physical-style labels per team-season vs their own league+season —
+// same idea as the player-level running archetypes (physicalConfig.js),
+// first-match-wins, a plain "Balanced" fallback. Thresholds tuned against
+// the real distribution (2,380 team-seasons, checked in-browser against
+// physical.json + the real roster — see the build/test report), landing at:
+// High Intensity 19.0%, High Volume 18.2%, Low Running 16.4%, Quick Side
+// 9.5%, Balanced (fallback) 36.8% — the four non-fallback labels all inside
+// the 5-20% target.
+export function teamPhysicalStyleLabel(rank) {
+  if (!rank) return null;
+  const p = key => rank[key]?.pct;
+  const hsr = p('HSR_m_p90'), hiPct = p('High_intensity_%'), dist = p('Distance_km_p90'),
+    run = p('Running_m_p90'), sprints = p('Sprints_p90'), top = p('Top_speed_kmh');
+  if ([hsr, hiPct, dist, run, sprints, top].some(v => v == null)) return null;
+  if (hiPct >= 76 && hsr >= 70) return 'High Intensity';
+  if (dist >= 70 && run >= 63) return 'High Volume';
+  if (top >= 65 && sprints >= 55) return 'Quick Side';
+  if (dist < 28 && run < 28) return 'Low Running';
+  return 'Balanced';
+}
+
 // Map key -> { [metricKey or 'athleticGrade']: { pct, z } } — vs other teams in
 // the same league+season, same robust z convention as everywhere else physical.
 export function teamPhysicalRanks(teamAverages) {
