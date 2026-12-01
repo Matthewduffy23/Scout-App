@@ -31,6 +31,18 @@ export const GRADE_WEIGHTS = {
 // Scatter's own uploaded-CSV data can still contain GK rows — it excludes
 // them explicitly (see CustomScatter.js's athleticGradeOf/archetypeOf).
 
+// League Physical Score weights (league-style-v1) — mirrors Pipeline\
+// physical_config.py's LEAGUE_PHYSICAL_WEIGHTS exactly (same numbers, same
+// order as ATHLETIC_GRADE_METRIC_NAMES). A deliberately different weighting
+// from any GRADE_WEIGHTS position: leans on high-intensity/sprint volume
+// (Sprints/Sprint distance/HSR/High intensity % all 20) over Top speed (5)
+// or Running distance (5) — a league's typical profile reads better off how
+// much high-intensity work gets done than off its fastest outliers' top
+// speed. Pipeline-computed only (build_league_styles.py); this JS copy
+// exists purely for the tooltip/weights panel to show without hardcoding a
+// third copy of the same numbers.
+export const LEAGUE_PHYSICAL_WEIGHTS = { 'Sprints p90': 20, 'Sprint m p90': 20, 'HSR m p90': 20, 'Top speed kmh': 5, 'High intensity %': 20, 'Distance km p90': 10, 'Running m p90': 5 };
+
 export const GRADE_BANDS = [
   { min: 90, word: 'Elite', color: '#15803d' },
   { min: 80, word: 'Excellent', color: '#22c55e' },
