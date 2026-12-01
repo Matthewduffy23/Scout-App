@@ -8,8 +8,9 @@ import { radarRowsSvg, radarColor, preloadImages } from './TeamReport';
 import { ensureMontserratEmbedded, MONTSERRAT_EMBED_CSS } from './CoachCard';
 import { esc } from './TeamSimilarCalc';
 import { deliverPng, Photo, photoUrl } from './utils';
-import { ATHLETIC_GRADE_METRIC_NAMES, GRADE_WEIGHTS, MIN_PHYSICAL_MINUTES, gradeWord,
-  classifyArchetype } from './physicalConfig';
+import { ATHLETIC_GRADE_METRIC_NAMES, GRADE_WEIGHTS, MIN_PHYSICAL_MINUTES, gradeWord, gradeColor,
+  classifyArchetype, physicalFor } from './physicalConfig';
+import { ALL_SEASONS } from './constants';
 
 // Custom Scatter: upload any CSV (one label column + any number of numeric
 // columns) and plot it with the same engine as the real scatter charts —
@@ -387,7 +388,7 @@ export async function exportPhysicalCard({
     archetypeName && stat('Archetype', archetypeName)].filter(Boolean).join('');
   const CARD_W = 1080, CARD_H = 1350, CARD_PAD = 56, EXPORT_RADIUS = 330, EXPORT_LABEL_GAP = 18, EXPORT_FONT = 22;
   const radarBoxW = CARD_W - CARD_PAD * 2, radarBoxH = 840;
-  const radarSvg = radarRowsSvg(radarBoxW, radarBoxH, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT, showValues: true });
+  const radarSvg = radarRowsSvg(radarBoxW, radarBoxH, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT });
   const el = document.createElement('div');
   el.setAttribute('style', `width:${CARD_W}px;height:${CARD_H}px;box-sizing:border-box;padding:${CARD_PAD}px;background:#09111e;color:#e2e8f4;font-family:Montserrat,sans-serif;display:flex;flex-direction:column;position:fixed;left:-10000px;top:0`);
   el.innerHTML = `
@@ -424,7 +425,7 @@ export async function exportPhysicalCard({
   } finally { el.remove(); }
 }
 
-export default function CustomScatter({ players = [] }) {
+export default function CustomScatter({ players = [], physicalData = null }) {
   const [fileName, setFileName] = useState('');
   const [parsed, setParsed] = useState(null); // { items, numericCols, labelCol, rowCount }
   const [error, setError] = useState('');
@@ -632,6 +633,23 @@ export default function CustomScatter({ players = [] }) {
   // ── Player breakdown panel (click a dot, or pick from "Highlight a player") ──
   const [selectedPlayer, setSelectedPlayer] = useState(null); // the clicked row, or null when closed
   const [cohortScope, setCohortScope] = useState('league'); // 'league' | 'all'
+  // Multi-select "compare against other leagues" — when non-empty, overrides
+  // cohortScope entirely: the breakdown pool becomes exactly these league(s)
+  // (same position+season+minutes filters still apply), one flat group, not
+  // further split by league. Empty = normal League/All leagues behaviour.
+  const [compareLeagues, setCompareLeagues] = useState(() => new Set());
+  // Live breakdown panel only — the PNG export always draws the radar
+  // (exportPhysicalCard's own layout), this just changes what's on screen.
+  const [chartView, setChartView] = useState('radar'); // 'radar' | 'bars'
+  // Comparison radar: a second player, same Position group + Season as
+  // selectedPlayer (enforced in compareSuggestions) so it can read off the
+  // exact same `cohort.pp`/`athleticRankPool` below — one shared pool, so
+  // both players' numbers are directly comparable and never drift from a
+  // second, separately-built cohort. Cleared whenever selectedPlayer changes,
+  // since that's what the shared pool is scoped to.
+  const [comparePlayer, setComparePlayer] = useState(null);
+  const [compareQuery, setCompareQuery] = useState('');
+  useEffect(() => { setComparePlayer(null); setCompareQuery(''); }, [selectedPlayer]);
   const openBreakdown = useCallback(p => setSelectedPlayer(p), []);
 
   // The exact physical metrics the panel shows, in order — whichever of them exist
@@ -671,29 +689,37 @@ export default function CustomScatter({ players = [] }) {
   // unless "All leagues" is chosen.
   const cohort = useMemo(() => {
     if (!selectedPlayer || !parsed) return null;
-    const pool = parsed.items.filter(p =>
+    let pool = parsed.items.filter(p =>
       (!filterCols.posGroup || p.__posGroup === selectedPlayer.__posGroup) &&
       (!filterCols.season || p.__season === selectedPlayer.__season) &&
       (!filterCols.minutes || minMinutesNum == null || (p.__minutes != null && p.__minutes >= minMinutesNum)));
+    if (compareLeagues.size) {
+      pool = pool.filter(p => compareLeagues.has(p.__league));
+      return { pp: percentilePool(pool, null), size: pool.length };
+    }
     const byLeague = cohortScope === 'league' && !!filterCols.league;
     const pp = percentilePool(pool, byLeague ? (p => p.__league) : null);
     const size = byLeague ? pool.filter(p => p.__league === selectedPlayer.__league).length : pool.length;
     return { pp, size };
-  }, [selectedPlayer, parsed, filterCols, cohortScope, minMinutesNum]);
+  }, [selectedPlayer, parsed, filterCols, cohortScope, minMinutesNum, compareLeagues]);
 
   // Ranking cohort for the panel/export grade — same shape as athleticRankPP
   // above, but scoped to the selected player's own Position group/Season and
   // respecting the League/All leagues toggle, same as `cohort` itself.
   const athleticRankPool = useMemo(() => {
     if (!selectedPlayer || !parsed || !athleticWeightCols) return null;
-    const pool = parsed.items.filter(p =>
+    let pool = parsed.items.filter(p =>
       p.__posGroup !== 'GK' &&
       (!filterCols.posGroup || p.__posGroup === selectedPlayer.__posGroup) &&
       (!filterCols.season || p.__season === selectedPlayer.__season) &&
       p.__minutes != null && p.__minutes >= MIN_PHYSICAL_MINUTES);
+    if (compareLeagues.size) {
+      pool = pool.filter(p => compareLeagues.has(p.__league));
+      return percentilePool(pool, null);
+    }
     const byLeague = cohortScope === 'league' && !!filterCols.league;
     return percentilePool(pool, byLeague ? (p => p.__league) : null);
-  }, [selectedPlayer, parsed, filterCols, cohortScope, athleticWeightCols]);
+  }, [selectedPlayer, parsed, filterCols, cohortScope, athleticWeightCols, compareLeagues]);
 
   // Panel/export grade: same cohort as the bars/radar above (respects League/All
   // leagues). The scatter's own axis field (in buildFields) uses athleticGradePP/
@@ -710,11 +736,14 @@ export default function CustomScatter({ players = [] }) {
   // "vs 74 Championship FBs, 2026-27" — shared by the live panel and the exported card.
   const cohortLine = useMemo(() => {
     if (!selectedPlayer || !cohort) return '';
+    const seasonWord = selectedPlayer.__season ? `, ${selectedPlayer.__season}` : '';
+    if (compareLeagues.size) {
+      return `vs ${cohort.size} ${[...compareLeagues].sort().join(', ')} ${selectedPlayer.__posGroup ? `${selectedPlayer.__posGroup}s` : 'rows'}${seasonWord}`;
+    }
     const leagueWord = cohortScope === 'league' && filterCols.league ? `${leagueShort(selectedPlayer.__league)} ` : '';
     const allLeaguesNote = cohortScope === 'all' && filterCols.league ? ' (all leagues)' : '';
-    const seasonWord = selectedPlayer.__season ? `, ${selectedPlayer.__season}` : '';
     return `vs ${cohort.size} ${leagueWord}${selectedPlayer.__posGroup ? `${selectedPlayer.__posGroup}s` : 'rows'}${allLeaguesNote}${seasonWord}`;
-  }, [selectedPlayer, cohort, cohortScope, filterCols.league]);
+  }, [selectedPlayer, cohort, cohortScope, filterCols.league, compareLeagues]);
 
   // Radar rows for the breakdown panel: [label, percentile] — plain metric names,
   // no percentile on the wedge itself (the bars below carry the numbers). Same
@@ -730,6 +759,34 @@ export default function CustomScatter({ players = [] }) {
   // True when every shown metric is a per-90 figure except the two that aren't
   // (Top speed, High intensity %) — drives the small note under the radar.
   const hasPer90Note = useMemo(() => breakdownFields.some(c => !NO_PER90_NOTE.has(normHeader(c.key))), [breakdownFields]);
+
+  // Comparison radar (item 7): candidates restricted to selectedPlayer's own
+  // Position group + Season, so compareRadarRows below can reuse `cohort.pp`/
+  // `athleticRankPool` as-is rather than building a second cohort.
+  const compareSuggestions = useMemo(() => {
+    if (!selectedPlayer || !parsed || !compareQuery.trim()) return [];
+    const q = compareQuery.trim().toLowerCase();
+    return parsed.items.filter(p =>
+      p !== selectedPlayer &&
+      p.__posGroup === selectedPlayer.__posGroup &&
+      p.__season === selectedPlayer.__season &&
+      (String(p.__label || '').toLowerCase().includes(q) || String(p.__team || '').toLowerCase().includes(q))
+    ).slice(0, 8);
+  }, [selectedPlayer, parsed, compareQuery]);
+  const compareRadarRows = useMemo(() => {
+    if (!comparePlayer || !cohort) return [];
+    return breakdownFields.map(c => {
+      const pct = cohort.pp.make(c.key, p => p[c.key], false)(comparePlayer);
+      if (pct == null) return null;
+      return [PHYSICAL_METRIC_LABEL[normHeader(c.key)] || c.key, pct];
+    }).filter(Boolean);
+  }, [comparePlayer, cohort, breakdownFields]);
+  const compareAthleticGrade = useMemo(() => (comparePlayer && cohort && athleticRankPool
+    ? athleticGradeOf(comparePlayer, cohort.pp, athleticRankPool, athleticWeightCols) : null),
+    [comparePlayer, cohort, athleticRankPool, athleticWeightCols]);
+  const compareArchetype = useMemo(() => (comparePlayer && cohort
+    ? archetypeOf(comparePlayer, cohort.pp, athleticWeightCols) : null),
+    [comparePlayer, cohort, athleticWeightCols]);
 
   // Photo via the "Wyscout player"/"Wyscout team" columns (same safe_filename
   // convention photoUrl already ports from the pipeline) — falls back to the
@@ -769,7 +826,7 @@ export default function CustomScatter({ players = [] }) {
     try {
       await ensureMontserratEmbedded();
       const size = 1080;
-      const radarSvg = radarRowsSvg(size, size, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT, showValues: true });
+      const radarSvg = radarRowsSvg(size, size, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT });
       const el = document.createElement('div');
       el.setAttribute('style', `width:${size}px;height:${size}px;box-sizing:border-box;background:#09111e;position:fixed;left:-10000px;top:0`);
       el.innerHTML = `<div style="position:relative;width:${size}px;height:${size}px">${radarSvg}</div>`;
@@ -784,6 +841,44 @@ export default function CustomScatter({ players = [] }) {
       } finally { el.remove(); }
     } finally { setRadarOnlyBusy(false); }
   }, [selectedPlayer, radarRows]);
+
+  // Comparison radar PNG: two of the same dial, same labels/order (both read
+  // breakdownFields), side by side on one canvas — "overlaid" reads as one
+  // wedge hiding the other with this solid-fill wedge style, so side-by-side
+  // is the one that's actually legible (the two-player ask explicitly allows it).
+  const [compareBusy, setCompareBusy] = useState(false);
+  const exportComparisonPng = useCallback(async () => {
+    if (!selectedPlayer || !comparePlayer || !radarRows.length || !compareRadarRows.length) return;
+    setCompareBusy(true);
+    try {
+      await ensureMontserratEmbedded();
+      const panelW = 560, panelH = 700, W = panelW * 2, H = panelH;
+      const panel = (label, grade, archName, rows) => `
+        <div style="position:relative;width:${panelW}px;height:${panelH}px;box-sizing:border-box;">
+          <div style="text-align:center;padding-top:18px;font-family:Montserrat,sans-serif;">
+            <div style="font-size:24px;font-weight:800;color:#f3f5f7;">${label}</div>
+            <div style="font-size:15px;font-weight:600;color:${gradeColor(grade)};margin-top:4px;">Grade ${grade ?? '—'} · ${archName || ''}</div>
+          </div>
+          <div style="position:absolute;left:0;top:70px;width:${panelW}px;height:${panelH - 70}px;">
+            ${radarRowsSvg(panelW, panelH - 70, rows, { wrapLabels: true, radius: 190, labelGap: 12, fontSize: 14 })}
+          </div>
+        </div>`;
+      const el = document.createElement('div');
+      el.setAttribute('style', `width:${W}px;height:${H}px;box-sizing:border-box;background:#09111e;position:fixed;left:-10000px;top:0;display:flex;`);
+      el.innerHTML = panel(selectedPlayer.__label, athleticGrade, archetype?.name, radarRows)
+        + `<div style="width:1px;background:#1e2d45;"></div>`
+        + panel(comparePlayer.__label, compareAthleticGrade, compareArchetype?.name, compareRadarRows);
+      document.body.appendChild(el);
+      try {
+        const { toPng } = await import('html-to-image');
+        const opts = { width: W, height: H, pixelRatio: 2, fontEmbedCSS: MONTSERRAT_EMBED_CSS, style: { position: 'static', left: '0', top: '0' } };
+        await toPng(el, opts);
+        const dataUrl = await toPng(el, opts);
+        const slug = s => String(s).replace(/[^\w]+/g, '_').replace(/^_|_$/g, '');
+        if (dataUrl) await deliverPng(dataUrl, `physical_compare_${slug(selectedPlayer.__label)}_vs_${slug(comparePlayer.__label)}.png`);
+      } finally { el.remove(); }
+    } finally { setCompareBusy(false); }
+  }, [selectedPlayer, comparePlayer, radarRows, compareRadarRows, athleticGrade, archetype, compareAthleticGrade, compareArchetype]);
 
   const buildFields = useCallback(() => {
     if (!parsed) return [];
@@ -823,6 +918,170 @@ export default function CustomScatter({ players = [] }) {
   const btn = { padding:'6px 12px', borderRadius:5, border:'1px solid #1e2d45', background:'#0d1624', color:'#94a3b8', fontSize:10.5, fontWeight:600, cursor:'pointer' };
   const pillBtn = active => ({ ...btn, ...(active ? { borderColor:'#3b7de8', color:'#93c5fd' } : {}) });
 
+  // ── Manual entry (item 6): type one player's raw physical numbers, pick
+  // position + league(s) + season, and get the same grade/archetype/radar
+  // vs a cohort built live from physicalData (cross-referenced against the
+  // full roster for each candidate's league that season — physical.json
+  // itself carries no league field). Independent of any CSV upload — this
+  // is the one Custom Scatter feature that works with none loaded. ──
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualPos, setManualPos] = useState('CM');
+  const [manualSeason, setManualSeason] = useState(ALL_SEASONS[0]);
+  const [manualLeagues, setManualLeagues] = useState(() => new Set()); // empty = every league
+  const [manualLabel, setManualLabel] = useState('');
+  const [manualVals, setManualVals] = useState({});
+  const [manualChartView, setManualChartView] = useState('radar');
+  const MANUAL_POS = ['CB', 'FB', 'CM', 'ATT', 'CF'];
+
+  const manualAvailableLeagues = useMemo(() => {
+    if (!physicalData) return [];
+    const set = new Set();
+    for (const q of players || []) {
+      if (q.roleKey !== manualPos) continue;
+      const h = (q.sh || []).find(x => x.s === manualSeason);
+      if (h && h.l && physicalFor(physicalData, q.id, manualSeason)) set.add(h.l);
+    }
+    return [...set].sort();
+  }, [players, physicalData, manualPos, manualSeason]);
+
+  // Pool items keyed exactly like ATHLETIC_GRADE_METRIC_NAMES (space-separated) —
+  // physical.json's own fields are the same name with spaces swapped for
+  // underscores, so athleticGradeOf/archetypeOf (built for CSV-upload rows) work
+  // unmodified on this pool, no second implementation.
+  const manualPool = useMemo(() => {
+    if (!physicalData) return [];
+    const items = [];
+    for (const q of players || []) {
+      if (q.roleKey !== manualPos) continue;
+      const h = (q.sh || []).find(x => x.s === manualSeason);
+      if (!h || !h.l) continue;
+      if (manualLeagues.size && !manualLeagues.has(h.l)) continue;
+      const rec = physicalFor(physicalData, q.id, manualSeason);
+      if (!rec) continue;
+      const item = { __posGroup: manualPos, __minutes: rec.minutes };
+      for (const name of ATHLETIC_GRADE_METRIC_NAMES) item[name] = rec[name.replace(/ /g, '_')];
+      items.push(item);
+    }
+    return items;
+  }, [players, physicalData, manualPos, manualSeason, manualLeagues]);
+
+  const manualItem = useMemo(() => {
+    const item = { __posGroup: manualPos, __minutes: MIN_PHYSICAL_MINUTES };
+    for (const name of ATHLETIC_GRADE_METRIC_NAMES) {
+      const raw = manualVals[name];
+      const n = raw === '' || raw == null ? null : Number(raw);
+      item[name] = Number.isFinite(n) ? n : null;
+    }
+    return item;
+  }, [manualVals, manualPos]);
+
+  const manualResult = useMemo(() => {
+    if (!manualPool.length) return null;
+    if (ATHLETIC_GRADE_METRIC_NAMES.some(name => manualItem[name] == null)) return null;
+    const pp = percentilePool([...manualPool, manualItem], null);
+    const grade = athleticGradeOf(manualItem, pp, pp, ATHLETIC_GRADE_METRIC_NAMES);
+    const archetype = archetypeOf(manualItem, pp, ATHLETIC_GRADE_METRIC_NAMES);
+    // Display order follows BREAKDOWN_METRICS (Custom Scatter's original radar
+    // order), not ATHLETIC_GRADE_METRIC_NAMES's grade-weight order — manual
+    // entry only ever collects the 7 grade metrics, so the one extra entry
+    // BREAKDOWN_METRICS has (High intensity m p90) is skipped here.
+    const rows = BREAKDOWN_METRICS.filter(name => name !== 'High intensity m p90').map(name => {
+      const pct = pp.make(name, q => q[name], false)(manualItem);
+      return pct == null ? null : [PHYSICAL_METRIC_LABEL[normHeader(name)] || name, pct];
+    }).filter(Boolean);
+    return { grade, archetype, rows, poolSize: manualPool.length };
+  }, [manualPool, manualItem]);
+
+  const [manualBusy, setManualBusy] = useState(false);
+  const exportManualPng = useCallback(async () => {
+    if (!manualResult || !manualResult.rows.length) return;
+    setManualBusy(true);
+    try {
+      await ensureMontserratEmbedded();
+      const size = 1080, headerH = 140;
+      const label = manualLabel.trim() || 'Manual entry';
+      const leagueWord = manualLeagues.size ? [...manualLeagues].sort().join(', ') : 'all leagues';
+      const svg = radarRowsSvg(size, size - headerH, manualResult.rows, { wrapLabels: true, radius: 300, labelGap: 16, fontSize: 20 });
+      const el = document.createElement('div');
+      el.setAttribute('style', `width:${size}px;height:${size}px;box-sizing:border-box;background:#09111e;position:fixed;left:-10000px;top:0;font-family:Montserrat,sans-serif;`);
+      el.innerHTML = `
+        <div style="text-align:center;padding-top:20px;">
+          <div style="font-size:26px;font-weight:800;color:#f3f5f7;">${label}</div>
+          <div style="font-size:15px;font-weight:600;color:${gradeColor(manualResult.grade)};margin-top:4px;">Grade ${manualResult.grade ?? '—'} · ${manualResult.archetype?.name || ''}</div>
+          <div style="font-size:12px;color:#64748b;margin-top:2px;">vs ${manualResult.poolSize} ${manualPos} · ${leagueWord} · ${manualSeason} (manual entry)</div>
+        </div>
+        <div style="position:relative;width:${size}px;height:${size - headerH}px;">${svg}</div>`;
+      document.body.appendChild(el);
+      try {
+        const { toPng } = await import('html-to-image');
+        const opts = { width: size, height: size, pixelRatio: 2, fontEmbedCSS: MONTSERRAT_EMBED_CSS, style: { position: 'static', left: '0', top: '0' } };
+        await toPng(el, opts);
+        const dataUrl = await toPng(el, opts);
+        const slug = s => String(s).replace(/[^\w]+/g, '_').replace(/^_|_$/g, '');
+        if (dataUrl) await deliverPng(dataUrl, `physical_manual_${slug(label)}.png`);
+      } finally { el.remove(); }
+    } finally { setManualBusy(false); }
+  }, [manualResult, manualLabel, manualLeagues, manualPos, manualSeason]);
+
+  const manualToggleBtn = (
+    <button style={{ ...btn, ...(manualOpen ? { borderColor:'#3b7de8', color:'#93c5fd' } : {}) }} onClick={() => setManualOpen(v => !v)}>
+      ⌨ Manual entry{manualOpen ? ' ▴' : ' ▾'}
+    </button>
+  );
+  const manualPanel = !manualOpen ? null : (
+    <div style={{ border:'1px solid #1e2d45', borderRadius:8, padding:12, margin:'10px 16px', background:'#0d1624' }}>
+      <div style={{ fontSize:11, color:'#94a3b8', marginBottom:8 }}>
+        Type a player's physical numbers and pick a cohort — for the 1-2 players missing from physical.json. Grade/archetype/radar computed live, same formulas as the pipeline.
+      </div>
+      <div style={{ display:'flex', gap:8, flexWrap:'wrap', marginBottom:8 }}>
+        <input value={manualLabel} onChange={e => setManualLabel(e.target.value)} placeholder="Player name (for the export)" style={{ ...sel, flex:'1 1 160px' }}/>
+        <select value={manualPos} onChange={e => setManualPos(e.target.value)} style={{ ...sel, width:70 }}>
+          {MANUAL_POS.map(p => <option key={p} value={p}>{p}</option>)}
+        </select>
+        <select value={manualSeason} onChange={e => setManualSeason(e.target.value)} style={{ ...sel, width:90 }}>
+          {ALL_SEASONS.map(s => <option key={s} value={s}>{s}</option>)}
+        </select>
+        {manualAvailableLeagues.length > 0 && <FilterMultiSelect label="League(s)" options={manualAvailableLeagues} selected={manualLeagues} onChange={setManualLeagues} btn={btn}/>}
+      </div>
+      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(130px, 1fr))', gap:8, marginBottom:10 }}>
+        {ATHLETIC_GRADE_METRIC_NAMES.map(name => (
+          <div key={name}>
+            <div style={{ fontSize:9, color:'#64748b', marginBottom:2 }}>{PHYSICAL_METRIC_LABEL[normHeader(name)] || name}</div>
+            <input type="number" value={manualVals[name] ?? ''} onChange={e => setManualVals(v => ({ ...v, [name]: e.target.value }))} style={{ ...sel, width:'100%', boxSizing:'border-box' }}/>
+          </div>
+        ))}
+      </div>
+      {!manualPool.length ? (
+        <div style={{ fontSize:10.5, color:'#64748b' }}>No {manualPos} physical data for {manualSeason}{manualLeagues.size ? ` in ${[...manualLeagues].join(', ')}` : ''} yet — pick a different position/season/league.</div>
+      ) : !manualResult ? (
+        <div style={{ fontSize:10.5, color:'#64748b' }}>Fill in all 7 numbers to compute grade/archetype vs {manualPool.length} {manualPos}.</div>
+      ) : (
+        <>
+          <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:8 }}>
+            <GradeBadge grade={manualResult.grade}/>
+            <div>
+              <div style={{ fontSize:13, fontWeight:700, color:'#e2e8f4' }}>{manualResult.archetype?.name || '—'}</div>
+              <div style={{ fontSize:10, color:'#64748b' }}>vs {manualResult.poolSize} {manualPos}{manualLeagues.size ? ` · ${[...manualLeagues].sort().join(', ')}` : ''} · {manualSeason}</div>
+            </div>
+          </div>
+          <div style={{ display:'flex', gap:6, justifyContent:'center', marginBottom:8 }}>
+            <button style={pillBtn(manualChartView === 'radar')} onClick={() => setManualChartView('radar')}>Radar</button>
+            <button style={pillBtn(manualChartView === 'bars')} onClick={() => setManualChartView('bars')}>Bars</button>
+          </div>
+          {manualChartView === 'radar'
+            ? <div style={{ position:'relative', width:380, height:260, margin:'0 auto 10px' }}
+                dangerouslySetInnerHTML={{ __html: radarRowsSvg(380, 260, manualResult.rows, { wrapLabels: true, radius: 95, labelGap: 10, fontSize: 12.5 }) }}/>
+            : <div style={{ display:'flex', flexDirection:'column', gap:4, marginBottom:10 }}>
+                {manualResult.rows.map(([label, pct]) => <PctBar key={label} label={label} pct={pct}/>)}
+              </div>}
+          <button style={{ ...btn, width:'100%', opacity: manualBusy ? 0.6 : 1 }} disabled={manualBusy} onClick={exportManualPng}>
+            {manualBusy ? 'Exporting…' : '⬇ Download PNG'}
+          </button>
+        </>
+      )}
+    </div>
+  );
+
   if (!parsed) {
     return (
       <div style={{ flex:1, overflow:'auto', padding:'24px 20px', display:'flex', flexDirection:'column', gap:16, maxWidth:620 }}>
@@ -833,6 +1092,7 @@ export default function CustomScatter({ players = [] }) {
             scoring, no tiers, nothing merged into real data. Your data isn't saved between visits (only badge fixes are, in this browser).
           </div>
         </div>
+        {physicalData && <div>{manualToggleBtn}{manualPanel}</div>}
         <label style={{ ...btn, display:'inline-flex', alignItems:'center', gap:8, width:'fit-content', cursor: busy ? 'wait' : 'pointer', opacity: busy ? 0.6 : 1 }}>
           {busy ? 'Reading…' : '⬆ Upload CSV file'}
           <input type="file" accept=".csv,text/csv" onChange={onFile} disabled={busy} style={{ display:'none' }}/>
@@ -852,8 +1112,10 @@ export default function CustomScatter({ players = [] }) {
         <span style={{ fontSize:11.5, color:'#e2e8f4', fontWeight:600 }}>Custom Scatter</span>
         <span style={{ fontSize:10.5, color:'#64748b' }}>{fileName} · {filteredItems.length} of {parsed.rowCount} rows · {parsed.numericCols.length} numeric columns</span>
         <button style={{ ...btn, ...(showColumnEditor ? { borderColor:'#3b7de8', color:'#93c5fd' } : {}) }} onClick={() => setShowColumnEditor(v => !v)}>✎ Edit columns</button>
+        {physicalData && manualToggleBtn}
         <button style={{ ...btn, marginLeft:'auto' }} onClick={clear}>⬆ Upload a different file</button>
       </div>
+      {manualPanel}
       {(filterCols.season || filterCols.league || filterCols.team || filterCols.posGroup || filterCols.age || filterCols.minutes || filterCols.wyLeague) && (
         <div style={{ display:'flex', flexWrap:'wrap', alignItems:'center', gap:14, padding:'10px 16px', borderBottom:'1px solid #1e2d45' }}>
           {filterCols.season && availableSeasons.length > 0 && (
@@ -1015,23 +1277,86 @@ export default function CustomScatter({ players = [] }) {
               </div>
             </div>
             {filterCols.league && (
-              <div style={{ display:'flex', gap:6, margin:'12px 0 0' }}>
-                <button style={pillBtn(cohortScope === 'league')} onClick={() => setCohortScope('league')}>League</button>
-                <button style={pillBtn(cohortScope === 'all')} onClick={() => setCohortScope('all')}>All leagues</button>
+              <div style={{ display:'flex', gap:6, margin:'12px 0 0', alignItems:'center', flexWrap:'wrap' }}>
+                <button style={{ ...pillBtn(cohortScope === 'league' && !compareLeagues.size), opacity: compareLeagues.size ? 0.5 : 1 }} onClick={() => { setCohortScope('league'); setCompareLeagues(new Set()); }}>League</button>
+                <button style={{ ...pillBtn(cohortScope === 'all' && !compareLeagues.size), opacity: compareLeagues.size ? 0.5 : 1 }} onClick={() => { setCohortScope('all'); setCompareLeagues(new Set()); }}>All leagues</button>
+                {availableLeagues.length > 0 && <FilterMultiSelect label="vs league(s)" options={availableLeagues} selected={compareLeagues} onChange={setCompareLeagues} btn={btn}/>}
+                {compareLeagues.size > 0 && <span style={{ fontSize:10.5, color:'#60a5fa' }}>{cohortLine}</span>}
               </div>
             )}
+            <div style={{ margin:'8px 0 0', position:'relative' }}>
+              {!comparePlayer ? (
+                <>
+                  <input value={compareQuery} onChange={e => setCompareQuery(e.target.value)} placeholder="Compare vs another player (same position + season)…"
+                    style={{ ...btn, width:'100%', boxSizing:'border-box', textAlign:'left', cursor:'text' }}/>
+                  {compareSuggestions.length > 0 && (
+                    <div style={{ position:'absolute', left:0, right:0, top:'100%', background:'#0d1220', border:'1px solid #1e2d45', borderRadius:6, zIndex:20, maxHeight:180, overflowY:'auto' }}>
+                      {compareSuggestions.map((p, i) => (
+                        <div key={i} onClick={() => { setComparePlayer(p); setCompareQuery(''); }}
+                          style={{ padding:'6px 10px', fontSize:11, color:'#94a3b8', cursor:'pointer', borderBottom: i < compareSuggestions.length - 1 ? '1px solid #1e2d45' : 'none' }}>
+                          {p.__label} <span style={{ color:'#475569' }}>· {p.__team}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div style={{ display:'flex', alignItems:'center', gap:6 }}>
+                  <span style={{ fontSize:11, color:'#60a5fa' }}>Comparing vs {comparePlayer.__label} ({comparePlayer.__team})</span>
+                  <button onClick={() => setComparePlayer(null)} style={{ background:'none', border:'1px solid #1e2d45', borderRadius:5, color:'#f87171', fontSize:10, padding:'1px 7px', cursor:'pointer' }}>✕</button>
+                </div>
+              )}
+            </div>
             <div style={{ borderTop:'1px solid #1e2d45', margin:'14px 0 0' }}/>
             {radarRows.length > 0 && (
+              <div style={{ display:'flex', gap:6, justifyContent:'center', margin:'10px 0 0' }}>
+                <button style={pillBtn(chartView === 'radar')} onClick={() => setChartView('radar')}>Radar</button>
+                <button style={pillBtn(chartView === 'bars')} onClick={() => setChartView('bars')}>Bars</button>
+              </div>
+            )}
+            {!comparePlayer && radarRows.length > 0 && chartView === 'radar' && (
               // radarRowsSvg's <svg> carries position:absolute;left:0;top:0 (fine inside
               // the fixed-size export card it was built for) — this wrapper gives it a
               // sized, position:relative box to anchor to instead of escaping to the page.
               <div style={{ position:'relative', width:420, height:290, margin:'14px auto 0' }}
-                dangerouslySetInnerHTML={{ __html: radarRowsSvg(420, 290, radarRows, { wrapLabels: true, radius: 100, labelGap: 10, fontSize: 13.5, showValues: true }) }}/>
+                dangerouslySetInnerHTML={{ __html: radarRowsSvg(420, 290, radarRows, { wrapLabels: true, radius: 100, labelGap: 10, fontSize: 13.5 }) }}/>
+            )}
+            {!comparePlayer && radarRows.length > 0 && chartView === 'bars' && (
+              <div style={{ display:'flex', flexDirection:'column', gap:5, margin:'14px 0 0' }}>
+                {radarRows.map(([label, pct]) => <PctBar key={label} label={label} pct={pct}/>)}
+              </div>
+            )}
+            {comparePlayer && compareRadarRows.length > 0 && (
+              <div style={{ display:'flex', gap:10, margin:'14px 0 0', flexWrap:'wrap' }}>
+                {[['selected', selectedPlayer, athleticGrade, archetype, radarRows], ['compare', comparePlayer, compareAthleticGrade, compareArchetype, compareRadarRows]].map(([k, p, grade, arch, rows]) => (
+                  <div key={k} style={{ flex:'1 1 200px', minWidth:0 }}>
+                    <div style={{ textAlign:'center', fontSize:11, fontWeight:700, color:'#c8d2e0', marginBottom:2, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{p.__label}</div>
+                    <div style={{ textAlign:'center', fontSize:10, color: gradeColor(grade), marginBottom:4 }}>Grade {grade ?? '—'} · {arch?.name || '—'}</div>
+                    {chartView === 'radar'
+                      // Panel is 460px wide (428px usable); two columns at gap:10
+                      // leave ~205px each — size the SVG itself to that, not just
+                      // its wrapper, since radarRowsSvg's <svg> has fixed pixel
+                      // width/height (no viewBox scaling) and would otherwise clip.
+                      ? <div style={{ position:'relative', width:200, height:190, margin:'0 auto' }}
+                          dangerouslySetInnerHTML={{ __html: radarRowsSvg(200, 190, rows, { wrapLabels: true, radius: 52, labelGap: 6, fontSize: 8.5, wrapChars: 8 }) }}/>
+                      : <div style={{ display:'flex', flexDirection:'column', gap:4 }}>
+                          {rows.map(([label, pct]) => <PctBar key={label} label={label} pct={pct}/>)}
+                        </div>}
+                  </div>
+                ))}
+              </div>
             )}
             <div style={{ textAlign:'center', margin:'26px 0 10px' }}>
               {cohort && <div style={{ fontSize:10.5, color:'#94a3b8' }}>{cohortLine}</div>}
               {hasPer90Note && <div style={{ fontSize:9, color:'#475569', marginTop:1 }}>Per 90 minutes, except Top speed and High intensity %</div>}
             </div>
+            {comparePlayer && compareRadarRows.length > 0 && (
+              <div style={{ marginBottom:12 }}>
+                <button style={{ ...btn, width:'100%', opacity: compareBusy ? 0.6 : 1 }} disabled={compareBusy} onClick={exportComparisonPng}>
+                  {compareBusy ? 'Exporting…' : '⬇ Download comparison PNG'}
+                </button>
+              </div>
+            )}
             {radarRows.length > 0 && (
               <div style={{ display:'flex', gap:6, marginBottom:12 }}>
                 <button style={{ ...btn, flex:1, opacity: radarBusy ? 0.6 : 1 }} disabled={radarBusy} onClick={exportRadarPng}>

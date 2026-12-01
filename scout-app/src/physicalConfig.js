@@ -115,17 +115,20 @@ export const ARCHETYPE_COLORS = {
 };
 
 // Raw physical metrics physical.json carries (key = the JSON field's prefix,
-// before '_pct'/'_pct' suffixes) — label + unit for Custom Scatter's picker,
-// `short` for tight spaces (sort buttons, table headers).
+// before '_pct'/'_z' suffixes) — label + unit, `short` for tight spaces (sort
+// buttons, table headers). Order matches Custom Scatter's own original
+// BREAKDOWN_METRICS/radar order exactly (CustomScatter.js) — every radar
+// (Custom Scatter's and PlayerCard's) and every other listing of these 8
+// reads this one array, so the order can't drift between them.
 export const PHYSICAL_METRICS = [
-  { key: 'Sprints_p90', label: 'Sprints per 90', short: 'Sprints' },
-  { key: 'Sprint_m_p90', label: 'Sprint Distance per 90 (m)', short: 'Sprint m' },
-  { key: 'HSR_m_p90', label: 'High-Speed Running per 90 (m)', short: 'HSR m' },
-  { key: 'Top_speed_kmh', label: 'Top Speed (km/h)', short: 'Top speed' },
-  { key: 'High_intensity_%', label: 'High Intensity %', short: 'HI %' },
   { key: 'Distance_km_p90', label: 'Distance per 90 (km)', short: 'Distance' },
   { key: 'Running_m_p90', label: 'Running Distance per 90 (m)', short: 'Running m' },
+  { key: 'HSR_m_p90', label: 'High-Speed Running per 90 (m)', short: 'HSR m' },
+  { key: 'Sprint_m_p90', label: 'Sprint Distance per 90 (m)', short: 'Sprint m' },
   { key: 'High_intensity_m_p90', label: 'High Intensity Distance per 90 (m)', short: 'HI dist.' },
+  { key: 'High_intensity_%', label: 'High Intensity %', short: 'HI %' },
+  { key: 'Sprints_p90', label: 'Sprints per 90', short: 'Sprints' },
+  { key: 'Top_speed_kmh', label: 'Top Speed (km/h)', short: 'Top speed' },
 ];
 
 // physical.json keys a player-season as players[String(wyscoutId)][season].
@@ -136,4 +139,23 @@ export function physicalFor(physicalData, playerId, season) {
   if (!physicalData) return null;
   const bySeasons = physicalData.players && physicalData.players[String(playerId)];
   return bySeasons ? (bySeasons[season] || null) : null;
+}
+
+// The three bases every physical metric can be read/sorted/filtered on —
+// "like our normal data"'s Raw score / (implicit percentile) / Outlier
+// Search z-mode trio. `suffix` is appended to a PHYSICAL_METRICS key to get
+// physical.json's field name for that basis (raw has no suffix).
+export const PHYSICAL_VALUE_MODES = [
+  { key: 'raw', label: 'Raw', suffix: '' },
+  { key: 'pct', label: 'Percentile', suffix: '_pct' },
+  { key: 'z', label: 'Z-score', suffix: '_z' },
+];
+
+// Reads one PHYSICAL_METRICS key off a physical.json record in the given
+// mode ('raw'|'pct'|'z') — the one place that suffix-mapping happens, so a
+// sort/filter/column never drifts from what the mode selector says it reads.
+export function physicalValue(rec, metricKey, mode) {
+  if (!rec) return null;
+  const m = PHYSICAL_VALUE_MODES.find(v => v.key === mode) || PHYSICAL_VALUE_MODES[1];
+  return rec[metricKey + m.suffix] ?? null;
 }

@@ -1039,6 +1039,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   const selSKey=selSParts[0]||'';
   const selSLeague=selSParts[1]||'';
   const [tab,setTab]=useState('profile');
+  const [physCompareOpen,setPhysCompareOpen]=useState(false);
   const [grpTab,setGrpTab]=useState('A');
   const [rawModeLocal,setRawModeLocal]=useState(false);
   const [showScoutingCard,setShowScoutingCard]=useState(false);
@@ -1095,19 +1096,75 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
     }
     return null;
   },[physicalData,player.id,selSKey]);
-  // [label, pct] pairs in Custom Scatter's own plain-English wording
-  // (PHYSICAL_METRIC_LABEL, keyed by lowercased "metric name" — physical.json's
-  // own keys are the same name with spaces swapped for underscores, so the
-  // conversion back is exact and never falls back to a raw key).
+  // Every league that has a same-position, same-season physical reading
+  // somewhere in `players` — the choices offered for "compare against other
+  // leagues" below. Resolved from each candidate's own season row (q.sh),
+  // not their current league, so a player who's since moved still counts
+  // for the season being compared. Checked against physicalData itself
+  // (not just roster membership), or most leagues would offer an empty
+  // (n=0) comparison — most clubs have a CF on the books with no Sofascore
+  // physical reading at all.
+  const physCompareOptions=React.useMemo(()=>{
+    if(!physRecord||!player.roleKey) return [];
+    const season=physRecord.season;
+    const set=new Set();
+    for(const q of players||[]){
+      if(q.roleKey!==player.roleKey) continue;
+      const h=(q.sh||[]).find(x=>x.s===season);
+      if(h&&h.l&&physicalFor(physicalData,q.id,season)) set.add(h.l);
+    }
+    return [...set].sort();
+  },[players,player.roleKey,physRecord,physicalData]);
+  // null/empty = default (own league, physical.json's own precomputed
+  // percentiles) — otherwise a live pool built from `players`+physicalData
+  // for the chosen league(s), same position+season. Grade/Archetype are
+  // deliberately NOT recomputed against this pool (that's the pipeline's own
+  // position-weighted re-rank, not something to approximate client-side) —
+  // only the metric percentiles (the bars/radar) respond to the comparison,
+  // and the section says so.
+  const [compareLeagues,setCompareLeagues]=useState(()=>new Set());
+  // Own-league radar rows — physical.json's own precomputed percentiles,
+  // same [label, pct] shape Custom Scatter's cards use (PHYSICAL_METRIC_LABEL
+  // keyed by lowercased "metric name"; physical.json's keys are the same name
+  // with spaces swapped for underscores, so the conversion back is exact).
   const physRadarRows=React.useMemo(()=>{
     if(!physRecord) return [];
-    return PHYSICAL_METRICS.filter(m=>m.key!=='High_intensity_m_p90').map(m=>{
+    return PHYSICAL_METRICS.map(m=>{
       const norm=m.key.replace(/_/g,' ').toLowerCase();
       return [PHYSICAL_METRIC_LABEL[norm]||m.key,physRecord[m.key+'_pct']];
     }).filter(([,v])=>v!=null);
   },[physRecord]);
+  const physComparison=React.useMemo(()=>{
+    if(!physRecord) return null;
+    if(!compareLeagues.size){
+      return {rows:physRadarRows, label:player.league?`vs ${player.league}`:null, isLive:false};
+    }
+    const season=physRecord.season;
+    const poolRaw={};
+    for(const m of PHYSICAL_METRICS) poolRaw[m.key]=[];
+    let n=0;
+    for(const q of players||[]){
+      if(q.roleKey!==player.roleKey) continue;
+      const h=(q.sh||[]).find(x=>x.s===season);
+      if(!h||!compareLeagues.has(h.l)) continue;
+      const rec=physicalFor(physicalData,q.id,season);
+      if(!rec) continue;
+      n++;
+      for(const m of PHYSICAL_METRICS){ const v=rec[m.key]; if(v!=null) poolRaw[m.key].push(v); }
+    }
+    const pctOf=(key,val)=>{
+      const arr=poolRaw[key];
+      if(!arr||!arr.length||val==null) return null;
+      return Math.round(arr.filter(v=>v<=val).length/arr.length*100);
+    };
+    const rows=PHYSICAL_METRICS.map(m=>{
+      const norm=m.key.replace(/_/g,' ').toLowerCase();
+      return [PHYSICAL_METRIC_LABEL[norm]||m.key, pctOf(m.key,physRecord[m.key])];
+    }).filter(([,v])=>v!=null);
+    return {rows, label:`vs ${[...compareLeagues].sort().join(', ')} (n=${n})`, isLive:true};
+  },[physRecord,physRadarRows,compareLeagues,players,player.roleKey,player.league,physicalData]);
   const physHasPer90Note=React.useMemo(()=>
-    PHYSICAL_METRICS.some(m=>m.key!=='High_intensity_m_p90'&&!NO_PER90_NOTE.has(m.key.replace(/_/g,' ').toLowerCase())&&physRecord?.[m.key+'_pct']!=null),
+    PHYSICAL_METRICS.some(m=>!NO_PER90_NOTE.has(m.key.replace(/_/g,' ').toLowerCase())&&physRecord?.[m.key+'_pct']!=null),
   [physRecord]);
   const physHeaderPhotoUrl=React.useMemo(()=>photoUrl(player.name,player.team),[player.name,player.team]);
   const physHeaderCrestUrl=React.useMemo(()=>teamCrest(player.team)||'',[player.team]);
@@ -1117,18 +1174,18 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   // implementation (exportPhysicalCard), not a second hand-synced copy. Only
   // the running archetype (never paired with anything else) goes on this card.
   const exportPhysicalPng=React.useCallback(async()=>{
-    if(!physRecord||!physRadarRows.length) return;
+    if(!physRecord||!physComparison||!physComparison.rows.length) return;
     setPhysExportBusy(true);
     try{
       await exportPhysicalCard({
         label:player.name,team:player.team,league:player.league,season:physRecord.season,
         position:player.position||ROLE_KEY_LABELS[player.roleKey]||null,age:player.age,minutes:physRecord.minutes,
-        athleticGrade:physRecord.athleticGrade,archetypeName:physRecord.archetype,radarRows:physRadarRows,
-        hasPer90Note:physHasPer90Note,
+        athleticGrade:physRecord.athleticGrade,archetypeName:physRecord.archetype,radarRows:physComparison.rows,
+        cohortLine:physComparison.label,hasPer90Note:physHasPer90Note,
         headerPhotoUrl:physHeaderPhotoUrl,headerCrestUrl:physHeaderCrestUrl,headerLeagueLogoUrl:physHeaderLeagueLogoUrl,
       });
     }finally{ setPhysExportBusy(false); }
-  },[physRecord,physRadarRows,physHasPer90Note,physHeaderPhotoUrl,physHeaderCrestUrl,physHeaderLeagueLogoUrl,player]);
+  },[physRecord,physComparison,physHasPer90Note,physHeaderPhotoUrl,physHeaderCrestUrl,physHeaderLeagueLogoUrl,player]);
   const strengths=sd.strengths||player.latestStrengths||[];
   const weaknesses=sd.weaknesses||player.latestWeaknesses||[];
   const styles=sd.styles||player.latestStyles||[];
@@ -1280,38 +1337,6 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
               );
             })()}
 
-            {/* Physical (Pipeline\build_physical.py) — outfield only, whatever
-                season has data (see physRecord above); absent entirely for a
-                player with none, same as every other optional section here.
-                Compact by design: no radar here (that's what the PNG is for) —
-                just the grade, the running archetype alone, and thin bars in
-                the same labels/colour scale (radarColor) as the graph. */}
-            {physRecord&&(
-              <div style={{background:'#0d1624',border:'1px solid #1e2d45',borderRadius:9,padding:'12px 14px'}}>
-                <div style={{...SEC,marginBottom:8,display:'flex',alignItems:'center',justifyContent:'space-between'}}>
-                  <span>Physical · {physRecord.season}</span>
-                  <button onClick={exportPhysicalPng} disabled={physExportBusy} style={{background:'#0e2040',border:'1px solid #3b7de8',color:'#93c5fd',borderRadius:6,padding:'3px 9px',fontSize:10,fontWeight:700,cursor:'pointer',opacity:physExportBusy?0.6:1}}>{physExportBusy?'Exporting…':'⬇ PNG'}</button>
-                </div>
-                <div style={{display:'flex',gap:12,alignItems:'center',marginBottom:10}}>
-                  <div style={{width:72,flexShrink:0,boxSizing:'border-box',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:1,textAlign:'center',padding:'7px 4px',borderRadius:10,border:`1px solid ${physRecord.athleticGrade!=null?radarColor(physRecord.athleticGrade):'#1e2d45'}`,background:'rgba(255,255,255,0.03)'}}>
-                    <div style={{fontSize:8,fontWeight:700,letterSpacing:'0.06em',textTransform:'uppercase',color:'#94a3b8'}}>Grade</div>
-                    <div style={{fontSize:22,fontWeight:900,lineHeight:1,color:physRecord.athleticGrade!=null?radarColor(physRecord.athleticGrade):'#475569'}}>{physRecord.athleticGrade??'—'}</div>
-                    {physRecord.athleticGrade!=null&&<div style={{fontSize:8,fontWeight:700,color:radarColor(physRecord.athleticGrade)}}>{gradeWord(physRecord.athleticGrade)}</div>}
-                  </div>
-                  <div style={{flex:1,minWidth:0}}>
-                    <div style={{fontSize:8,fontWeight:700,letterSpacing:'0.06em',textTransform:'uppercase',color:'#64748b',marginBottom:2}}>Running archetype</div>
-                    <div style={{fontSize:14,fontWeight:800,color:'#e2e8f4',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{physRecord.archetype}</div>
-                    <div style={{fontSize:9,color:'#64748b',marginTop:1}}>{physRecord.minutes} minutes</div>
-                  </div>
-                </div>
-                <div style={{display:'flex',flexDirection:'column',gap:3}}>
-                  {physRadarRows.map(([label,pct])=><PctBar key={label} label={label} pct={pct}/>)}
-                </div>
-                {physHasPer90Note&&<div style={{marginTop:4,fontSize:8.5,color:'#475569'}}>Per 90 minutes, except Top speed and High intensity %</div>}
-                <div style={{marginTop:6,fontSize:9,color:'#334155'}}>Physical data: Sofascore. Vs same position + league + season.</div>
-              </div>
-            )}
-
             {/* Season selector */}
             {allStdRows.length>0&&(
               <div>
@@ -1435,6 +1460,63 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                     </div>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {/* Physical (Pipeline\build_physical.py) — outfield only, whatever
+                season has data (see physRecord above); absent entirely for a
+                player with none, same as every other optional section here.
+                Compact by design: no radar here (that's what the PNG is for) —
+                just the grade, the running archetype alone, and thin bars in
+                the same labels/colour scale (radarColor) as the graph. The
+                "Compare" picker switches the bars (and the PNG) between the
+                player's own league (physical.json's own precomputed
+                percentiles) and a live pool built from any other league(s) at
+                the same position+season — Grade/Archetype always stay the
+                pipeline's own own-league figures, never re-approximated here. */}
+            {physRecord&&physComparison&&(
+              <div style={{background:'#0d1624',border:'1px solid #1e2d45',borderRadius:9,padding:'12px 14px'}}>
+                <div style={{...SEC,marginBottom:8,display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:6}}>
+                  <span>Physical · {physRecord.season}</span>
+                  <div style={{display:'flex',gap:6,alignItems:'center',position:'relative'}}>
+                    <button onClick={()=>setPhysCompareOpen(v=>!v)} style={{background:'transparent',border:'1px solid #1e2d45',color:compareLeagues.size?'#93c5fd':'#64748b',borderRadius:6,padding:'3px 8px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>Compare ▾</button>
+                    <button onClick={exportPhysicalPng} disabled={physExportBusy} style={{background:'#0e2040',border:'1px solid #3b7de8',color:'#93c5fd',borderRadius:6,padding:'3px 9px',fontSize:10,fontWeight:700,cursor:'pointer',opacity:physExportBusy?0.6:1,whiteSpace:'nowrap'}}>{physExportBusy?'Exporting…':'⬇ PNG'}</button>
+                    {physCompareOpen&&(
+                      <div style={{position:'absolute',right:0,top:26,background:'#0d1220',border:'1px solid #1e2d45',borderRadius:8,padding:8,zIndex:30,minWidth:170,maxHeight:220,overflowY:'auto',boxShadow:'0 4px 20px rgba(0,0,0,.5)'}}>
+                        <div style={{fontSize:9,color:'#94a3b8',fontWeight:700,letterSpacing:'0.08em',textTransform:'uppercase',marginBottom:6}}>Compare vs league(s)</div>
+                        <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',marginBottom:4,fontSize:11,color:!compareLeagues.size?'#93c5fd':'#94a3b8'}} onClick={()=>setCompareLeagues(new Set())}>
+                          <div style={{width:11,height:11,borderRadius:2,border:`1px solid ${!compareLeagues.size?'#3b7de8':'#475569'}`,background:!compareLeagues.size?'#3b7de8':'transparent',flexShrink:0}}/>
+                          Own league ({player.league})
+                        </label>
+                        {physCompareOptions.map(lg=>(
+                          <label key={lg} style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',marginBottom:3,fontSize:11,color:compareLeagues.has(lg)?'#93c5fd':'#94a3b8'}}
+                            onClick={()=>setCompareLeagues(s=>{const n=new Set(s);n.has(lg)?n.delete(lg):n.add(lg);return n;})}>
+                            <div style={{width:11,height:11,borderRadius:2,border:`1px solid ${compareLeagues.has(lg)?'#3b7de8':'#475569'}`,background:compareLeagues.has(lg)?'#3b7de8':'transparent',flexShrink:0}}/>
+                            <span style={{whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{lg}</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div style={{display:'flex',gap:12,alignItems:'center',marginBottom:6,flexWrap:'wrap'}}>
+                  <div style={{width:72,flexShrink:0,boxSizing:'border-box',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:1,textAlign:'center',padding:'7px 4px',borderRadius:10,border:`1px solid ${physRecord.athleticGrade!=null?radarColor(physRecord.athleticGrade):'#1e2d45'}`,background:'rgba(255,255,255,0.03)'}}>
+                    <div style={{fontSize:8,fontWeight:700,letterSpacing:'0.06em',textTransform:'uppercase',color:'#94a3b8'}}>Grade</div>
+                    <div style={{fontSize:22,fontWeight:900,lineHeight:1,color:physRecord.athleticGrade!=null?radarColor(physRecord.athleticGrade):'#475569'}}>{physRecord.athleticGrade??'—'}</div>
+                    {physRecord.athleticGrade!=null&&<div style={{fontSize:8,fontWeight:700,color:radarColor(physRecord.athleticGrade)}}>{gradeWord(physRecord.athleticGrade)}</div>}
+                  </div>
+                  <div style={{flex:1,minWidth:120}}>
+                    <div style={{fontSize:8,fontWeight:700,letterSpacing:'0.06em',textTransform:'uppercase',color:'#64748b',marginBottom:2}}>Running archetype</div>
+                    <div style={{fontSize:14,fontWeight:800,color:'#e2e8f4',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{physRecord.archetype}</div>
+                    <div style={{fontSize:9,color:'#64748b',marginTop:1}}>{physRecord.minutes} minutes</div>
+                  </div>
+                </div>
+                <div style={{fontSize:9,color:physComparison.isLive?'#60a5fa':'#475569',marginBottom:6}}>{physComparison.label}</div>
+                <div style={{display:'flex',flexDirection:'column',gap:3}}>
+                  {physComparison.rows.map(([label,pct])=><PctBar key={label} label={label} pct={pct}/>)}
+                </div>
+                {physHasPer90Note&&<div style={{marginTop:4,fontSize:8.5,color:'#475569'}}>Per 90 minutes, except Top speed and High intensity %</div>}
+                <div style={{marginTop:6,fontSize:9,color:'#334155'}}>Physical data: Sofascore. Grade/Archetype always vs own position + league + season.</div>
               </div>
             )}
 
@@ -1611,7 +1693,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
         </div>
       </div>
       {showScoutingCard&&<ScoutingCardModal player={player} players={players} onClose={()=>setShowScoutingCard(false)}/>}
-      {showQuickCard&&<QuickCardModal player={player} players={players} onClose={()=>setShowQuickCard(false)} styleScoreMode={styleScoreMode}/>}
+      {showQuickCard&&<QuickCardModal player={player} players={players} onClose={()=>setShowQuickCard(false)} styleScoreMode={styleScoreMode} physicalData={physicalData}/>}
       {showPlayerPager&&<PlayerPagerModal player={player} players={players} onClose={()=>setShowPlayerPager(false)}/>}
     </div>
   );

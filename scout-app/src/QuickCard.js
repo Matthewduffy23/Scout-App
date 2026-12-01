@@ -8,6 +8,8 @@ import { useIsMobile, deliverPng } from './utils';
 // on disk. The local slugN()/photoUrl() that used to sit here disagreed with disk
 // for 2,562 players (single-token names, multi-word surnames, transliteration).
 import { photoUrl } from './photoName';
+import { physicalFor, PHYSICAL_METRICS, gradeColor, gradeWord } from './physicalConfig';
+import { radarRowsSvg } from './TeamReport';
 
 // ─── Shared constants ──────────────────────────────────────────────────────
 const CREST_BASE = 'https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/crests/';
@@ -1127,10 +1129,27 @@ export function quickCardSeason(player, manual = {}) {
   return { seasonsDetailObj, seasonsDetailAllArr, allSummary, chosenSeasonKey, chosenLeagueKey, sd, sdLeague, statsRow };
 }
 
-export function buildQuickCardElement(player, players, manual = {}) {
+export function buildQuickCardElement(player, players, manual = {}, physicalData = null) {
   // Season / club / stats-row choice: quickCardSeason (exported so the choice can be
   // checked for every player without building cards).
   const { seasonsDetailObj, seasonsDetailAllArr, allSummary, chosenSeasonKey, chosenLeagueKey, sd, sdLeague, statsRow } = quickCardSeason(player, manual);
+  // Physical bottom-tile (item 4): whichever season the card is already
+  // showing (chosenSeasonKey) if physical.json has it, else the newest season
+  // that does — same fallback PlayerCard.js's own physical section uses.
+  const qcPhysRecord = (() => {
+    if (!physicalData) return null;
+    const direct = physicalFor(physicalData, player.id, chosenSeasonKey);
+    if (direct) return direct;
+    for (const s of [...SEASON_ORDER].reverse()) {
+      const r = physicalFor(physicalData, player.id, s);
+      if (r) return r;
+    }
+    return null;
+  })();
+  const qcPhysRows = qcPhysRecord ? PHYSICAL_METRICS.map(m => {
+    const pct = qcPhysRecord[m.key + '_pct'];
+    return pct == null ? null : [m.short, pct];
+  }).filter(Boolean) : [];
   // club of the row shown: a picked season with no detail (cup-only) still names ITS club,
   // not the player's current one. Untruncated — needed for exact crest/map matching.
   const sdTeamFull = sd.team || (statsRow.team && statsRow.team !== 'nan' ? statsRow.team : '') || player.team;
@@ -1525,7 +1544,18 @@ export function buildQuickCardElement(player, players, manual = {}) {
         ${teamRangeBarHtml({ ...player, teamContext: tcSource }, posKey, teamContextBarW)}
       </div>
 
-      ${(manual.halfTeamContext && (manual.biography || manual.scoutStatus)) ? `
+      ${(manual.halfTeamContext && manual.showPhysicalTile && qcPhysRows.length) ? `
+      <!-- PHYSICAL panel (optional, only shown when Team Context is halved —
+           same bottom-right tile Biography uses, mutually exclusive with it) -->
+      <div style="position:absolute;top:${ROW2_TOP}px;left:${984 + STYLE_PANEL_W + PANEL_GAP_H}px;width:${CAREER_PANEL_W}px;height:${ROW2_PANEL_H}px;background:${PANEL_BG};border:1px solid ${PANEL_BORDER};border-radius:${PANEL_RADIUS}px;padding:${PANEL_PAD}px;box-sizing:border-box;overflow:hidden;box-shadow:${PANEL_SHADOW};">
+        <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:6px;">
+          <span style="font-size:22px;font-weight:700;color:${ACCENT_PINK};">Physical</span>
+          ${qcPhysRecord.athleticGrade != null ? `<span style="font-size:15px;font-weight:800;color:${gradeColor(qcPhysRecord.athleticGrade)};">Grade ${qcPhysRecord.athleticGrade} · ${gradeWord(qcPhysRecord.athleticGrade)}</span>` : ''}
+        </div>
+        <div style="position:relative;width:100%;height:${ROW2_PANEL_H - PANEL_PAD * 2 - 30}px;">
+          ${radarRowsSvg(CAREER_PANEL_W - PANEL_PAD * 2, ROW2_PANEL_H - PANEL_PAD * 2 - 30, qcPhysRows, { wrapLabels: true, radius: Math.min(ROW2_PANEL_H, CAREER_PANEL_W) / 2 - 60, labelGap: 8, fontSize: 12 })}
+        </div>
+      </div>` : (manual.halfTeamContext && (manual.biography || manual.scoutStatus)) ? `
       <!-- BIOGRAPHY panel (optional, only shown when Team Context is halved) -->
       <div style="position:absolute;top:${ROW2_TOP}px;left:${984 + STYLE_PANEL_W + PANEL_GAP_H}px;width:${CAREER_PANEL_W}px;height:${ROW2_PANEL_H}px;background:${PANEL_BG};border:1px solid ${PANEL_BORDER};border-radius:${PANEL_RADIUS}px;padding:${PANEL_PAD}px;box-sizing:border-box;overflow:hidden;box-shadow:${PANEL_SHADOW};">
         <div style="font-size:22px;font-weight:700;color:${ACCENT_PINK};margin-bottom:14px;">Biography</div>
@@ -1546,7 +1576,7 @@ const qcInputStyle = {
 };
 const qcLabelStyle = { fontSize: 10, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 4, display: 'block', textAlign: 'left' };
 
-export default function QuickCardModal({ player, players, onClose, styleScoreMode = 'career' }) {
+export default function QuickCardModal({ player, players, onClose, styleScoreMode = 'career', physicalData = null }) {
   const isMobile = useIsMobile();
   const [downloading, setDownloading] = useState(false);
   const [agentOverride, setAgentOverride] = useState('');
@@ -1567,6 +1597,7 @@ export default function QuickCardModal({ player, players, onClose, styleScoreMod
   const [biography, setBiography] = useState('');
   const [contractOverride, setContractOverride] = useState('');
   const [halfTeamContext, setHalfTeamContext] = useState(false);
+  const [showPhysicalTile, setShowPhysicalTile] = useState(false);
   const [showForecast, setShowForecast] = useState(false);
   const [useBestRoleCareer, setUseBestRoleCareer] = useState(false);
   // Was a checkbox that jumped the club block 20px right for wide badges. Same
@@ -1656,7 +1687,7 @@ export default function QuickCardModal({ player, players, onClose, styleScoreMod
       const ok = await fetch(real).then(r => r.ok).catch(() => false);
       resolvedPhotoUrl = ok ? real : PHOTO_FALLBACK;
     }
-    const el = buildQuickCardElement(player, players, { resolvedPhotoUrl, footOverride, agentOverride, nameOverride, valueOverride, heightOverride, contractOverride, teamOverride, teamPick, posLabelOverride, uploadedPhotoDataUrl, biography, halfTeamContext, showForecast, scoutStatus, showScorePills, headerColorOverride, showPitchPosition, pitchStyle, heatmapDataUrl, heatOpacity: Number(heatOpacity) / 100, useBestRoleCareer, seasonOverride, headerTextNudge, badgeNudge, escOverride, escReason, positionColors, gbeOv, styleScoreMode, showSeasonContext });
+    const el = buildQuickCardElement(player, players, { resolvedPhotoUrl, footOverride, agentOverride, nameOverride, valueOverride, heightOverride, contractOverride, teamOverride, teamPick, posLabelOverride, uploadedPhotoDataUrl, biography, halfTeamContext, showForecast, scoutStatus, showScorePills, headerColorOverride, showPitchPosition, pitchStyle, heatmapDataUrl, heatOpacity: Number(heatOpacity) / 100, useBestRoleCareer, seasonOverride, headerTextNudge, badgeNudge, escOverride, escReason, positionColors, gbeOv, styleScoreMode, showSeasonContext, showPhysicalTile }, physicalData);
     try {
       const cardNode = el.querySelector('#qc-card-root') || el;
       const opts = {
@@ -1735,6 +1766,13 @@ export default function QuickCardModal({ player, players, onClose, styleScoreMod
           <input type="checkbox" id="qc-half-tc" checked={halfTeamContext} onChange={e=>setHalfTeamContext(e.target.checked)} style={{cursor:'pointer'}} />
           <label htmlFor="qc-half-tc" style={{fontSize:11.5,color:'#cbd5e1',cursor:'pointer'}}>Team Context half-width (aligned with Style)</label>
         </div>
+
+        {halfTeamContext && (
+          <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:12,textAlign:'left'}}>
+            <input type="checkbox" id="qc-phys-tile" checked={showPhysicalTile} onChange={e=>setShowPhysicalTile(e.target.checked)} style={{cursor:'pointer'}} />
+            <label htmlFor="qc-phys-tile" style={{fontSize:11.5,color:'#cbd5e1',cursor:'pointer'}}>Show physical graph in bottom tile (replaces Biography, outfield only)</label>
+          </div>
+        )}
 
         <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:12,textAlign:'left'}}>
           <input type="checkbox" id="qc-season-context" checked={showSeasonContext} onChange={e=>setShowSeasonContext(e.target.checked)} style={{cursor:'pointer'}} />

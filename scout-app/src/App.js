@@ -30,7 +30,7 @@ function TcRange({cat,min,max,on,onChange}){
 const tcRangeText=(min,max)=>min<=0&&max>=100?'any':min<=0?`bottom ${max}%`:max>=100?`top ${100-min}%`:`${min}–${max} pct`;
 import { Photo, Crest, photoUrl, useIsMobile, deliverJson } from './utils';
 import { scoreBandColor, formatMV, valueGapPct, formatFoot, ROLE_KEY_LABELS, ROLES_BY_KEY, POSITION_ATTRIBUTES, playerHasAttribute, ALL_LEAGUES, DEFAULT_LEAGUES, HIDDEN_LEAGUES, YOUTH_LEAGUES, PRESET_LEAGUES, COUNTRY_TO_REGION, GBE_LEAGUE_BANDS, leagueToRegion, leagueToBand, scoreLabel, scoreToStars, promotionBadge, ALL_SEASONS, CURRENT_SEASON, PREV_SEASON, seasonRoleKeyFor, seasonBucketMatch, seasonDetailFor, seasonRowFor, seasonEntryFor, seasonClubFor, leagueSeasonMatch, seasonLeagueFor, metricFromDetail, METRIC_OPTIONS, LEAGUE_STRENGTHS, CAREER_POSITION_GROUPS, styleRolesFor, styleScoreDisplay } from './constants';
-import { PHYSICAL_METRICS, physicalFor, gradeWord } from './physicalConfig';
+import { PHYSICAL_METRICS, PHYSICAL_VALUE_MODES, physicalFor, physicalValue, gradeWord } from './physicalConfig';
 
 // Physical mode: 90% normal score + 10% Athletic Grade (see getDisplayScore).
 // Picked after comparing 5/10/15% blends' effect on top-20 ordering for a few
@@ -505,10 +505,15 @@ export default function App(){
     const s=physicalSeasonFor(p);
     return s?physicalFor(physicalData,p.id,s):null;
   },[physicalData,physicalSeasonFor]);
+  // Raw / Percentile / Z-score — ONE choice shared by every physical metric's
+  // sort, table column and sidebar filter (not per-metric), same trio "normal"
+  // data uses (raw score / league-relative / Outlier Search z). Athletic
+  // Grade is unaffected — it's already its own re-ranked 0-99 figure, not a
+  // raw metric with raw/pct/z variants.
+  const [physMetricMode,setPhysMetricMode]=useState('pct');
   // Per-metric physical filters (sidebar, Physical mode only): each row is
-  // {key, mode:'pct'|'raw', min, max} — key is a PHYSICAL_METRICS key, mode
-  // picks which of physical.json's two fields (e.g. Sprints_p90 vs
-  // Sprints_p90_pct) the min/max judge. An empty array = no physical filters.
+  // {key, min, max} — key is a PHYSICAL_METRICS key, min/max judged on
+  // physicalValue(rec,key,physMetricMode). An empty array = no physical filters.
   const [physicalFilters,setPhysicalFilters]=useState([]);
   const [gradeFilter,setGradeFilter]=useState({min:0,max:99});
 
@@ -680,7 +685,7 @@ export default function App(){
       if(physicalOn&&physicalFilters.length){
         for(const pf of physicalFilters){
           if(!pf.key) continue;
-          const v=pf.mode==='pct'?physRec[pf.key+'_pct']:physRec[pf.key];
+          const v=physicalValue(physRec,pf.key,physMetricMode);
           if(v==null||v<pf.min||v>pf.max) return false;
         }
       }
@@ -838,7 +843,7 @@ export default function App(){
       return true;
     });
     return {list,below,tcRemoved};
-  },[tcActive,tcPools,tcPool,tcFilters,all,search,pos,leagues,ageMin,ageMax,heightMin,heightMax,foot,minScore,minScoreBasis,minSeas,showMvFilter,mvMax,showContractFilter,contractBefore,roleFilter,roleScoreMin,seasonFilter,metricFilters,xValueFilter,onlyElite,versatileOnly,getDisplayScore,recentOnly,showXValueFilter,xValueMin,xValueMax,attrFilters,minMins,showCareerMinsFilter,careerMinMins,currentLeagueOnly,playedSeasons,potentialMin,lsMin,lsMax,escOnly,gbeMin,natFilter,softMode,roleFilters,shortlist,showShortlist,notPlayingOnly,domesticOnly,internationalOnly,tierFilters,sideFilter,rk,careerPosFilters,careerPosTokenGroups,styleFilters,styleScoreMode,rankTier,rankOf,physicalOn,physicalRecordFor,physicalFilters,gradeFilter]);
+  },[tcActive,tcPools,tcPool,tcFilters,all,search,pos,leagues,ageMin,ageMax,heightMin,heightMax,foot,minScore,minScoreBasis,minSeas,showMvFilter,mvMax,showContractFilter,contractBefore,roleFilter,roleScoreMin,seasonFilter,metricFilters,xValueFilter,onlyElite,versatileOnly,getDisplayScore,recentOnly,showXValueFilter,xValueMin,xValueMax,attrFilters,minMins,showCareerMinsFilter,careerMinMins,currentLeagueOnly,playedSeasons,potentialMin,lsMin,lsMax,escOnly,gbeMin,natFilter,softMode,roleFilters,shortlist,showShortlist,notPlayingOnly,domesticOnly,internationalOnly,tierFilters,sideFilter,rk,careerPosFilters,careerPosTokenGroups,styleFilters,styleScoreMode,rankTier,rankOf,physicalOn,physicalRecordFor,physicalFilters,gradeFilter,physMetricMode]);
   const filtered=filterRes.list, belowMinScore=filterRes.below, tcRemoved=filterRes.tcRemoved;
 
   const sorted=useMemo(()=>{
@@ -868,8 +873,11 @@ export default function App(){
       }
       if(sort.col.startsWith('phys:')){
         const key=sort.col.slice(5);
-        const av=physicalRecordFor(x)?.[key]??(sort.asc?Infinity:-Infinity);
-        const bv=physicalRecordFor(y)?.[key]??(sort.asc?Infinity:-Infinity);
+        // Missing data sorts to the bottom regardless of direction (Infinity
+        // on asc, -Infinity on desc) — works with the Physical toggle on OR
+        // off, since physicalRecordFor just returns null either way.
+        const av=physicalValue(physicalRecordFor(x),key,physMetricMode)??(sort.asc?Infinity:-Infinity);
+        const bv=physicalValue(physicalRecordFor(y),key,physMetricMode)??(sort.asc?Infinity:-Infinity);
         return sort.asc?av-bv:bv-av;
       }
       const av=x[sort.col]??(sort.asc?Infinity:-Infinity);
@@ -877,7 +885,7 @@ export default function App(){
       return sort.asc?av-bv:bv-av;
     });
     return a;
-  },[filtered,sort,roleFilter,scoreMode,seasonFilter,getDisplayScore,outlierMode,physicalRecordFor]);
+  },[filtered,sort,roleFilter,scoreMode,seasonFilter,getDisplayScore,outlierMode,physicalRecordFor,physMetricMode]);
 
   const pageData=sorted.slice(page*PAGE,(page+1)*PAGE);
   const totalPages=Math.ceil(sorted.length/PAGE);
@@ -913,7 +921,7 @@ export default function App(){
         {!isMobile&&<div style={{marginLeft:'auto',fontSize:9,color:'#94a3b8',background:'#0d1220',border:'1px solid #1e2d45',borderRadius:4,padding:'2px 6px'}}>{all.length.toLocaleString()} players</div>}
       </div>
 
-      {activeTab==='team'?<TeamIndex players={all}/>:activeTab==='club'?<ClubTool players={all}/>:activeTab==='custom'?<CustomScatter players={all}/>:(<div style={T.layout}>
+      {activeTab==='team'?<TeamIndex players={all}/>:activeTab==='club'?<ClubTool players={all}/>:activeTab==='custom'?<CustomScatter players={all} physicalData={physicalData}/>:(<div style={T.layout}>
         {/* Mobile: the drawer is only mounted while open, so its inputs can't steal
             focus or be tab-reachable behind the scrim. Desktop mounts as before. */}
         {isMobile&&filtersOpen&&<div style={T.scrim} onClick={()=>setFiltersOpen(false)}/>}
@@ -1096,6 +1104,14 @@ export default function App(){
               <span style={T.fl}>Physical filters</span>
               <div style={{display:'flex',flexDirection:'column',gap:6}}>
                 <div>
+                  <div style={{fontSize:9.5,color:'#94a3b8',marginBottom:4}}>Metric basis (columns, sort &amp; filters below)</div>
+                  <div style={{display:'flex',gap:3}}>
+                    {PHYSICAL_VALUE_MODES.map(m=>(
+                      <button key={m.key} onClick={()=>setPhysMetricMode(m.key)} style={{flex:1,padding:'3px 4px',borderRadius:5,border:`1px solid ${physMetricMode===m.key?'#3b7de8':'#1e2d45'}`,background:physMetricMode===m.key?'#0e2040':'transparent',color:physMetricMode===m.key?'#60a5fa':'#64748b',fontSize:10,fontWeight:600,cursor:'pointer'}}>{m.label}</button>
+                    ))}
+                  </div>
+                </div>
+                <div>
                   <div style={{fontSize:9.5,color:'#94a3b8',marginBottom:4}}>Athletic Grade (0-99)</div>
                   <div style={{display:'flex',gap:6,alignItems:'center'}}>
                     <input type="number" min={0} max={99} value={gradeFilter.min} onChange={e=>{setGradeFilter(g=>({...g,min:Number(e.target.value)}));setPage(0);}} style={{...T.sel,width:54}}/>
@@ -1113,14 +1129,13 @@ export default function App(){
                       <button onClick={()=>setPhysicalFilters(fs=>fs.filter((_,j)=>j!==i))} style={{background:'none',border:'1px solid #1e2d45',borderRadius:5,color:'#f87171',fontSize:11,padding:'0 8px',cursor:'pointer'}}>✕</button>
                     </div>
                     <div style={{display:'flex',gap:4,alignItems:'center'}}>
-                      <button onClick={()=>setPhysicalFilters(fs=>fs.map((f,j)=>j===i?{...f,mode:f.mode==='pct'?'raw':'pct'}:f))} style={{padding:'3px 7px',borderRadius:5,border:'1px solid #1e2d45',background:'transparent',color:'#94a3b8',fontSize:9.5,fontWeight:600,cursor:'pointer'}}>{pf.mode==='pct'?'Percentile':'Raw'}</button>
-                      <input type="number" value={pf.min} onChange={e=>{setPhysicalFilters(fs=>fs.map((f,j)=>j===i?{...f,min:Number(e.target.value)}:f));setPage(0);}} style={{...T.sel,width:54}}/>
+                      <input type="number" value={pf.min} onChange={e=>{setPhysicalFilters(fs=>fs.map((f,j)=>j===i?{...f,min:Number(e.target.value)}:f));setPage(0);}} style={{...T.sel,width:60}}/>
                       <span style={{color:'#64748b',fontSize:10}}>to</span>
-                      <input type="number" value={pf.max} onChange={e=>{setPhysicalFilters(fs=>fs.map((f,j)=>j===i?{...f,max:Number(e.target.value)}:f));setPage(0);}} style={{...T.sel,width:54}}/>
+                      <input type="number" value={pf.max} onChange={e=>{setPhysicalFilters(fs=>fs.map((f,j)=>j===i?{...f,max:Number(e.target.value)}:f));setPage(0);}} style={{...T.sel,width:60}}/>
                     </div>
                   </div>
                 ))}
-                <button onClick={()=>setPhysicalFilters(fs=>[...fs,{key:'',mode:'pct',min:0,max:100}])} style={{padding:'4px 8px',borderRadius:5,border:'1px solid #1e2d45',background:'transparent',color:'#60a5fa',fontSize:10.5,fontWeight:600,cursor:'pointer'}}>+ Add physical metric filter</button>
+                <button onClick={()=>setPhysicalFilters(fs=>[...fs,{key:'',min:0,max:100}])} style={{padding:'4px 8px',borderRadius:5,border:'1px solid #1e2d45',background:'transparent',color:'#60a5fa',fontSize:10.5,fontWeight:600,cursor:'pointer'}}>+ Add physical metric filter</button>
               </div>
             </div>
           )}
@@ -1688,8 +1703,7 @@ export default function App(){
                           {physicalOn&&!hiddenCols.has('athleticGrade')&&(()=>{const rec=physicalRecordFor(p);return <td style={T.td}>{rec?.athleticGrade!=null?<span style={{fontWeight:700,color:'#93c5fd'}}>{rec.athleticGrade}</span>:<span style={{color:'#475569'}}>—</span>}</td>;})()}
                           {physicalOn&&PHYSICAL_METRICS.map(m=>{
                             if(hiddenCols.has('phys:'+m.key)) return null;
-                            const rec=physicalRecordFor(p);
-                            const v=rec?.[m.key];
+                            const v=physicalValue(physicalRecordFor(p),m.key,physMetricMode);
                             return <td key={m.key} style={{...T.td,color:'#94a3b8'}}>{v!=null?v:<span style={{color:'#475569'}}>—</span>}</td>;
                           })}
                         </tr>
