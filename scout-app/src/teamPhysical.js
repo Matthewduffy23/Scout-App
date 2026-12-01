@@ -4,7 +4,7 @@
 // mins per row) — NOT player.sh, which carries no team field. Built entirely
 // client-side from data the app already loads (players + physicalData), same
 // as every other cross-referenced physical feature this phase added.
-import { PHYSICAL_METRICS, physicalFor, MIN_PHYSICAL_MINUTES, ATHLETIC_GRADE_METRIC_NAMES, GRADE_WEIGHTS, seasonBracket } from './physicalConfig';
+import { PHYSICAL_METRICS, physicalFor, MIN_PHYSICAL_MINUTES, ATHLETIC_GRADE_METRIC_NAMES, LEAGUE_PHYSICAL_WEIGHTS, seasonBracket } from './physicalConfig';
 
 // teams_final.json's league field has no trailing period ('England 1'); the
 // player roster's allSeasonsSummary rows use the '.' format ('England 1.') —
@@ -131,11 +131,17 @@ export function teamPhysicalStyleLabel(rank) {
 // athleticGrade (item 3) is a genuine two-pass composite, not a re-ranked
 // average of player grades: each team's percentile on the 7 Athletic Grade
 // metrics (the SAME percentiles the table's bars show) is combined with
-// GRADE_WEIGHTS.default (teams have no position group to weight by), then
-// that weighted composite is itself percentile-ranked (0-99) within the same
-// group — exactly build_physical.py's own player-level two-pass method, one
-// level up. This is why the grade now always matches the bars: both read the
-// identical per-metric percentiles computed in the loop below.
+// LEAGUE_PHYSICAL_WEIGHTS (a team is a mini-league, so it's weighted like one
+// — not GRADE_WEIGHTS.default, which is a player weighting with no position
+// group to anchor it), then that weighted composite is itself percentile-
+// ranked (0-99) within the same group — exactly build_physical.py's own
+// player-level two-pass method, one level up. This is why the grade now
+// always matches the bars: both read the identical per-metric percentiles
+// computed in the loop below.
+// .z (item 2a, pending-dec release) is a SEPARATE, non-re-ranked composite —
+// a weighted AVERAGE of the per-metric z fields below (already on the
+// 50+z*15 scale via robustZ), same convention as physicalConfig.js's
+// physicalZGrade() for players: continuous, not compressed into a 0-99 rank.
 export function teamPhysicalRanks(teamAverages, pool = 'own') {
   // 'all' groups by season BRACKET (item 8), not the raw season string — a
   // calendar-year league's team-season ('2026') and a split-year league's
@@ -151,7 +157,7 @@ export function teamPhysicalRanks(teamAverages, pool = 'own') {
     groups.get(gk).push(rec);
   }
   const metricKeys = PHYSICAL_METRICS.map(m => m.key);
-  const weights = GRADE_WEIGHTS.default;
+  const weights = LEAGUE_PHYSICAL_WEIGHTS;
   const out = new Map();
   for (const [, recs] of groups) {
     const pctByTeam = new Map(); // mapKey -> {metricKey: pct}
@@ -170,25 +176,30 @@ export function teamPhysicalRanks(teamAverages, pool = 'own') {
         pctByTeam.get(mapKey)[key] = pct;
       }
     }
-    // Composite (weighted average of the 7 grade metrics' percentiles) per team.
+    // Composite (weighted average of the 7 grade metrics' percentiles) per team,
+    // plus a separate weighted average of the same metrics' z fields (not
+    // re-ranked — see the z comment above).
     const composites = []; // [{mapKey, composite}]
+    const zGradeByKey = new Map();
     for (const r of recs) {
       const mapKey = teamPhysicalKey(r.team, r.league, r.season);
       const pcts = pctByTeam.get(mapKey);
-      if (!pcts) continue;
-      let sum = 0, totalW = 0;
+      const rz = out.get(mapKey);
+      if (!pcts || !rz) continue;
+      let sum = 0, totalW = 0, zSum = 0, zTotalW = 0;
       for (const name of ATHLETIC_GRADE_METRIC_NAMES) {
         const key = gradeMetricKey(name);
-        if (pcts[key] == null) continue;
-        sum += pcts[key] * weights[name]; totalW += weights[name];
+        if (pcts[key] != null) { sum += pcts[key] * weights[name]; totalW += weights[name]; }
+        if (rz[key]?.z != null) { zSum += rz[key].z * weights[name]; zTotalW += weights[name]; }
       }
       if (totalW > 0) composites.push({ mapKey, composite: sum / totalW });
+      if (zTotalW > 0) zGradeByKey.set(mapKey, Math.round((zSum / zTotalW) * 10) / 10);
     }
     const compVals = composites.map(c => c.composite);
     for (const { mapKey, composite } of composites) {
       const gradePct = Math.round(compVals.filter(c => c <= composite).length / compVals.length * 99);
       if (!out.has(mapKey)) out.set(mapKey, {});
-      out.get(mapKey).athleticGrade = { pct: gradePct, z: null };
+      out.get(mapKey).athleticGrade = { pct: gradePct, z: zGradeByKey.get(mapKey) ?? null };
     }
   }
   return out;

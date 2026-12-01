@@ -1194,11 +1194,18 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   // "The graph/PNG says which pool is used" (item 5) — appended to whichever
   // label physComparison ends up with, live or not, so it's never dropped on
   // just one of the two surfaces.
+  // poolSuffix (Own/All-leagues pool, physPoolMode) only ever affects the
+  // own-league figures (physGrade/physArch/physRadarRows above all read
+  // physPoolMode directly) — a live comparison (top5/all preset/custom)
+  // builds its percentiles fresh from physPool's own raw members regardless
+  // of physPoolMode, so appending it there was never accurate. Dropped from
+  // every live-comparison label; kept only on the own-league one.
   const poolSuffix=physPoolMode==='all'?' · All-leagues pool':'';
+  const roleCode=player.roleKey?`${player.roleKey}s`:'';
   const physComparison=React.useMemo(()=>{
     if(!physRecord) return null;
     if(!compareLeagues.size){
-      return {rows:physRadarRows.rows, keys:physRadarRows.keys, label:(player.league?`vs ${player.league}`:'')+poolSuffix||null, isLive:false};
+      return {rows:physRadarRows.rows, keys:physRadarRows.keys, label:(player.league?`vs ${player.league}${roleCode?' '+roleCode:''}`:'')+poolSuffix||null, isLive:false};
     }
     const pctOf=(key,val)=>{
       const arr=physPool&&physPool.raw[key];
@@ -1212,11 +1219,12 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
       const norm=m.key.replace(/_/g,' ').toLowerCase();
       rows.push([PHYSICAL_METRIC_LABEL[norm]||m.key,pct]); keys.push(m.key);
     }
-    const label=(comparePreset==='top5'?`vs Top 5 Leagues (n=${physPool?.n??0})`
-      :comparePreset==='all'?`vs All leagues (n=${physPool?.n??0})`
-      :`vs ${[...compareLeagues].sort().join(', ')} (n=${physPool?.n??0})`)+poolSuffix;
+    const rc=roleCode?' '+roleCode:'';
+    const label=comparePreset==='top5'?`vs Top 5 Leagues${rc} (n=${physPool?.n??0})`
+      :comparePreset==='all'?`vs All leagues${rc} (n=${physPool?.n??0})`
+      :`vs ${[...compareLeagues].sort().join(', ')}${rc} (n=${physPool?.n??0})`;
     return {rows, keys, label, isLive:true};
-  },[physRecord,physRadarRows,compareLeagues,comparePreset,physPool,poolSuffix]);
+  },[physRecord,physRadarRows,compareLeagues,comparePreset,physPool,poolSuffix,roleCode,player.league]);
   // Live Grade/Archetype recompute (item 6, league-style-v1): when comparing
   // against another league/preset, Grade and archetype now recalculate vs
   // THAT pool (same position group only) — same two-pass method
@@ -1652,7 +1660,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                   </div>
                 )}
                 {physHasPer90Note&&<div style={{marginTop:4,fontSize:8.5,color:'#475569'}}>Per 90 minutes, except Top speed and High intensity %</div>}
-                <div style={{marginTop:6,fontSize:9,color:'#334155'}}>Physical data: Sofascore. Grade/Archetype always vs own position + league + season.</div>
+                <div style={{marginTop:6,fontSize:9,color:'#334155'}}>Physical data: Sofascore. {physComparison.isLive?`Grade/Archetype currently ${physComparison.label}.`:'Grade/Archetype vs own position, league and season.'}</div>
               </div>
             )}
 

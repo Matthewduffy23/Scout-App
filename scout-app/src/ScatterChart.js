@@ -54,6 +54,14 @@ const THEMES = {
 // the same EUR_TO_GBP constant formatMV uses, rather than relabelling euros as £.
 const money = v => { const g=v*EUR_TO_GBP; return g >= 1e6 ? `£${(g/1e6).toFixed(1)}m` : `£${Math.round(g/1e3)}k`; };
 const posOrNull = v => (v != null && v > 0 ? v : null);
+// '#16a34a' + 0.08 -> 'rgba(22,163,36,0.08)' — field.customBands colors are plain
+// hex (same literals as League Styles' BAND_INFO), shading needs them at low alpha.
+const hexA = (hex, a) => {
+  const h = hex.replace('#', '');
+  const n = h.length === 3 ? h.split('').map(c => c + c).join('') : h;
+  const r = parseInt(n.slice(0, 2), 16), g = parseInt(n.slice(2, 4), 16), b = parseInt(n.slice(4, 6), 16);
+  return `rgba(${r},${g},${b},${a})`;
+};
 // Used to be a display-only override splitting the old 61-67 gap into an extra
 // "L1-CH"/63 line — Version R's table already has tiers at 64 and 68 (a 4-point
 // gap, not 6), so the split this existed for no longer applies. Same array as
@@ -261,7 +269,10 @@ function computeLayout(W, H, forExport, pts, xf, yf, exportTop, stripX = xf.scor
   const yS = v => pad.t + ph - ((v - yd.lo) / (yd.hi - yd.lo)) * ph;
   // Both axes scores -> quadrants. One score axis -> band shading along it. Neither -> plain.
   const quad = !!(xf.scoreScale && yf.scoreScale);
-  const shade = quad ? null : yf.scoreScale ? 'y' : xf.scoreScale ? 'x' : null;
+  // field.customBands (e.g. League Styles' Next Move chart): a Y field can carry its
+  // own band edges/colors/labels instead of the fixed CHART_TIERS — same shading/
+  // labelling pipeline as a score axis, just reading a different edge list.
+  const shade = quad ? null : yf.scoreScale ? 'y' : xf.scoreScale ? 'x' : yf.customBands ? 'yCustom' : null;
   return { fs, pad, pw, ph, xd, yd, xS, yS, quad, shade };
 }
 
@@ -501,7 +512,7 @@ export function drawScatter(canvas, W, H, dpr, forExport, o) {
     for (const k of ['tr', 'br', 'tl', 'bl']) if (qBg[k] && qBg[k] !== 'rgba(0,0,0,0)') { ctx.fillStyle = qBg[k]; ctx.fillRect(...rects[k]); }
   }
   // ── Single score axis: neutral band zones along it ──────────────────────
-  if (shade) {
+  if (shade === 'y' || shade === 'x') {
     const d = shade === 'y' ? yd : xd, S = shade === 'y' ? yS : xS;
     const cuts = CHART_TIERS.map(t => t.min).filter(m => m > d.lo && m < d.hi).sort((a, b) => a - b);
     const edges = [d.lo, ...cuts, d.hi];
@@ -509,6 +520,15 @@ export function drawScatter(canvas, W, H, dpr, forExport, o) {
       ctx.fillStyle = `rgba(${T.zone},${(T.zoneBase + k*T.zoneStep).toFixed(3)})`;
       const a = S(edges[k]), b = S(edges[k+1]);
       if (shade === 'y') ctx.fillRect(pad.l, b, pw, a - b); else ctx.fillRect(a, pad.t, b - a, ph);
+    }
+  } else if (shade === 'yCustom') {
+    const { edges, colors } = yf.customBands;
+    for (let k = 0; k < edges.length - 1; k++) {
+      const lo = Math.max(edges[k], yd.lo), hi = Math.min(edges[k + 1], yd.hi);
+      if (hi <= lo) continue;
+      ctx.fillStyle = hexA(colors[k], 0.08);
+      const a = yS(hi), b = yS(lo);
+      ctx.fillRect(pad.l, a, pw, b - a);
     }
   }
   // ── Plain grid only on axes that are not scores (scores get band lines) ──
@@ -619,6 +639,15 @@ export function drawScatter(canvas, W, H, dpr, forExport, o) {
       if (!inY(t.min)) continue;
       const above = yS(t.min) - 4*fs, y = above - 10*fs < pad.t ? yS(t.min) + 12*fs : above;
       slideLabel(t.short.toUpperCase(), y, t.min === quad.ySplit ? T.quadText : T.zoneText);
+    }
+  } else if (shade === 'yCustom') {
+    const { edges, colors, labels } = yf.customBands;
+    for (let k = 0; k < edges.length - 1; k++) {
+      const lo = Math.max(edges[k], yd.lo), hi = Math.min(edges[k + 1], yd.hi);
+      if (hi <= lo) continue;
+      const top = yS(hi), bot = yS(lo);
+      if (bot - top < 11 * fs) continue;
+      slideLabel(labels[k].toUpperCase(), top + 10 * fs, colors[k]);
     }
   }
   const aboveLine = v => { const a = yS(v) - 4*fs; return a - 10*fs < pad.t ? yS(v) + 12*fs : a; };
@@ -1089,7 +1118,7 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
   noun = 'player', openLabel = 'Open profile', onSelect, onClose, contextLabel, defaultMedianOn = true, defaultSample = 50, archetypeSeasonLabel,
   axesSeasonLabel, showAxesModeToggle, axesMode, setAxesMode, showArchetypeDetailToggle, archetypeDetail, setArchetypeDetail, genericSeasonLabel,
   showLeaning, setShowLeaning, shortSubtitle = false, badgeOf = null, indexMode = false, customMetricsKey = CUSTOM_DEFAULT_KEY, badgeLabel = 'Badges', badgeNote = null,
-  selectOnClick = false }) {
+  selectOnClick = false, autoHighlightIds = null }) {
   // searchPool: an unfiltered roster to search for the "ignores filters" add — falls
   // back to items (no override) when the caller doesn't have one (e.g. Team Index).
   const pool = searchPool && searchPool.length ? searchPool : items;
@@ -1135,7 +1164,16 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
   // point means, so a frozen tooltip can never show stale data.
   useEffect(() => { setHover(null); }, [xKey, yKey, contextLabel]);
   // Highlighted items, in pick order (up to HL_MAX). Plain click / search: see below.
-  const [highlightIds, setHighlightIds] = useState([]);
+  // autoHighlightIds (League Styles' Next Move chart): a caller-computed "recommended"
+  // set (pivot + similar leagues) that re-applies whenever its array identity changes
+  // (the caller memoizes it on whatever actually drives it, e.g. pivot/mode) — a manual
+  // highlight the user picks in between stays until the next real change. Every other
+  // caller omits the prop, so this is a no-op for them.
+  const [highlightIds, setHighlightIds] = useState(() => autoHighlightIds || []);
+  const lastAutoHL = useRef(autoHighlightIds);
+  useEffect(() => {
+    if (autoHighlightIds && autoHighlightIds !== lastAutoHL.current) { setHighlightIds(autoHighlightIds); lastAutoHL.current = autoHighlightIds; }
+  }, [autoHighlightIds]);
   // Ids added via the "ignores filters" search — exempt from the rankById-pruning
   // effect below, and drawn with a dashed ring since they're not part of the real
   // filtered cohort.
