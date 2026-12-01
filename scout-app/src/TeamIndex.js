@@ -872,7 +872,7 @@ export default function TeamIndex({ players = [], physicalData = null }) {
             contextLabel={season === 'latest' ? 'Latest season' : season === 'weighted' ? 'All seasons (weighted)' : season}
             teamPhysicalRanks={teamPhysicalPct}/>
         ) : mainView === 'leagueStyles' ? (
-          <LeagueStyleView onClose={() => setMainView('table')}/>
+          <LeagueStyleView onClose={() => setMainView('table')} teamPhysicalAverages={teamPhysicalAverages}/>
         ) : (<>
         <div style={T.tw}>
           {sorted.length === 0

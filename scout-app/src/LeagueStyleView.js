@@ -44,14 +44,62 @@ const leagueName = l => l.league;
 const leagueSub = l => `Level ${l.level}`;
 const leagueTip = l => [`Level ${l.level} · ${l.teams} teams`, `${l.effectiveMatches} effective matches`];
 
-export default function LeagueStyleView({ onClose }) {
+export default function LeagueStyleView({ onClose, teamPhysicalAverages = null }) {
   const [data, setData] = useState(null);
   const [blendPhysical, setBlendPhysical] = useState(false);
   const [selected, setSelected] = useState(null);
+  const [showLeaguePhysical, setShowLeaguePhysical] = useState(false);
 
   useEffect(() => {
     fetch('/league_styles.json').then(r => r.ok ? r.json() : null).then(setData).catch(() => setData(null));
   }, []);
+
+  // data.leagues keys are proper-case ('Albania 1'); teamPhysicalAverages'
+  // league field comes through teamPhysicalKey's normLeague (lowercased) —
+  // build the lowercase->proper-case map once so both sides join correctly.
+  const properCaseByLower = useMemo(() => {
+    const m = new Map();
+    if (data) for (const l of Object.keys(data.leagues)) m.set(l.toLowerCase(), l);
+    return m;
+  }, [data]);
+
+  // Leagues ranked vs each other by average team physical grade (item 4's
+  // third sub-requirement) — averaged across every team-season on file for
+  // that league, min 3 teams to avoid single-team noise.
+  const leaguePhysicalRank = useMemo(() => {
+    if (!teamPhysicalAverages) return [];
+    const byLeague = new Map();
+    for (const rec of teamPhysicalAverages.values()) {
+      if (rec.athleticGrade == null) continue;
+      if (!byLeague.has(rec.league)) byLeague.set(rec.league, { sum: 0, n: 0 });
+      const b = byLeague.get(rec.league);
+      b.sum += rec.athleticGrade; b.n += 1;
+    }
+    const titleCase = s => s.replace(/\b\w/g, c => c.toUpperCase());
+    const rows = [];
+    for (const [lkey, b] of byLeague) {
+      if (b.n < 3) continue;
+      // Leagues outside league_styles.json's quality-passed set (continental
+      // competitions, leagues below its 8-team/20-effective-match bar) have
+      // no proper-case entry to borrow — title-case the raw key instead of
+      // showing it lowercase.
+      rows.push({ league: properCaseByLower.get(lkey) || titleCase(lkey), avgGrade: Math.round(b.sum / b.n * 10) / 10, teams: b.n });
+    }
+    rows.sort((a, b) => b.avgGrade - a.avgGrade);
+    rows.forEach((r, i) => { r.rank = i + 1; });
+    return rows;
+  }, [teamPhysicalAverages, properCaseByLower]);
+
+  // Teams ranked within the selected league by physical grade (same
+  // sub-requirement's other half), latest season on file for that league.
+  const selectedTeamsPhysical = useMemo(() => {
+    if (!selected || !teamPhysicalAverages) return [];
+    const lower = selected.league.toLowerCase();
+    const recs = [...teamPhysicalAverages.values()].filter(r => r.league === lower && r.athleticGrade != null);
+    if (!recs.length) return [];
+    const latestSeason = recs.map(r => r.season).sort().reverse()[0];
+    return recs.filter(r => r.season === latestSeason).sort((a, b) => b.athleticGrade - a.athleticGrade);
+  }, [selected, teamPhysicalAverages]);
 
   const items = useMemo(() => {
     if (!data) return [];
@@ -86,7 +134,30 @@ export default function LeagueStyleView({ onClose }) {
           <span style={{ fontSize: 9.5, color: '#475569' }}>
             Style similarity, for scouting pools. Not a predictor of how a player adapts.
           </span>
+          {teamPhysicalAverages && (
+            <button onClick={() => setShowLeaguePhysical(v => !v)} style={{
+              marginLeft: 'auto', fontSize: 10.5, padding: '3px 9px', borderRadius: 5, cursor: 'pointer',
+              border: `1px solid ${showLeaguePhysical ? '#3b7de8' : '#1e2d45'}`,
+              background: showLeaguePhysical ? '#0e2040' : 'none', color: showLeaguePhysical ? '#93c5fd' : '#94a3b8' }}>
+              {showLeaguePhysical ? '☰ Map view' : 'Leagues by physical level'}
+            </button>
+          )}
         </div>
+        {showLeaguePhysical ? (
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '10px 16px' }}>
+            <div style={{ fontSize: 9.5, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 8 }}>
+              Leagues ranked by average team physical grade ({leaguePhysicalRank.length} leagues, 3+ teams with coverage)
+            </div>
+            {leaguePhysicalRank.map(r => (
+              <div key={r.league} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 0', borderBottom: '1px solid #131c2e', fontSize: 12 }}>
+                <span style={{ color: '#64748b', width: 30 }}>#{r.rank}</span>
+                <span style={{ color: '#e2e8f4', flex: 1 }}>{r.league}</span>
+                <span style={{ color: '#64748b', marginRight: 14, fontSize: 10.5 }}>{r.teams} teams</span>
+                <span style={{ color: '#60a5fa', fontWeight: 700 }}>{r.avgGrade}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
         <div style={{ flex: 1, minHeight: 0 }}>
           <ScatterView
             items={items} idOf={leagueId} nameOf={leagueName} subOf={leagueSub} tooltipLines={leagueTip}
@@ -97,6 +168,7 @@ export default function LeagueStyleView({ onClose }) {
             defaultMedianOn={false} defaultSample={items.length}
           />
         </div>
+        )}
       </div>
       {selected && (
         <div style={{ width: 320, flexShrink: 0, borderLeft: '1px solid #1e2d45', padding: '14px 16px', background: '#0a0f1a', overflowY: 'auto' }}>
@@ -116,6 +188,19 @@ export default function LeagueStyleView({ onClose }) {
               <span style={{ color: '#60a5fa', fontWeight: 700 }}>{s.similarity}%</span>
             </div>
           ))}
+          {selectedTeamsPhysical.length > 0 && (
+            <>
+              <div style={{ fontSize: 9.5, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.06em', margin: '16px 0 6px' }}>
+                Teams by physical grade ({selectedTeamsPhysical[0].season})
+              </div>
+              {selectedTeamsPhysical.map((t, i) => (
+                <div key={t.team} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid #131c2e', fontSize: 11 }}>
+                  <span style={{ color: '#e2e8f4' }}>{i + 1}. {t.team}</span>
+                  <span style={{ color: '#facc15', fontWeight: 700 }}>{Math.round(t.athleticGrade)}</span>
+                </div>
+              ))}
+            </>
+          )}
         </div>
       )}
     </div>
