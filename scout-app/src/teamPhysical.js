@@ -4,7 +4,7 @@
 // mins per row) — NOT player.sh, which carries no team field. Built entirely
 // client-side from data the app already loads (players + physicalData), same
 // as every other cross-referenced physical feature this phase added.
-import { PHYSICAL_METRICS, physicalFor, MIN_PHYSICAL_MINUTES, ATHLETIC_GRADE_METRIC_NAMES, GRADE_WEIGHTS } from './physicalConfig';
+import { PHYSICAL_METRICS, physicalFor, MIN_PHYSICAL_MINUTES, ATHLETIC_GRADE_METRIC_NAMES, GRADE_WEIGHTS, seasonBracket } from './physicalConfig';
 
 // teams_final.json's league field has no trailing period ('England 1'); the
 // player roster's allSeasonsSummary rows use the '.' format ('England 1.') —
@@ -137,9 +137,16 @@ export function teamPhysicalStyleLabel(rank) {
 // level up. This is why the grade now always matches the bars: both read the
 // identical per-metric percentiles computed in the loop below.
 export function teamPhysicalRanks(teamAverages, pool = 'own') {
+  // 'all' groups by season BRACKET (item 8), not the raw season string — a
+  // calendar-year league's team-season ('2026') and a split-year league's
+  // ('2026-27') are the same real period, so an all-leagues pool that kept
+  // them apart silently excluded every calendar-year team from any
+  // split-year team's comparison (and vice versa). 'own' stays on the raw
+  // season — it already groups by league too, and no single league mixes
+  // conventions within itself.
   const groups = new Map();
   for (const rec of teamAverages.values()) {
-    const gk = pool === 'all' ? rec.season : `${rec.league}|${rec.season}`;
+    const gk = pool === 'all' ? seasonBracket(rec.season) : `${rec.league}|${rec.season}`;
     if (!groups.has(gk)) groups.set(gk, []);
     groups.get(gk).push(rec);
   }

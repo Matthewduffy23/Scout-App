@@ -9,7 +9,7 @@ import { ensureMontserratEmbedded, MONTSERRAT_EMBED_CSS } from './CoachCard';
 import { esc } from './TeamSimilarCalc';
 import { deliverPng, Photo, photoUrl } from './utils';
 import { ATHLETIC_GRADE_METRIC_NAMES, GRADE_WEIGHTS, MIN_PHYSICAL_MINUTES, gradeWord, gradeColor,
-  classifyArchetype, physicalFor, TOP5_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn } from './physicalConfig';
+  classifyArchetype, physicalFor, TOP5_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn, seasonBracket } from './physicalConfig';
 import { ALL_SEASONS } from './constants';
 
 // Custom Scatter: upload any CSV (one label column + any number of numeric
@@ -391,9 +391,18 @@ export async function exportPhysicalCard({
   // "Recovery Defender"/"Complete Athlete") — never truncated: a wider flex
   // share, a smaller font, and free to wrap onto a second line instead of
   // ellipsis-ing.
-  const stat = (lbl, value) => `<div style="flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><div style="font-size:13px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:#64748b;white-space:nowrap">${lbl}</div><div style="font-size:23px;font-weight:800;color:#e2e8f4;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(value)}</div></div>`;
-  const archetypeStat = (value) => `<div style="flex:1.7 1 0;min-width:0"><div style="font-size:13px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:#64748b;white-space:nowrap">Archetype</div><div style="font-size:19px;font-weight:800;color:#e2e8f4;margin-top:4px;line-height:1.2">${esc(value)}</div></div>`;
-  const stats = [position && stat('Position', position),
+  // Position/Age/Minutes/Archetype all share one font size/weight/line-height
+  // now (23px/800) so none of them look smaller or baseline-misaligned next
+  // to the others. Position and Archetype are the two open-ended strings
+  // (multi-position "LCB, RCB", or up to "Recovery Defender") — both wrap
+  // instead of truncating with "…", and shrink one step when long so a
+  // wrap is the exception, not the default.
+  const STAT_FONT = 23, STAT_FONT_LONG = 18;
+  const stat = (lbl, value) => `<div style="flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><div style="font-size:13px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:#64748b;white-space:nowrap">${lbl}</div><div style="font-size:${STAT_FONT}px;font-weight:800;color:#e2e8f4;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(value)}</div></div>`;
+  const wrapStat = (lbl, value, flexShare) => `<div style="flex:${flexShare} 1 0;min-width:0"><div style="font-size:13px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase;color:#64748b;white-space:nowrap">${lbl}</div><div style="font-size:${String(value).length > 11 ? STAT_FONT_LONG : STAT_FONT}px;font-weight:800;color:#e2e8f4;margin-top:4px;line-height:1.2">${esc(value)}</div></div>`;
+  const archetypeStat = (value) => wrapStat('Archetype', value, 1.7);
+  const positionStat = (value) => wrapStat('Position', value, 1.3);
+  const stats = [position && positionStat(position),
     age != null && stat('Age', age),
     minutes != null && stat('Minutes', minutes),
     archetypeName && archetypeStat(archetypeName)].filter(Boolean).join('');
@@ -1004,16 +1013,24 @@ export default function CustomScatter({ players = [], physicalData = null }) {
   const [manualChartView, setManualChartView] = useState('radar');
   const MANUAL_POS = ['CB', 'FB', 'CM', 'ATT', 'CF'];
 
+  // Bracket-matched (item 8) — a calendar-year league ('2026') counts for the
+  // split-year season picked here ('2026-27') and vice versa, same rule as
+  // PlayerCard.js's physCompareOptions/physPool (constants.js's
+  // SEASON_RECENCY_ORDER bare-year pairing). Each candidate's OWN matching
+  // sh row (h.s) is what gets looked up in physical.json, not manualSeason
+  // itself, since that candidate may file under a different exact label
+  // within the same bracket.
+  const manualBracket = useMemo(() => seasonBracket(manualSeason), [manualSeason]);
   const manualAvailableLeagues = useMemo(() => {
     if (!physicalData) return [];
     const set = new Set();
     for (const q of players || []) {
       if (q.roleKey !== manualPos) continue;
-      const h = (q.sh || []).find(x => x.s === manualSeason);
-      if (h && h.l && physicalFor(physicalData, q.id, manualSeason)) set.add(h.l);
+      const h = (q.sh || []).find(x => seasonBracket(x.s) === manualBracket);
+      if (h && h.l && physicalFor(physicalData, q.id, h.s)) set.add(h.l);
     }
     return [...set].sort();
-  }, [players, physicalData, manualPos, manualSeason]);
+  }, [players, physicalData, manualPos, manualBracket]);
 
   // Pool items keyed exactly like ATHLETIC_GRADE_METRIC_NAMES (space-separated) —
   // physical.json's own fields are the same name with spaces swapped for
@@ -1024,17 +1041,17 @@ export default function CustomScatter({ players = [], physicalData = null }) {
     const items = [];
     for (const q of players || []) {
       if (q.roleKey !== manualPos) continue;
-      const h = (q.sh || []).find(x => x.s === manualSeason);
+      const h = (q.sh || []).find(x => seasonBracket(x.s) === manualBracket);
       if (!h || !h.l) continue;
       if (manualLeagues.size && !manualLeagues.has(h.l)) continue;
-      const rec = physicalFor(physicalData, q.id, manualSeason);
+      const rec = physicalFor(physicalData, q.id, h.s);
       if (!rec) continue;
       const item = { __posGroup: manualPos, __minutes: rec.minutes };
       for (const name of ATHLETIC_GRADE_METRIC_NAMES) item[name] = rec[name.replace(/ /g, '_')];
       items.push(item);
     }
     return items;
-  }, [players, physicalData, manualPos, manualSeason, manualLeagues]);
+  }, [players, physicalData, manualPos, manualBracket, manualLeagues]);
 
   const manualItem = useMemo(() => {
     const item = { __posGroup: manualPos, __minutes: MIN_PHYSICAL_MINUTES };
@@ -1074,8 +1091,8 @@ export default function CustomScatter({ players = [], physicalData = null }) {
   }, [manualPool, manualMetricKeys]);
   const manualBenchmarks = useMemo(() => {
     if (!manualResult) return [];
-    return buildBenchmarkOverlays(manualBenchmarkLeagues, manualMetricKeys, manualPoolRaw, physicalLeagueAvgFn(physicalData, manualSeason));
-  }, [manualResult, manualBenchmarkLeagues, manualMetricKeys, manualPoolRaw, physicalData, manualSeason]);
+    return buildBenchmarkOverlays(manualBenchmarkLeagues, manualMetricKeys, manualPoolRaw, physicalLeagueAvgFn(physicalData, manualSeason, manualPos));
+  }, [manualResult, manualBenchmarkLeagues, manualMetricKeys, manualPoolRaw, physicalData, manualSeason, manualPos]);
 
   const [manualBusy, setManualBusy] = useState(false);
   const exportManualPng = useCallback(async () => {

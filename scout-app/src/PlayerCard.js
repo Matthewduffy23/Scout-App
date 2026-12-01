@@ -35,7 +35,7 @@ import { Photo, Crest, useIsMobile, deliverPng, photoUrl } from './utils';
 import ScoutingCardModal from './ScoutingCardModal';
 import QuickCardModal from './QuickCard';
 import PlayerPagerModal from './PlayerPager';
-import { PHYSICAL_METRICS, physicalFor, physicalValue, physicalGrade, physicalArchetype, gradeWord, TOP5_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn, GRADE_WEIGHTS, ATHLETIC_GRADE_METRIC_NAMES, classifyArchetype } from './physicalConfig';
+import { PHYSICAL_METRICS, physicalFor, physicalValue, physicalGrade, physicalArchetype, gradeWord, TOP5_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn, GRADE_WEIGHTS, ATHLETIC_GRADE_METRIC_NAMES, classifyArchetype, seasonBracket } from './physicalConfig';
 import { radarColor } from './TeamReport';
 import { teamCrest, leagueLogo } from './cardAssets';
 // Same physical-card layout/labels/export Custom Scatter uses — one
@@ -1107,12 +1107,19 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   // physical reading at all.
   const physCompareOptions=React.useMemo(()=>{
     if(!physRecord||!player.roleKey) return [];
-    const season=physRecord.season;
+    // Bracket-matched (item 8): a candidate on a calendar-year season ('2026')
+    // counts for a target on the split-year equivalent ('2026-27') and vice
+    // versa — same bracket rule as constants.js's SEASON_RECENCY_ORDER
+    // (seasonBracket = bare-year prefix). Each candidate's OWN matching sh
+    // row (h.s) is what gets looked up in physical.json, not the target's
+    // season string, since that candidate may file under a different exact
+    // season label within the same bracket.
+    const targetBracket=seasonBracket(physRecord.season);
     const set=new Set();
     for(const q of players||[]){
       if(q.roleKey!==player.roleKey) continue;
-      const h=(q.sh||[]).find(x=>x.s===season);
-      if(h&&h.l&&physicalFor(physicalData,q.id,season)) set.add(h.l);
+      const h=(q.sh||[]).find(x=>seasonBracket(x.s)===targetBracket);
+      if(h&&h.l&&physicalFor(physicalData,q.id,h.s)) set.add(h.l);
     }
     return [...set].sort();
   },[players,player.roleKey,physRecord,physicalData]);
@@ -1163,7 +1170,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   // default own-league view.
   const physPool=React.useMemo(()=>{
     if(!physRecord||!player.roleKey) return null;
-    const season=physRecord.season;
+    const targetBracket=seasonBracket(physRecord.season);
     const leagues=compareLeagues.size?compareLeagues:(player.league?new Set([player.league]):null);
     if(!leagues) return null;
     const raw={};
@@ -1172,9 +1179,10 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
     const members=[]; // per-candidate raw metric maps — item 6's live Grade/archetype recompute needs each member's own values, not just the pooled arrays benchmarks use.
     for(const q of players||[]){
       if(q.roleKey!==player.roleKey) continue;
-      const h=(q.sh||[]).find(x=>x.s===season);
+      // Bracket-matched (item 8) — see physCompareOptions above.
+      const h=(q.sh||[]).find(x=>seasonBracket(x.s)===targetBracket);
       if(!h||!leagues.has(h.l)) continue;
-      const rec=physicalFor(physicalData,q.id,season);
+      const rec=physicalFor(physicalData,q.id,h.s);
       if(!rec) continue;
       n++;
       const member={};
@@ -1262,7 +1270,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   // by default), in the exact row order physComparison.rows uses.
   const physBenchmarks=React.useMemo(()=>{
     if(!physRecord||!physPool||!physComparison) return [];
-    return buildBenchmarkOverlays(benchmarkLeagues,physComparison.keys,physPool.raw,physicalLeagueAvgFn(physicalData,physRecord.season));
+    return buildBenchmarkOverlays(benchmarkLeagues,physComparison.keys,physPool.raw,physicalLeagueAvgFn(physicalData,physRecord.season,physRecord.posGroup));
   },[physRecord,physPool,physComparison,benchmarkLeagues,physicalData]);
   const physHasPer90Note=React.useMemo(()=>
     PHYSICAL_METRICS.some(m=>!NO_PER90_NOTE.has(m.key.replace(/_/g,' ').toLowerCase())&&physRecord?.[m.key+'_pct']!=null),

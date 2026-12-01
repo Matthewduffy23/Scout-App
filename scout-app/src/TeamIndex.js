@@ -206,6 +206,13 @@ export default function TeamIndex({ players = [], physicalData = null }) {
   const [physicalTeamOn, setPhysicalTeamOn] = useState(false);
   const [physTeamMode, setPhysTeamMode] = useState('pct'); // 'raw' | 'pct' | 'z'
   const [physTeamPoolMode, setPhysTeamPoolMode] = useState('own'); // 'own' | 'all'
+  // Columns chooser (item 6) — same look/behaviour as Scout Index's own
+  // "⊞ Columns" button (App.js): a hidden-columns Set, toggled via checkbox
+  // rows in a dropdown. Core identity columns (#, crest, Club, League,
+  // Style, Overall) are never hideable, same convention App.js uses for its
+  // own non-optional columns (Player/Club/League/Age/Foot/Best Role/Career).
+  const [hiddenCols, setHiddenCols] = useState(new Set());
+  const [showColPicker, setShowColPicker] = useState(false);
   const teamPhysicalPct = physTeamPoolMode === 'all' ? teamPhysicalPctAll : teamPhysicalPctOwn;
   const teamPhysicalFor = (t) => teamPhysicalAverages.get(teamPhysicalKey(t.team, t.league, t.season)) || null;
   const teamPhysicalValue = (t, key) => {
@@ -873,6 +880,24 @@ export default function TeamIndex({ players = [], physicalData = null }) {
             ? { width: '100%', display: 'flex', gap: 5, overflowX: 'auto', paddingBottom: 2,
                 WebkitOverflowScrolling: 'touch' }
             : { marginLeft: 'auto', display: 'flex', gap: 3, flexWrap: 'wrap', alignItems: 'center' }}>
+            {!isMobile && (
+              <div style={{ position: 'relative' }}>
+                <button onClick={() => setShowColPicker(p => !p)} style={{ padding: '4px 9px', borderRadius: 4, border: '1px solid #1e2d45', background: showColPicker ? '#0e2040' : 'transparent', color: '#94a3b8', fontSize: 10, fontWeight: 600, cursor: 'pointer' }}>⊞ Columns</button>
+                {showColPicker && (
+                  <div style={{ position: 'absolute', right: 0, top: 30, background: '#0d1220', border: '1px solid #1e2d45', borderRadius: 8, padding: '10px', zIndex: 50, minWidth: 160, boxShadow: '0 4px 20px rgba(0,0,0,.5)' }}>
+                    <div style={{ fontSize: 9, color: '#94a3b8', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 8 }}>Show / Hide Columns</div>
+                    {[['attack', 'Attack'], ['defence', 'Defence'], ['possession', 'Possession'], ['pressing', 'Pressing'], ['avgAge', 'Avg Age'], ['mvPerf', '£ Perf'], ['totalMV', 'Squad MV'], ['avgXValue', 'Avg xValue'], ...(physicalTeamOn ? [['athleticGrade', 'Grade'], ...PHYSICAL_METRICS.map(m => ['phys:' + m.key, m.short])] : [])].map(([col, label]) => (
+                      <label key={col} style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', marginBottom: 5 }} onClick={() => setHiddenCols(p => { const n = new Set(p); n.has(col) ? n.delete(col) : n.add(col); return n; })}>
+                        <div style={{ width: 12, height: 12, borderRadius: 2, border: `1px solid ${!hiddenCols.has(col) ? '#3b7de8' : '#475569'}`, background: !hiddenCols.has(col) ? '#3b7de8' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          {!hiddenCols.has(col) && <span style={{ color: '#fff', fontSize: 8, lineHeight: 1 }}>✓</span>}
+                        </div>
+                        <span style={{ fontSize: 11, color: !hiddenCols.has(col) ? '#e2e8f4' : '#94a3b8' }}>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             {['overall', 'attack', 'defence', 'possession', 'pressing', 'avgAge', 'mvPerf', 'totalMV', 'avgXValue'].map(col => (
               <button key={col} onClick={() => onSort(col)} style={{ flexShrink: 0, padding: isMobile ? '7px 11px' : '4px 9px', borderRadius: 4, border: `1px solid ${sort.col === col ? '#3b7de8' : '#1e2d45'}`, background: sort.col === col ? '#0e2040' : 'transparent', color: sort.col === col ? '#93c5fd' : '#94a3b8', fontSize: 10, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>
                 {col === 'overall' ? 'Overall' : col === 'attack' ? 'Attack' : col === 'defence' ? 'Defence' : col === 'possession' ? 'Possession' : col === 'pressing' ? 'Pressing' : col === 'avgAge' ? 'Avg Age' : col === 'avgXValue' ? 'Avg xValue' : col === 'totalMV' ? 'Squad MV' : '£ Perf'}{sort.col === col ? (sort.asc ? ' ↑' : ' ↓') : ''}
@@ -964,16 +989,16 @@ export default function TeamIndex({ players = [], physicalData = null }) {
                   <th style={T.th}>Style</th>
                   {improvementActive && <th style={{ ...T.th, color: '#4ade80' }}>Δ {improvedMode}</th>}
                   <Th col="overall" label="Overall" sort={sort} onSort={onSort} />
-                  <Th col="attack" label="Attack" sort={sort} onSort={onSort} />
-                  <Th col="defence" label="Defence" sort={sort} onSort={onSort} />
-                  <Th col="possession" label="Possession" sort={sort} onSort={onSort} />
-                  <Th col="pressing" label="Pressing" sort={sort} onSort={onSort} />
-                  <Th col="avgAge" label="Avg Age" sort={sort} onSort={onSort} />
-                  <Th col="mvPerf" label="£ Perf" sort={sort} onSort={onSort} />
-                  <Th col="totalMV" label="Squad MV" sort={sort} onSort={onSort} />
-                  <Th col="avgXValue" label="Avg xValue" sort={sort} onSort={onSort} />
-                  {physicalTeamOn && <Th col="phys:athleticGrade" label="Grade" sort={sort} onSort={onSort} />}
-                  {physicalTeamOn && PHYSICAL_METRICS.map(m => <Th key={m.key} col={`phys:${m.key}`} label={m.short} sort={sort} onSort={onSort} />)}
+                  {!hiddenCols.has('attack') && <Th col="attack" label="Attack" sort={sort} onSort={onSort} />}
+                  {!hiddenCols.has('defence') && <Th col="defence" label="Defence" sort={sort} onSort={onSort} />}
+                  {!hiddenCols.has('possession') && <Th col="possession" label="Possession" sort={sort} onSort={onSort} />}
+                  {!hiddenCols.has('pressing') && <Th col="pressing" label="Pressing" sort={sort} onSort={onSort} />}
+                  {!hiddenCols.has('avgAge') && <Th col="avgAge" label="Avg Age" sort={sort} onSort={onSort} />}
+                  {!hiddenCols.has('mvPerf') && <Th col="mvPerf" label="£ Perf" sort={sort} onSort={onSort} />}
+                  {!hiddenCols.has('totalMV') && <Th col="totalMV" label="Squad MV" sort={sort} onSort={onSort} />}
+                  {!hiddenCols.has('avgXValue') && <Th col="avgXValue" label="Avg xValue" sort={sort} onSort={onSort} />}
+                  {physicalTeamOn && !hiddenCols.has('athleticGrade') && <Th col="phys:athleticGrade" label="Grade" sort={sort} onSort={onSort} />}
+                  {physicalTeamOn && PHYSICAL_METRICS.map(m => !hiddenCols.has('phys:' + m.key) && <Th key={m.key} col={`phys:${m.key}`} label={m.short} sort={sort} onSort={onSort} />)}
                 </tr></thead>
                 <tbody>
                   {paged.map((t, i) => {
@@ -1018,20 +1043,26 @@ export default function TeamIndex({ players = [], physicalData = null }) {
                           );
                         })()}
                         <td style={{ ...T.td, fontWeight: 700, color: scoreColor(getDisplayScore(t)) }}>{getDisplayScore(t) != null ? getDisplayScore(t).toFixed(1) : '—'}</td>
-                        <td style={{ ...T.td, color: scoreColor(t.attack) }}>{t.attack != null ? t.attack.toFixed(1) : '—'}</td>
-                        <td style={{ ...T.td, color: scoreColor(t.defence) }}>{t.defence != null ? t.defence.toFixed(1) : '—'}</td>
-                        <td style={{ ...T.td, color: scoreColor(t.possession) }}>{t.possession != null ? t.possession.toFixed(1) : '—'}</td>
-                        <td style={{ ...T.td, color: scoreColor(t.pressing) }}>{t.pressing != null ? t.pressing.toFixed(1) : '—'}</td>
-                        <td style={T.td}>{t.avgAge ?? '—'}</td>
-                        <td style={{ ...T.td, fontWeight: 700, textAlign: 'center' }} title={mvPerf != null ? `Pts Rank: ${t.pointsRank} | MV Rank: ${t.pointsRank - mvPerf} | £ Perf: ${mvPerf > 0 ? '+' : ''}${mvPerf} (${mvPerf > 0 ? 'overperforming' : 'underperforming'})` : 'No MV data'}>
-                          {mvPerf != null
-                            ? <span style={{ color: mvPerf > 2 ? '#4ade80' : mvPerf > 0 ? '#86efac' : mvPerf < -2 ? '#f87171' : mvPerf < 0 ? '#fca5a5' : '#94a3b8', fontSize: 13 }}>{mvPerf > 0 ? '+' : ''}{mvPerf}</span>
-                            : <span style={{ color: '#334155' }}>—</span>}
-                        </td>
-                        <td style={{ ...T.td, color: '#c084fc', fontWeight: 700 }}>{totMV != null ? `£${(totMV / 1000000).toFixed(1)}m` : '—'}</td>
-                        <td style={{ ...T.td, color: '#93c5fd', fontWeight: 700 }}>{avgXV != null ? `£${(avgXV / 1000000).toFixed(1)}m` : '—'}</td>
-                        {physicalTeamOn && (() => { const v = teamPhysicalValue(t, 'athleticGrade'); return <td style={{ ...T.td, fontWeight: 700, color: v != null ? '#93c5fd' : '#475569' }}>{v != null ? Math.round(v) : '—'}</td>; })()}
-                        {physicalTeamOn && PHYSICAL_METRICS.map(m => { const v = teamPhysicalValue(t, m.key); return <td key={m.key} style={{ ...T.td, color: '#94a3b8' }}>{v != null ? Math.round(v * 100) / 100 : '—'}</td>; })}
+                        {!hiddenCols.has('attack') && <td style={{ ...T.td, color: scoreColor(t.attack) }}>{t.attack != null ? t.attack.toFixed(1) : '—'}</td>}
+                        {!hiddenCols.has('defence') && <td style={{ ...T.td, color: scoreColor(t.defence) }}>{t.defence != null ? t.defence.toFixed(1) : '—'}</td>}
+                        {!hiddenCols.has('possession') && <td style={{ ...T.td, color: scoreColor(t.possession) }}>{t.possession != null ? t.possession.toFixed(1) : '—'}</td>}
+                        {!hiddenCols.has('pressing') && <td style={{ ...T.td, color: scoreColor(t.pressing) }}>{t.pressing != null ? t.pressing.toFixed(1) : '—'}</td>}
+                        {!hiddenCols.has('avgAge') && <td style={T.td}>{t.avgAge ?? '—'}</td>}
+                        {!hiddenCols.has('mvPerf') && (
+                          <td style={{ ...T.td, fontWeight: 700, textAlign: 'center' }} title={mvPerf != null ? `Pts Rank: ${t.pointsRank} | MV Rank: ${t.pointsRank - mvPerf} | £ Perf: ${mvPerf > 0 ? '+' : ''}${mvPerf} (${mvPerf > 0 ? 'overperforming' : 'underperforming'})` : 'No MV data'}>
+                            {mvPerf != null
+                              ? <span style={{ color: mvPerf > 2 ? '#4ade80' : mvPerf > 0 ? '#86efac' : mvPerf < -2 ? '#f87171' : mvPerf < 0 ? '#fca5a5' : '#94a3b8', fontSize: 13 }}>{mvPerf > 0 ? '+' : ''}{mvPerf}</span>
+                              : <span style={{ color: '#334155' }}>—</span>}
+                          </td>
+                        )}
+                        {!hiddenCols.has('totalMV') && <td style={{ ...T.td, color: '#c084fc', fontWeight: 700 }}>{totMV != null ? `£${(totMV / 1000000).toFixed(1)}m` : '—'}</td>}
+                        {!hiddenCols.has('avgXValue') && <td style={{ ...T.td, color: '#93c5fd', fontWeight: 700 }}>{avgXV != null ? `£${(avgXV / 1000000).toFixed(1)}m` : '—'}</td>}
+                        {physicalTeamOn && !hiddenCols.has('athleticGrade') && (() => { const v = teamPhysicalValue(t, 'athleticGrade'); return <td style={{ ...T.td, fontWeight: 700, color: v != null ? '#93c5fd' : '#475569' }}>{v != null ? Math.round(v) : '—'}</td>; })()}
+                        {physicalTeamOn && PHYSICAL_METRICS.map(m => {
+                          if (hiddenCols.has('phys:' + m.key)) return null;
+                          const v = teamPhysicalValue(t, m.key);
+                          return <td key={m.key} style={{ ...T.td, color: '#94a3b8' }}>{v != null ? Math.round(v * 100) / 100 : '—'}</td>;
+                        })}
                       </tr>
                     );
                   })}

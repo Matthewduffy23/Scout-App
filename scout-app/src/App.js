@@ -523,7 +523,13 @@ export default function App(){
   // {key, min, max} — key is a PHYSICAL_METRICS key, min/max judged on
   // physicalValue(rec,key,physMetricMode). An empty array = no physical filters.
   const [physicalFilters,setPhysicalFilters]=useState([]);
-  const [gradeFilter,setGradeFilter]=useState({min:0,max:99});
+  // orTopSpeed/topSpeedPct (item 7, league-style-v1 round 2): a player below
+  // the Grade min can still pass via raw speed — "or Top speed in top X%" —
+  // rather than Grade being the only gate. Judged on Top speed's percentile
+  // in the CURRENT pool (physPoolMode: Own league/All leagues), same pool
+  // Grade itself already reads from, so the two halves of the OR always
+  // agree on which cohort "top X%" means.
+  const [gradeFilter,setGradeFilter]=useState({min:0,max:99,orTopSpeed:false,topSpeedPct:20});
   // Item 5: whichever physical column the user last sorted by, or picked in a
   // sidebar filter, gets pinned right after Club/League so it's visible
   // without scrolling right — 'athleticGrade' or 'phys:<key>', null = no pin
@@ -708,7 +714,18 @@ export default function App(){
       }
       if(physicalOn&&(gradeFilter.min>0||gradeFilter.max<99)){
         const grade=physicalGrade(physRec,physPoolMode,physMetricMode);
-        if(grade==null||grade<gradeFilter.min||grade>gradeFilter.max) return false;
+        const passesGrade=grade!=null&&grade>=gradeFilter.min&&grade<=gradeFilter.max;
+        if(!passesGrade){
+          // OR path (item 7): a player under the Grade min still passes if
+          // their Top speed percentile clears the top X% in the CURRENT
+          // pool — judged on 'pct' specifically (not whatever physMetricMode
+          // happens to be), since "top X%" is inherently a percentile idea.
+          const orOk=gradeFilter.orTopSpeed&&gradeFilter.min>0&&(()=>{
+            const topSpeedPct=physicalValue(physRec,'Top_speed_kmh','pct',physPoolMode);
+            return topSpeedPct!=null&&topSpeedPct>=(100-gradeFilter.topSpeedPct);
+          })();
+          if(!orOk) return false;
+        }
       }
       // RecentOnly: skip if no recent data, BUT allow all if a specific season is selected
       if(recentOnly&&!p.hasRecentData&&seasonFilter==='all'&&playedSeasons.size===0&&!youthActive) return false;
@@ -1144,6 +1161,19 @@ export default function App(){
                     <span style={{color:'#64748b',fontSize:10}}>to</span>
                     <input type="number" min={0} max={99} value={gradeFilter.max} onChange={e=>{setGradeFilter(g=>({...g,max:Number(e.target.value)}));setPinnedPhysCol('athleticGrade');setPage(0);}} style={{...T.sel,width:54}}/>
                   </div>
+                  <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',marginTop:6}} onClick={()=>{setGradeFilter(g=>({...g,orTopSpeed:!g.orTopSpeed}));setPage(0);}}>
+                    <div style={{width:12,height:12,borderRadius:2,border:`1px solid ${gradeFilter.orTopSpeed?'#3b7de8':'#475569'}`,background:gradeFilter.orTopSpeed?'#3b7de8':'transparent',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>
+                      {gradeFilter.orTopSpeed&&<span style={{color:'#fff',fontSize:8,lineHeight:1}}>✓</span>}
+                    </div>
+                    <span style={{fontSize:10.5,color:gradeFilter.orTopSpeed?'#93c5fd':'#94a3b8'}}>or Top speed in top</span>
+                    <input type="number" min={1} max={100} value={gradeFilter.topSpeedPct} onClick={e=>e.stopPropagation()} onChange={e=>setGradeFilter(g=>({...g,topSpeedPct:Number(e.target.value)}))} style={{...T.sel,width:44,padding:'2px 4px'}}/>
+                    <span style={{fontSize:10.5,color:gradeFilter.orTopSpeed?'#93c5fd':'#94a3b8'}}>%</span>
+                  </label>
+                  {gradeFilter.orTopSpeed&&gradeFilter.min>0&&(
+                    <div style={{fontSize:9.5,color:'#60a5fa',marginTop:4,lineHeight:1.4}}>
+                      Passes if Grade ≥ {gradeFilter.min} OR Top speed in the top {gradeFilter.topSpeedPct}% ({physPoolMode==='all'?'All leagues':'Own league'} pool)
+                    </div>
+                  )}
                 </div>
                 {physicalFilters.map((pf,i)=>(
                   <div key={i} style={{border:'1px solid #1e2d45',borderRadius:6,padding:6}}>

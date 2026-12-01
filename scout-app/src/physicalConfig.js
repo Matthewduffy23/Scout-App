@@ -263,10 +263,28 @@ export function buildBenchmarkOverlays(benchmarkLeagues, metricKeys, poolRaw, ge
   }).filter(bm => bm.values.some(v => v != null));
 }
 
+// Season bracket (item 8, league-style-v1 round 2) — the SAME rule
+// constants.js's SEASON_RECENCY_ORDER already encodes (each ALL_SEASONS
+// entry paired with its bare-year prefix: '2026-27' <-> '2026'), not a new
+// one. A calendar-year league ('2026') and a split-year league ('2026-27')
+// are the same real period, so every cross-league physical lookup (a
+// benchmark league's average, a pool spanning leagues on different season
+// conventions) needs to compare brackets, not raw season strings.
+export function seasonBracket(season) {
+  return String(season || '').slice(0, 4);
+}
+
 // `getAvg` for PlayerCard's/manual entry's physical.json-backed data —
-// leagueAverages keys each metric by its ORIGINAL name (spaces, e.g.
-// "Sprints p90"), not the JSON record's underscored field, converted here.
-export function physicalLeagueAvgFn(physicalData, season) {
+// leagueAverages/leagueAveragesByPosition key each metric by its ORIGINAL
+// name (spaces, e.g. "Sprints p90"), not the JSON record's underscored
+// field, converted here. `posGroup` (item 3) picks the position-matched
+// average (leagueAveragesByPosition) so a CB's benchmark line compares
+// against the benchmark league's OWN CBs, not its all-outfield blend —
+// falls back to the all-position average if that position's pool is too
+// thin to have its own entry (build_physical.py drops no minimum here
+// beyond the usual per-league-season floor, but a position slice of a
+// small league can still come up empty).
+export function physicalLeagueAvgFn(physicalData, season, posGroup) {
   return (league, key) => {
     // build_physical.py's leagueAverages is keyed by Sofascore's own "Wyscout
     // league" field, which (unlike the players master / roster .sh[].l
@@ -274,7 +292,13 @@ export function physicalLeagueAvgFn(physicalData, season) {
     // ("England 1", not "England 1.") — stripped here, the one place a
     // benchmark league name crosses from one convention to the other.
     const normLeague = league.replace(/\.$/, '');
-    const avg = physicalData && physicalData.leagueAverages && physicalData.leagueAverages[`${normLeague}|${season}`];
-    return avg ? avg[key.replace(/_/g, ' ')] : null;
+    const bracket = seasonBracket(season);
+    const metricName = key.replace(/_/g, ' ');
+    if (physicalData && posGroup) {
+      const byPos = physicalData.leagueAveragesByPosition && physicalData.leagueAveragesByPosition[`${normLeague}|${bracket}|${posGroup}`];
+      if (byPos) return byPos[metricName];
+    }
+    const avg = physicalData && physicalData.leagueAverages && physicalData.leagueAverages[`${normLeague}|${bracket}`];
+    return avg ? avg[metricName] : null;
   };
 }
