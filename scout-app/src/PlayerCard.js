@@ -35,7 +35,7 @@ import { Photo, Crest, useIsMobile, deliverPng, photoUrl } from './utils';
 import ScoutingCardModal from './ScoutingCardModal';
 import QuickCardModal from './QuickCard';
 import PlayerPagerModal from './PlayerPager';
-import { PHYSICAL_METRICS, physicalFor, physicalValue, physicalGrade, physicalArchetype, gradeWord, TOP5_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn } from './physicalConfig';
+import { PHYSICAL_METRICS, physicalFor, physicalValue, physicalGrade, physicalArchetype, gradeWord, TOP5_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn, GRADE_WEIGHTS, ATHLETIC_GRADE_METRIC_NAMES, classifyArchetype } from './physicalConfig';
 import { radarColor } from './TeamReport';
 import { teamCrest, leagueLogo } from './cardAssets';
 // Same physical-card layout/labels/export Custom Scatter uses — one
@@ -1169,6 +1169,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
     const raw={};
     for(const m of PHYSICAL_METRICS) raw[m.key]=[];
     let n=0;
+    const members=[]; // per-candidate raw metric maps — item 6's live Grade/archetype recompute needs each member's own values, not just the pooled arrays benchmarks use.
     for(const q of players||[]){
       if(q.roleKey!==player.roleKey) continue;
       const h=(q.sh||[]).find(x=>x.s===season);
@@ -1176,9 +1177,11 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
       const rec=physicalFor(physicalData,q.id,season);
       if(!rec) continue;
       n++;
-      for(const m of PHYSICAL_METRICS){ const v=rec[m.key]; if(v!=null) raw[m.key].push(v); }
+      const member={};
+      for(const m of PHYSICAL_METRICS){ const v=rec[m.key]; if(v!=null){ raw[m.key].push(v); member[m.key]=v; } }
+      members.push(member);
     }
-    return {raw,n};
+    return {raw,n,members};
   },[physRecord,compareLeagues,players,player.roleKey,player.league,physicalData]);
   // "The graph/PNG says which pool is used" (item 5) — appended to whichever
   // label physComparison ends up with, live or not, so it's never dropped on
@@ -1206,6 +1209,54 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
       :`vs ${[...compareLeagues].sort().join(', ')} (n=${physPool?.n??0})`)+poolSuffix;
     return {rows, keys, label, isLive:true};
   },[physRecord,physRadarRows,compareLeagues,comparePreset,physPool,poolSuffix]);
+  // Live Grade/Archetype recompute (item 6, league-style-v1): when comparing
+  // against another league/preset, Grade and archetype now recalculate vs
+  // THAT pool (same position group only) — same two-pass method
+  // (percentile->weighted composite->re-rank) physCompositeOf/teamPhysicalRanks
+  // use elsewhere, just built from physPool's own members instead of a
+  // PercentilePool instance. Own league (compareLeagues empty) keeps the
+  // pipeline's own precomputed Grade/Archetype — unchanged, per spec.
+  const liveGradeArchetype=React.useMemo(()=>{
+    if(!physComparison?.isLive||!physPool||!physPool.members?.length||!player.roleKey||!physRecord) return null;
+    const weights=GRADE_WEIGHTS[player.roleKey]||GRADE_WEIGHTS.default;
+    const metricKeyFor=name=>name.replace(/ /g,'_');
+    const pctRank=(arr,val)=>(!arr||!arr.length||val==null)?null:arr.filter(v=>v<=val).length/arr.length*100;
+    const compositeOf=raw=>{
+      let sum=0,totalW=0;
+      for(const name of ATHLETIC_GRADE_METRIC_NAMES){
+        const key=metricKeyFor(name);
+        const val=raw[key];
+        if(val==null) continue;
+        const pct=pctRank(physPool.raw[key],val);
+        if(pct==null) continue;
+        sum+=pct*weights[name]; totalW+=weights[name];
+      }
+      return totalW>0?sum/totalW:null;
+    };
+    const composites=physPool.members.map(compositeOf).filter(v=>v!=null);
+    const ownComposite=compositeOf(physRecord);
+    if(ownComposite==null||!composites.length) return null;
+    const grade=Math.round(pctRank(composites,ownComposite)*99/100);
+    const pct=key=>pctRank(physPool.raw[key],physRecord[key]);
+    const avgOf=(a,b)=>(a!=null&&b!=null)?(a+b)/2:null;
+    const volume=avgOf(pct('Distance_km_p90'),pct('Running_m_p90'));
+    const intensity=avgOf(pct('HSR_m_p90'),pct('High_intensity_%'));
+    const repeatability=avgOf(pct('Sprints_p90'),pct('Sprint_m_p90'));
+    const speed=pct('Top_speed_kmh');
+    const archetype=[volume,intensity,repeatability,speed].some(v=>v==null)?null:classifyArchetype(player.roleKey,volume,intensity,repeatability,speed);
+    return {grade,archetype};
+  },[physComparison,physPool,physRecord,player.roleKey]);
+  // Label shown right next to the recalculated Grade — "vs England 1. CFs",
+  // roleKey's own short code (CF/CB/FB/CM/ATT), not ROLE_KEY_LABELS' full
+  // name, matching the spec's own example literally.
+  const liveGradeLabel=React.useMemo(()=>{
+    if(!physComparison?.isLive||!liveGradeArchetype) return null;
+    const roleCode=player.roleKey?`${player.roleKey}s`:'';
+    const poolLabel=comparePreset==='top5'?'Top 5 Leagues':comparePreset==='all'?'All leagues':[...compareLeagues].sort().join(', ');
+    return `vs ${poolLabel} ${roleCode}`;
+  },[physComparison,liveGradeArchetype,comparePreset,compareLeagues,player.roleKey]);
+  const displayGrade=liveGradeArchetype?liveGradeArchetype.grade:physGrade;
+  const displayArch=liveGradeArchetype?liveGradeArchetype.archetype:physArch;
   // Benchmark overlay rows (item 4) — each selected benchmark league's own
   // average, ranked within physPool (the CURRENT comparison pool, own league
   // by default), in the exact row order physComparison.rows uses.
@@ -1230,12 +1281,12 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
       await exportPhysicalCard({
         label:player.name,team:player.team,league:player.league,season:physRecord.season,
         position:player.position||ROLE_KEY_LABELS[player.roleKey]||null,age:player.age,minutes:physRecord.minutes,
-        athleticGrade:physGrade,archetypeName:physArch,radarRows:physComparison.rows,
+        athleticGrade:displayGrade,archetypeName:displayArch,gradeCohortLabel:liveGradeLabel,radarRows:physComparison.rows,
         cohortLine:physComparison.label,hasPer90Note:physHasPer90Note,benchmarks:physBenchmarks,
         headerPhotoUrl:physHeaderPhotoUrl,headerCrestUrl:physHeaderCrestUrl,headerLeagueLogoUrl:physHeaderLeagueLogoUrl,
       });
     }finally{ setPhysExportBusy(false); }
-  },[physRecord,physComparison,physBenchmarks,physGrade,physArch,physHasPer90Note,physHeaderPhotoUrl,physHeaderCrestUrl,physHeaderLeagueLogoUrl,player]);
+  },[physRecord,physComparison,physBenchmarks,displayGrade,displayArch,liveGradeLabel,physHasPer90Note,physHeaderPhotoUrl,physHeaderCrestUrl,physHeaderLeagueLogoUrl,player]);
   const strengths=sd.strengths||player.latestStrengths||[];
   const weaknesses=sd.weaknesses||player.latestWeaknesses||[];
   const styles=sd.styles||player.latestStyles||[];
@@ -1567,14 +1618,15 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                   </div>
                 </div>
                 <div style={{display:'flex',gap:12,alignItems:'center',marginBottom:6,flexWrap:'wrap'}}>
-                  <div style={{width:72,flexShrink:0,boxSizing:'border-box',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:1,textAlign:'center',padding:'7px 4px',borderRadius:10,border:`1px solid ${physGrade!=null?radarColor(physGrade):'#1e2d45'}`,background:'rgba(255,255,255,0.03)'}}>
+                  <div style={{width:72,flexShrink:0,boxSizing:'border-box',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:1,textAlign:'center',padding:'7px 4px',borderRadius:10,border:`1px solid ${displayGrade!=null?radarColor(displayGrade):'#1e2d45'}`,background:'rgba(255,255,255,0.03)'}}>
                     <div style={{fontSize:8,fontWeight:700,letterSpacing:'0.06em',textTransform:'uppercase',color:'#94a3b8'}}>Grade</div>
-                    <div style={{fontSize:22,fontWeight:900,lineHeight:1,color:physGrade!=null?radarColor(physGrade):'#475569'}}>{physGrade??'—'}</div>
-                    {physGrade!=null&&<div style={{fontSize:8,fontWeight:700,color:radarColor(physGrade)}}>{gradeWord(physGrade)}</div>}
+                    <div style={{fontSize:22,fontWeight:900,lineHeight:1,color:displayGrade!=null?radarColor(displayGrade):'#475569'}}>{displayGrade??'—'}</div>
+                    {liveGradeLabel?<div style={{fontSize:8,fontWeight:700,color:radarColor(displayGrade)}}>{liveGradeLabel}</div>
+                      :displayGrade!=null&&<div style={{fontSize:8,fontWeight:700,color:radarColor(displayGrade)}}>{gradeWord(displayGrade)}</div>}
                   </div>
                   <div style={{flex:1,minWidth:120}}>
                     <div style={{fontSize:8,fontWeight:700,letterSpacing:'0.06em',textTransform:'uppercase',color:'#64748b',marginBottom:2}}>Running archetype</div>
-                    <div style={{fontSize:14,fontWeight:800,color:'#e2e8f4',lineHeight:1.2}}>{physArch}</div>
+                    <div style={{fontSize:14,fontWeight:800,color:'#e2e8f4',lineHeight:1.2}}>{displayArch}</div>
                     <div style={{fontSize:9,color:'#64748b',marginTop:1}}>{physRecord.minutes} minutes</div>
                   </div>
                 </div>

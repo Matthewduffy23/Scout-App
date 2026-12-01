@@ -1399,7 +1399,18 @@ export function buildQuickCardElement(player, players, manual = {}, physicalData
   const TEAM_CONTEXT_CONTENT_H = STYLE_HEADER_H + 5 * 52 + 16; // header + 5 metric rows + extra bottom breathing room
   const ROW2_PANEL_H = PANEL_PAD * 2 + TEAM_CONTEXT_CONTENT_H;
 
-  const teamContextPanelW = manual.halfTeamContext ? STYLE_PANEL_W : 920;
+  // Physical bottom-tile — 3-way choice (item 7), always offered regardless
+  // of halfTeamContext: 'off' (default, unchanged layout), 'half' (Team
+  // Context forced to half width, physical graph in the secondary tile
+  // Biography normally uses — Biography falls back into that same tile when
+  // the player has no physical.json coverage, so the slot is never just
+  // empty), 'replace' (physical graph takes Team Context's own full-width
+  // panel outright; Team Context itself isn't drawn, and per spec Biography
+  // doesn't apply in this mode — nothing competes for the secondary tile).
+  const physicalTileMode = manual.physicalTileMode || 'off'; // 'off' | 'half' | 'replace'
+  const hasPhysData = qcPhysRows.length > 0;
+  const forceHalfTC = physicalTileMode === 'half';
+  const teamContextPanelW = (manual.halfTeamContext || forceHalfTC) ? STYLE_PANEL_W : 920;
   const teamContextBarW = teamContextPanelW - PANEL_PAD * 2;
 
   const attributeTagsHtml = (arr, bg, fg, border) => arr.slice(0,6).map(s =>
@@ -1538,32 +1549,46 @@ export function buildQuickCardElement(player, players, manual = {}, physicalData
         ${careerChartHtml}
       </div>
 
-      <!-- TEAM CONTEXT panel — half width (aligned with Style) when toggled, full width otherwise -->
+      <!-- TEAM CONTEXT panel — half width (aligned with Style) when toggled, full
+           width otherwise; not drawn at all in 'replace' mode (physical graph
+           takes this panel's own spot instead, see below). -->
+      ${physicalTileMode !== 'replace' ? `
       <div style="position:absolute;top:${ROW2_TOP}px;left:984px;width:${teamContextPanelW}px;height:${ROW2_PANEL_H}px;background:${PANEL_BG};border:1px solid ${PANEL_BORDER};border-radius:${PANEL_RADIUS}px;padding:${PANEL_PAD}px;box-sizing:border-box;overflow:hidden;box-shadow:${PANEL_SHADOW};">
         <div style="font-size:22px;font-weight:700;color:${ACCENT_PINK};margin-bottom:14px;">Team Context</div>
         ${teamRangeBarHtml({ ...player, teamContext: tcSource }, posKey, teamContextBarW)}
-      </div>
+      </div>` : ''}
 
-      ${(manual.halfTeamContext && manual.showPhysicalTile && qcPhysRows.length) ? `
-      <!-- PHYSICAL panel (optional, only shown when Team Context is halved —
-           same bottom-right tile Biography uses, mutually exclusive with it) -->
-      <div style="position:absolute;top:${ROW2_TOP}px;left:${984 + STYLE_PANEL_W + PANEL_GAP_H}px;width:${CAREER_PANEL_W}px;height:${ROW2_PANEL_H}px;background:${PANEL_BG};border:1px solid ${PANEL_BORDER};border-radius:${PANEL_RADIUS}px;padding:${PANEL_PAD}px;box-sizing:border-box;overflow:hidden;box-shadow:${PANEL_SHADOW};">
+      ${(() => {
+        const physicalTileHtml = (w, h) => `
         <div style="font-size:22px;font-weight:700;color:${ACCENT_PINK};margin-bottom:4px;">Physical</div>
         <!-- Archetype name has no fixed length (up to "Recovery Defender") — never
              truncated: its own full-width line, wraps instead of ellipsis. -->
         <div style="font-size:14px;font-weight:600;color:#9aa3b8;line-height:1.3;margin-bottom:8px;">
           ${qcPhysRecord.athleticGrade != null ? `<span style="font-weight:800;color:${gradeColor(qcPhysRecord.athleticGrade)};">Grade ${qcPhysRecord.athleticGrade}</span> · ` : ''}${qcPhysRecord.archetype || ''}
         </div>
-        <div style="position:relative;width:100%;height:${ROW2_PANEL_H - PANEL_PAD * 2 - 48}px;">
-          ${radarRowsSvg(CAREER_PANEL_W - PANEL_PAD * 2, ROW2_PANEL_H - PANEL_PAD * 2 - 48, qcPhysRows, { wrapLabels: true, radius: Math.min(ROW2_PANEL_H, CAREER_PANEL_W) / 2 - 65, labelGap: 8, fontSize: 12 })}
-        </div>
-      </div>` : (manual.halfTeamContext && (manual.biography || manual.scoutStatus)) ? `
-      <!-- BIOGRAPHY panel (optional, only shown when Team Context is halved) -->
-      <div style="position:absolute;top:${ROW2_TOP}px;left:${984 + STYLE_PANEL_W + PANEL_GAP_H}px;width:${CAREER_PANEL_W}px;height:${ROW2_PANEL_H}px;background:${PANEL_BG};border:1px solid ${PANEL_BORDER};border-radius:${PANEL_RADIUS}px;padding:${PANEL_PAD}px;box-sizing:border-box;overflow:hidden;box-shadow:${PANEL_SHADOW};">
+        <div style="position:relative;width:100%;height:${h - 48}px;">
+          ${radarRowsSvg(w, h - 48, qcPhysRows, { wrapLabels: true, radius: Math.min(h, w) / 2 - 65, labelGap: 8, fontSize: 12 })}
+        </div>`;
+        const biographyHtml = `
         <div style="font-size:22px;font-weight:700;color:${ACCENT_PINK};margin-bottom:14px;">Biography</div>
         ${manual.biography ? `<div style="font-size:20px;line-height:1.5;font-weight:600;color:#fff;white-space:pre-line;">${bioHtml(manual.biography)}</div>` : ''}
-        ${manual.scoutStatus && SCOUT_STATUS_STYLES[manual.scoutStatus] ? `<div style="position:absolute;left:${PANEL_PAD}px;bottom:${PANEL_PAD}px;"><span style="display:inline-block;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;padding:6px 14px;border-radius:6px;background:${SCOUT_STATUS_STYLES[manual.scoutStatus].bg};color:${SCOUT_STATUS_STYLES[manual.scoutStatus].fg};border:1px solid ${SCOUT_STATUS_STYLES[manual.scoutStatus].border};">${manual.scoutStatus}</span></div>` : ''}
-      </div>` : ''}
+        ${manual.scoutStatus && SCOUT_STATUS_STYLES[manual.scoutStatus] ? `<div style="position:absolute;left:${PANEL_PAD}px;bottom:${PANEL_PAD}px;"><span style="display:inline-block;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;padding:6px 14px;border-radius:6px;background:${SCOUT_STATUS_STYLES[manual.scoutStatus].bg};color:${SCOUT_STATUS_STYLES[manual.scoutStatus].fg};border:1px solid ${SCOUT_STATUS_STYLES[manual.scoutStatus].border};">${manual.scoutStatus}</span></div>` : ''}`;
+        if (physicalTileMode === 'replace') {
+          // Physical graph takes Team Context's own full-width panel outright.
+          return `<div style="position:absolute;top:${ROW2_TOP}px;left:984px;width:920px;height:${ROW2_PANEL_H}px;background:${PANEL_BG};border:1px solid ${PANEL_BORDER};border-radius:${PANEL_RADIUS}px;padding:${PANEL_PAD}px;box-sizing:border-box;overflow:hidden;box-shadow:${PANEL_SHADOW};">
+            ${hasPhysData ? physicalTileHtml(920 - PANEL_PAD * 2, ROW2_PANEL_H - PANEL_PAD * 2) : '<div style="font-size:16px;color:#5e6678;">No physical.json coverage for this player/season.</div>'}
+          </div>`;
+        }
+        // 'half': physical graph in the secondary (bottom-right) tile when there's
+        // data for it; otherwise Biography gets the room instead (same tile 'off'
+        // mode already gives Biography when halfTeamContext is on by itself).
+        const showPhysHere = physicalTileMode === 'half' && hasPhysData;
+        const showBioHere = (manual.biography || manual.scoutStatus) && (manual.halfTeamContext || forceHalfTC) && !showPhysHere;
+        if (!showPhysHere && !showBioHere) return '';
+        return `<div style="position:absolute;top:${ROW2_TOP}px;left:${984 + STYLE_PANEL_W + PANEL_GAP_H}px;width:${CAREER_PANEL_W}px;height:${ROW2_PANEL_H}px;background:${PANEL_BG};border:1px solid ${PANEL_BORDER};border-radius:${PANEL_RADIUS}px;padding:${PANEL_PAD}px;box-sizing:border-box;overflow:hidden;box-shadow:${PANEL_SHADOW};">
+          ${showPhysHere ? physicalTileHtml(CAREER_PANEL_W - PANEL_PAD * 2, ROW2_PANEL_H - PANEL_PAD * 2) : biographyHtml}
+        </div>`;
+      })()}
 
     </div>
   `;
@@ -1599,7 +1624,14 @@ export default function QuickCardModal({ player, players, onClose, styleScoreMod
   const [biography, setBiography] = useState('');
   const [contractOverride, setContractOverride] = useState('');
   const [halfTeamContext, setHalfTeamContext] = useState(false);
-  const [showPhysicalTile, setShowPhysicalTile] = useState(false);
+  // 3-way choice (item 7) — always offered, not hidden under halfTeamContext
+  // (the old 2-checkbox version only showed "show physical" once Team
+  // Context was already halved by hand): 'off' (default), 'half' (Team
+  // Context forced to half width, physical graph alongside — Biography
+  // falls back into that slot when the player has no physical.json
+  // coverage), 'replace' (physical graph takes Team Context's own panel
+  // outright; Biography doesn't apply in this mode, per spec).
+  const [physicalTileMode, setPhysicalTileMode] = useState('off');
   const [showForecast, setShowForecast] = useState(false);
   const [useBestRoleCareer, setUseBestRoleCareer] = useState(false);
   // Was a checkbox that jumped the club block 20px right for wide badges. Same
@@ -1689,7 +1721,7 @@ export default function QuickCardModal({ player, players, onClose, styleScoreMod
       const ok = await fetch(real).then(r => r.ok).catch(() => false);
       resolvedPhotoUrl = ok ? real : PHOTO_FALLBACK;
     }
-    const el = buildQuickCardElement(player, players, { resolvedPhotoUrl, footOverride, agentOverride, nameOverride, valueOverride, heightOverride, contractOverride, teamOverride, teamPick, posLabelOverride, uploadedPhotoDataUrl, biography, halfTeamContext, showForecast, scoutStatus, showScorePills, headerColorOverride, showPitchPosition, pitchStyle, heatmapDataUrl, heatOpacity: Number(heatOpacity) / 100, useBestRoleCareer, seasonOverride, headerTextNudge, badgeNudge, escOverride, escReason, positionColors, gbeOv, styleScoreMode, showSeasonContext, showPhysicalTile }, physicalData);
+    const el = buildQuickCardElement(player, players, { resolvedPhotoUrl, footOverride, agentOverride, nameOverride, valueOverride, heightOverride, contractOverride, teamOverride, teamPick, posLabelOverride, uploadedPhotoDataUrl, biography, halfTeamContext, showForecast, scoutStatus, showScorePills, headerColorOverride, showPitchPosition, pitchStyle, heatmapDataUrl, heatOpacity: Number(heatOpacity) / 100, useBestRoleCareer, seasonOverride, headerTextNudge, badgeNudge, escOverride, escReason, positionColors, gbeOv, styleScoreMode, showSeasonContext, physicalTileMode }, physicalData);
     try {
       const cardNode = el.querySelector('#qc-card-root') || el;
       const opts = {
@@ -1769,12 +1801,14 @@ export default function QuickCardModal({ player, players, onClose, styleScoreMod
           <label htmlFor="qc-half-tc" style={{fontSize:11.5,color:'#cbd5e1',cursor:'pointer'}}>Team Context half-width (aligned with Style)</label>
         </div>
 
-        {halfTeamContext && (
-          <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:12,textAlign:'left'}}>
-            <input type="checkbox" id="qc-phys-tile" checked={showPhysicalTile} onChange={e=>setShowPhysicalTile(e.target.checked)} style={{cursor:'pointer'}} />
-            <label htmlFor="qc-phys-tile" style={{fontSize:11.5,color:'#cbd5e1',cursor:'pointer'}}>Show physical graph in bottom tile (replaces Biography, outfield only)</label>
+        <div style={{marginBottom:12,textAlign:'left'}}>
+          <label style={qcLabelStyle}>Physical graph (outfield only)</label>
+          <div style={{display:'flex',gap:4}}>
+            {[['off','Off'],['half','Half'],['replace','Replace Team Context']].map(([k,lbl])=>(
+              <button key={k} type="button" onClick={()=>setPhysicalTileMode(k)} style={{flex:1,padding:'5px 4px',borderRadius:5,border:`1px solid ${physicalTileMode===k?'#3b7de8':'#1e2d4a'}`,background:physicalTileMode===k?'#13284a':'transparent',color:physicalTileMode===k?'#93c5fd':'#9ca3af',fontSize:10.5,fontWeight:600,cursor:'pointer'}}>{lbl}</button>
+            ))}
           </div>
-        )}
+        </div>
 
         <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:12,textAlign:'left'}}>
           <input type="checkbox" id="qc-season-context" checked={showSeasonContext} onChange={e=>setShowSeasonContext(e.target.checked)} style={{cursor:'pointer'}} />
@@ -2054,7 +2088,7 @@ export default function QuickCardModal({ player, players, onClose, styleScoreMod
           </div>
         </div>
 
-        {halfTeamContext && (
+        {(halfTeamContext || physicalTileMode === 'half') && (
           <div style={{marginBottom:12}}>
             <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline'}}>
               <label style={{...qcLabelStyle,marginBottom:0}}>Biography (optional)</label>
@@ -2064,7 +2098,7 @@ export default function QuickCardModal({ player, players, onClose, styleScoreMod
           </div>
         )}
 
-        {halfTeamContext && (
+        {(halfTeamContext || physicalTileMode === 'half') && (
           <div style={{marginBottom:12}}>
             <label style={qcLabelStyle}>Scout Status (optional)</label>
             <div style={{display:'flex',gap:6}}>

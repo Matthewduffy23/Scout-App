@@ -197,16 +197,26 @@ export default function TeamIndex({ players = [], physicalData = null }) {
 
   // Team physical averages (item 4, league-style-v1) — minutes-weighted across
   // outfield players (350+ mins each) in physical.json, per team-season.
+  // Grade is computed in teamPhysicalRanks (not stored on the average record
+  // itself, item 3) — both pools built so the switch below is instant, same
+  // pattern as the player Pool switch in App.js.
   const teamPhysicalAverages = useMemo(() => buildTeamPhysicalAverages(players, physicalData), [players, physicalData]);
-  const teamPhysicalPct = useMemo(() => teamPhysicalRanks(teamPhysicalAverages), [teamPhysicalAverages]);
+  const teamPhysicalPctOwn = useMemo(() => teamPhysicalRanks(teamPhysicalAverages, 'own'), [teamPhysicalAverages]);
+  const teamPhysicalPctAll = useMemo(() => teamPhysicalRanks(teamPhysicalAverages, 'all'), [teamPhysicalAverages]);
   const [physicalTeamOn, setPhysicalTeamOn] = useState(false);
   const [physTeamMode, setPhysTeamMode] = useState('pct'); // 'raw' | 'pct' | 'z'
+  const [physTeamPoolMode, setPhysTeamPoolMode] = useState('own'); // 'own' | 'all'
+  const teamPhysicalPct = physTeamPoolMode === 'all' ? teamPhysicalPctAll : teamPhysicalPctOwn;
   const teamPhysicalFor = (t) => teamPhysicalAverages.get(teamPhysicalKey(t.team, t.league, t.season)) || null;
   const teamPhysicalValue = (t, key) => {
     const rec = teamPhysicalFor(t);
     if (!rec) return null;
-    if (physTeamMode === 'raw') return key === 'athleticGrade' ? rec.athleticGrade : rec.metrics[key];
     const ranks = teamPhysicalPct.get(teamPhysicalKey(t.team, t.league, t.season));
+    // Grade is always a rank (0-99), never a raw value — same convention
+    // physicalGrade() uses for players — so the Raw/Percentile/Z-score
+    // toggle below never applies to it, only to the 7 metric columns.
+    if (key === 'athleticGrade') return ranks && ranks.athleticGrade ? ranks.athleticGrade.pct : null;
+    if (physTeamMode === 'raw') return rec.metrics[key];
     return ranks && ranks[key] ? ranks[key][physTeamMode] : null;
   };
 
@@ -769,11 +779,19 @@ export default function TeamIndex({ players = [], physicalData = null }) {
             <span style={T.cl(physicalTeamOn)}>Physical (team averages)</span>
           </label>
           {physicalTeamOn && (
-            <div style={{ display: 'flex', gap: 3, marginTop: 6 }}>
-              {[['raw', 'Raw'], ['pct', 'Percentile'], ['z', 'Z-score']].map(([k, lbl]) => (
-                <button key={k} onClick={() => setPhysTeamMode(k)} style={{ flex: 1, padding: '3px 4px', borderRadius: 5, border: `1px solid ${physTeamMode === k ? '#3b7de8' : '#1e2d45'}`, background: physTeamMode === k ? '#0e2040' : 'transparent', color: physTeamMode === k ? '#60a5fa' : '#64748b', fontSize: 10, fontWeight: 600, cursor: 'pointer' }}>{lbl}</button>
-              ))}
-            </div>
+            <>
+              <div style={{ fontSize: 9.5, color: '#94a3b8', margin: '6px 0 4px' }}>Pool (Grade, metrics, sort/filters)</div>
+              <div style={{ display: 'flex', gap: 3 }}>
+                {[['own', 'Own league'], ['all', 'All leagues']].map(([k, lbl]) => (
+                  <button key={k} onClick={() => setPhysTeamPoolMode(k)} style={{ flex: 1, padding: '3px 4px', borderRadius: 5, border: `1px solid ${physTeamPoolMode === k ? '#3b7de8' : '#1e2d45'}`, background: physTeamPoolMode === k ? '#0e2040' : 'transparent', color: physTeamPoolMode === k ? '#60a5fa' : '#64748b', fontSize: 10, fontWeight: 600, cursor: 'pointer' }}>{lbl}</button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: 3, marginTop: 6 }}>
+                {[['raw', 'Raw'], ['pct', 'Percentile'], ['z', 'Z-score']].map(([k, lbl]) => (
+                  <button key={k} onClick={() => setPhysTeamMode(k)} style={{ flex: 1, padding: '3px 4px', borderRadius: 5, border: `1px solid ${physTeamMode === k ? '#3b7de8' : '#1e2d45'}`, background: physTeamMode === k ? '#0e2040' : 'transparent', color: physTeamMode === k ? '#60a5fa' : '#64748b', fontSize: 10, fontWeight: 600, cursor: 'pointer' }}>{lbl}</button>
+                ))}
+              </div>
+            </>
           )}
         </div>
 
@@ -872,7 +890,7 @@ export default function TeamIndex({ players = [], physicalData = null }) {
             contextLabel={season === 'latest' ? 'Latest season' : season === 'weighted' ? 'All seasons (weighted)' : season}
             teamPhysicalRanks={teamPhysicalPct}/>
         ) : mainView === 'leagueStyles' ? (
-          <LeagueStyleView onClose={() => setMainView('table')} teamPhysicalAverages={teamPhysicalAverages}/>
+          <LeagueStyleView onClose={() => setMainView('table')} teamPhysicalAverages={teamPhysicalAverages} teamPhysicalRanks={teamPhysicalPctOwn}/>
         ) : (<>
         <div style={T.tw}>
           {sorted.length === 0
@@ -1040,6 +1058,7 @@ export default function TeamIndex({ players = [], physicalData = null }) {
           onClose={() => setSelTeam(null)}
           teamPhysicalAverages={teamPhysicalAverages}
           teamPhysicalRanks={teamPhysicalPct}
+          teamPhysPoolMode={physTeamPoolMode}
         />
       )}
       {showCoaches && (

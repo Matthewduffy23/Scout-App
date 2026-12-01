@@ -4,7 +4,7 @@
 // mins per row) — NOT player.sh, which carries no team field. Built entirely
 // client-side from data the app already loads (players + physicalData), same
 // as every other cross-referenced physical feature this phase added.
-import { PHYSICAL_METRICS, physicalFor, MIN_PHYSICAL_MINUTES } from './physicalConfig';
+import { PHYSICAL_METRICS, physicalFor, MIN_PHYSICAL_MINUTES, ATHLETIC_GRADE_METRIC_NAMES, GRADE_WEIGHTS } from './physicalConfig';
 
 // teams_final.json's league field has no trailing period ('England 1'); the
 // player roster's allSeasonsSummary rows use the '.' format ('England 1.') —
@@ -14,7 +14,36 @@ export const normLeague = l => String(l || '').trim().replace(/\.$/, '').toLower
 
 export const teamPhysicalKey = (team, league, season) => `${String(team).toLowerCase()}|${normLeague(league)}|${season}`;
 
-// Map key -> { team, league, season, players, metrics: {key: weightedAvgRaw}, athleticGrade }
+// Mirrored from Pipeline\league_sets.py's NON_SCORING_LEAGUES (trailing-period
+// convention, same as allSeasonsSummary rows — never imported, same reasoning
+// physicalConfig.js/league_sets.py's own docstrings give for staying mirrored
+// literals). A player's physical.json record is keyed by (id, season) only, not
+// league — so a continental/cup row in allSeasonsSummary (same season as their
+// real domestic one) would otherwise wrongly attribute real domestic minutes to
+// e.g. "Champions League." as if it were a team with its own physical profile.
+// Confirmed 2026-12-01: physical.json's own leagueAverages never does this
+// (Sofascore's coverage is domestic-only already) — this fix is for the
+// CLIENT-built team averages below, the only place the bug could occur.
+const NON_SCORING_LEAGUES = new Set([
+  'UEFA WC Qualifiers.', 'UEFA U21 Euros.', 'UEFA U19 Euros.', 'Asia WC Qualifiers.',
+  'AFCON.', 'AFCON U20.', 'AFCON U17.', 'AFCON Qualifiers.', 'S.America Qualifiers.',
+  'U20 World Cup.', 'U17 World Cup.', 'FIFA World Cup.',
+  'UEFA Nations League A.', 'UEFA Nations League B.', 'UEFA Nations League C.', 'UEFA Nations League D.',
+  'Conference League.', 'Conference League Qualifiers.', 'Europa League.',
+  'Europa League Qualifiers.', 'Champions League.', 'Champions League Qualifiers.',
+  'Asia Champions League.', 'Africa Champions League.', 'Africa Europa League.',
+  'Copa Libertadores.', 'U20 Copa.', 'Club World Cup.', 'UEFA Youth League.',
+]);
+
+// 'Sprints p90' -> 'Sprints_p90' — ATHLETIC_GRADE_METRIC_NAMES' space-separated
+// names resolved to physicalConfig.js's PHYSICAL_METRICS keys.
+const gradeMetricKey = name => name.replace(/ /g, '_');
+
+// Map key -> { team, league, season, players, metrics: {key: weightedAvgRaw} }.
+// No athleticGrade field here any more (item 3) — a team's grade only ever
+// comes from teamPhysicalRanks below, computed from these SAME metric values
+// the table's bars already show, never a separate player-grade average that
+// could silently disagree with them.
 export function buildTeamPhysicalAverages(players, physicalData) {
   const buckets = new Map();
   if (!physicalData) return buckets;
@@ -22,13 +51,14 @@ export function buildTeamPhysicalAverages(players, physicalData) {
     if (p.roleKey === 'GK') continue;
     for (const row of (p.allSeasonsSummary || [])) {
       if (!row.team || !row.l || !row.s) continue;
+      if (NON_SCORING_LEAGUES.has(row.l)) continue;
       if (row.mins == null || row.mins < MIN_PHYSICAL_MINUTES) continue;
       const rec = physicalFor(physicalData, p.id, row.s);
       if (!rec) continue;
       const key = teamPhysicalKey(row.team, row.l, row.s);
       let b = buckets.get(key);
       if (!b) {
-        b = { team: row.team, league: normLeague(row.l), season: row.s, weight: 0, sums: {}, gradeSum: 0, gradeWeight: 0, players: 0 };
+        b = { team: row.team, league: normLeague(row.l), season: row.s, weight: 0, sums: {}, players: 0 };
         for (const m of PHYSICAL_METRICS) b.sums[m.key] = 0;
         buckets.set(key, b);
       }
@@ -38,7 +68,6 @@ export function buildTeamPhysicalAverages(players, physicalData) {
         const v = rec[m.key];
         if (v != null) { b.sums[m.key] += v * w; b[`w_${m.key}`] = (b[`w_${m.key}`] || 0) + w; }
       }
-      if (rec.athleticGrade != null) { b.gradeSum += rec.athleticGrade * w; b.gradeWeight += w; }
       b.weight += w;
     }
   }
@@ -49,10 +78,7 @@ export function buildTeamPhysicalAverages(players, physicalData) {
       const w = b[`w_${m.key}`] || 0;
       metrics[m.key] = w > 0 ? b.sums[m.key] / w : null;
     }
-    out.set(key, {
-      team: b.team, league: b.league, season: b.season, players: b.players,
-      metrics, athleticGrade: b.gradeWeight > 0 ? b.gradeSum / b.gradeWeight : null,
-    });
+    out.set(key, { team: b.team, league: b.league, season: b.season, players: b.players, metrics });
   }
   return out;
 }
@@ -95,30 +121,67 @@ export function teamPhysicalStyleLabel(rank) {
   return 'Balanced';
 }
 
-// Map key -> { [metricKey or 'athleticGrade']: { pct, z } } — vs other teams in
-// the same league+season, same robust z convention as everywhere else physical.
-export function teamPhysicalRanks(teamAverages) {
+// Map key -> { [metricKey]: { pct, z }, athleticGrade: { pct } } — vs other
+// teams in the same group, same robust z convention as everywhere else
+// physical. `pool` picks the group: 'own' (default) groups by league+season,
+// matching teams_final.json's own league-relative convention everywhere
+// else; 'all' groups by season alone, across every league (the team-level
+// equivalent of the player Pool switch's all-leagues cohort).
+//
+// athleticGrade (item 3) is a genuine two-pass composite, not a re-ranked
+// average of player grades: each team's percentile on the 7 Athletic Grade
+// metrics (the SAME percentiles the table's bars show) is combined with
+// GRADE_WEIGHTS.default (teams have no position group to weight by), then
+// that weighted composite is itself percentile-ranked (0-99) within the same
+// group — exactly build_physical.py's own player-level two-pass method, one
+// level up. This is why the grade now always matches the bars: both read the
+// identical per-metric percentiles computed in the loop below.
+export function teamPhysicalRanks(teamAverages, pool = 'own') {
   const groups = new Map();
   for (const rec of teamAverages.values()) {
-    const gk = `${rec.league}|${rec.season}`;
+    const gk = pool === 'all' ? rec.season : `${rec.league}|${rec.season}`;
     if (!groups.has(gk)) groups.set(gk, []);
     groups.get(gk).push(rec);
   }
-  const allKeys = [...PHYSICAL_METRICS.map(m => m.key), 'athleticGrade'];
+  const metricKeys = PHYSICAL_METRICS.map(m => m.key);
+  const weights = GRADE_WEIGHTS.default;
   const out = new Map();
   for (const [, recs] of groups) {
-    for (const key of allKeys) {
-      const vals = recs.map(r => (key === 'athleticGrade' ? r.athleticGrade : r.metrics[key])).filter(v => v != null);
+    const pctByTeam = new Map(); // mapKey -> {metricKey: pct}
+    for (const key of metricKeys) {
+      const vals = recs.map(r => r.metrics[key]).filter(v => v != null);
       if (!vals.length) continue;
       for (const r of recs) {
-        const v = key === 'athleticGrade' ? r.athleticGrade : r.metrics[key];
+        const v = r.metrics[key];
         if (v == null) continue;
         const pct = Math.round(vals.filter(x => x <= v).length / vals.length * 100);
         const z = robustZ(vals, v);
         const mapKey = teamPhysicalKey(r.team, r.league, r.season);
         if (!out.has(mapKey)) out.set(mapKey, {});
         out.get(mapKey)[key] = { pct, z: z != null ? Math.round(z) : null };
+        if (!pctByTeam.has(mapKey)) pctByTeam.set(mapKey, {});
+        pctByTeam.get(mapKey)[key] = pct;
       }
+    }
+    // Composite (weighted average of the 7 grade metrics' percentiles) per team.
+    const composites = []; // [{mapKey, composite}]
+    for (const r of recs) {
+      const mapKey = teamPhysicalKey(r.team, r.league, r.season);
+      const pcts = pctByTeam.get(mapKey);
+      if (!pcts) continue;
+      let sum = 0, totalW = 0;
+      for (const name of ATHLETIC_GRADE_METRIC_NAMES) {
+        const key = gradeMetricKey(name);
+        if (pcts[key] == null) continue;
+        sum += pcts[key] * weights[name]; totalW += weights[name];
+      }
+      if (totalW > 0) composites.push({ mapKey, composite: sum / totalW });
+    }
+    const compVals = composites.map(c => c.composite);
+    for (const { mapKey, composite } of composites) {
+      const gradePct = Math.round(compVals.filter(c => c <= composite).length / compVals.length * 99);
+      if (!out.has(mapKey)) out.set(mapKey, {});
+      out.get(mapKey).athleticGrade = { pct: gradePct, z: null };
     }
   }
   return out;

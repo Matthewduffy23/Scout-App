@@ -508,8 +508,10 @@ export default function App(){
   // Raw / Percentile / Z-score — ONE choice shared by every physical metric's
   // sort, table column and sidebar filter (not per-metric), same trio "normal"
   // data uses (raw score / league-relative / Outlier Search z). Athletic
-  // Grade is unaffected — it's already its own re-ranked 0-99 figure, not a
-  // raw metric with raw/pct/z variants.
+  // Grade's own column switches with it too (item 4, league-style-v1): 'z'
+  // shows a continuous z-weighted Grade instead of the usual re-ranked 0-99
+  // figure — see physicalGrade()'s `mode` param — which is the whole point,
+  // since the percentile-rank version ties a lot of players at 99.
   const [physMetricMode,setPhysMetricMode]=useState('pct');
   // Own league (pipeline's normal cohort: position+league+season) vs All
   // leagues (position+season only, like the ST pool build_players.py's
@@ -522,6 +524,11 @@ export default function App(){
   // physicalValue(rec,key,physMetricMode). An empty array = no physical filters.
   const [physicalFilters,setPhysicalFilters]=useState([]);
   const [gradeFilter,setGradeFilter]=useState({min:0,max:99});
+  // Item 5: whichever physical column the user last sorted by, or picked in a
+  // sidebar filter, gets pinned right after Club/League so it's visible
+  // without scrolling right — 'athleticGrade' or 'phys:<key>', null = no pin
+  // (every physical column stays at the table's tail, as before).
+  const [pinnedPhysCol,setPinnedPhysCol]=useState(null);
 
   // Desktop: unchanged — load every position group upfront.
   useEffect(()=>{
@@ -563,7 +570,11 @@ export default function App(){
   useEffect(()=>{setRoleFilter('');setRoleScoreMin(50);setScoreMode('complete');setStyleFilters([]);},[pos]);
   useEffect(()=>{if(activePreset&&PRESET_LEAGUES[activePreset]){setActivePresetLeagues([...PRESET_LEAGUES[activePreset]]);}  },[activePreset]);
 
-  const onSort=useCallback(col=>{setSort(p=>p.col===col?{col,asc:!p.asc}:{col,asc:false});setPage(0);},[]);
+  const onSort=useCallback(col=>{
+    setSort(p=>p.col===col?{col,asc:!p.asc}:{col,asc:false});
+    setPage(0);
+    if(col==='athleticGrade'||col.startsWith('phys:')) setPinnedPhysCol(col);
+  },[]);
 
   // Get display score based on all mode toggles
   const getBaseScore=useCallback((p)=>{
@@ -696,7 +707,7 @@ export default function App(){
         }
       }
       if(physicalOn&&(gradeFilter.min>0||gradeFilter.max<99)){
-        const grade=physicalGrade(physRec,physPoolMode);
+        const grade=physicalGrade(physRec,physPoolMode,physMetricMode);
         if(grade==null||grade<gradeFilter.min||grade>gradeFilter.max) return false;
       }
       // RecentOnly: skip if no recent data, BUT allow all if a specific season is selected
@@ -874,8 +885,8 @@ export default function App(){
         return sort.asc?av-bv:bv-av;
       }
       if(sort.col==='athleticGrade'){
-        const av=physicalGrade(physicalRecordFor(x),physPoolMode)??(sort.asc?Infinity:-Infinity);
-        const bv=physicalGrade(physicalRecordFor(y),physPoolMode)??(sort.asc?Infinity:-Infinity);
+        const av=physicalGrade(physicalRecordFor(x),physPoolMode,physMetricMode)??(sort.asc?Infinity:-Infinity);
+        const bv=physicalGrade(physicalRecordFor(y),physPoolMode,physMetricMode)??(sort.asc?Infinity:-Infinity);
         return sort.asc?av-bv:bv-av;
       }
       if(sort.col.startsWith('phys:')){
@@ -1129,15 +1140,15 @@ export default function App(){
                 <div>
                   <div style={{fontSize:9.5,color:'#94a3b8',marginBottom:4}}>Athletic Grade (0-99)</div>
                   <div style={{display:'flex',gap:6,alignItems:'center'}}>
-                    <input type="number" min={0} max={99} value={gradeFilter.min} onChange={e=>{setGradeFilter(g=>({...g,min:Number(e.target.value)}));setPage(0);}} style={{...T.sel,width:54}}/>
+                    <input type="number" min={0} max={99} value={gradeFilter.min} onChange={e=>{setGradeFilter(g=>({...g,min:Number(e.target.value)}));setPinnedPhysCol('athleticGrade');setPage(0);}} style={{...T.sel,width:54}}/>
                     <span style={{color:'#64748b',fontSize:10}}>to</span>
-                    <input type="number" min={0} max={99} value={gradeFilter.max} onChange={e=>{setGradeFilter(g=>({...g,max:Number(e.target.value)}));setPage(0);}} style={{...T.sel,width:54}}/>
+                    <input type="number" min={0} max={99} value={gradeFilter.max} onChange={e=>{setGradeFilter(g=>({...g,max:Number(e.target.value)}));setPinnedPhysCol('athleticGrade');setPage(0);}} style={{...T.sel,width:54}}/>
                   </div>
                 </div>
                 {physicalFilters.map((pf,i)=>(
                   <div key={i} style={{border:'1px solid #1e2d45',borderRadius:6,padding:6}}>
                     <div style={{display:'flex',gap:4,marginBottom:5}}>
-                      <select style={{...T.sel,flex:1,fontSize:10}} value={pf.key} onChange={e=>setPhysicalFilters(fs=>fs.map((f,j)=>j===i?{...f,key:e.target.value}:f))}>
+                      <select style={{...T.sel,flex:1,fontSize:10}} value={pf.key} onChange={e=>{setPhysicalFilters(fs=>fs.map((f,j)=>j===i?{...f,key:e.target.value}:f));if(e.target.value) setPinnedPhysCol('phys:'+e.target.value);}}>
                         <option value="">Pick a metric…</option>
                         {PHYSICAL_METRICS.map(m=><option key={m.key} value={m.key}>{m.label}</option>)}
                       </select>
@@ -1654,6 +1665,10 @@ export default function App(){
                     <Th col="name" label="Player" sort={sort} onSort={onSort}/>
                     <th style={T.th}>Club</th>
                     <th style={T.th}>League</th>
+                    {/* Item 5: the last physical column sorted/filtered on is pinned
+                        here, right after the player/club/league columns, instead of
+                        making you scroll right to see it. */}
+                    {physicalOn&&pinnedPhysCol&&!hiddenCols.has(pinnedPhysCol)&&<Th col={pinnedPhysCol} label={physColLabel(pinnedPhysCol)} sort={sort} onSort={onSort}/>}
                     <Th col="age" label="Age" sort={sort} onSort={onSort}/>
                     <th style={T.th}>Foot</th>
                     <th style={T.th}>Best Role</th>
@@ -1666,8 +1681,8 @@ export default function App(){
                     {!hiddenCols.has('xValueGapPct')&&<th style={T.th}>vs MV</th>}
                     {!hiddenCols.has('marketValue')&&<th style={T.th}>Mkt Val</th>}
                     {!hiddenCols.has('contract')&&<th style={T.th}>Contract</th>}
-                    {physicalOn&&!hiddenCols.has('athleticGrade')&&<Th col="athleticGrade" label="Grade" sort={sort} onSort={onSort}/>}
-                    {physicalOn&&PHYSICAL_METRICS.map(m=>!hiddenCols.has('phys:'+m.key)&&<Th key={m.key} col={'phys:'+m.key} label={m.short} sort={sort} onSort={onSort}/>)}
+                    {physicalOn&&pinnedPhysCol!=='athleticGrade'&&!hiddenCols.has('athleticGrade')&&<Th col="athleticGrade" label="Grade" sort={sort} onSort={onSort}/>}
+                    {physicalOn&&PHYSICAL_METRICS.map(m=>('phys:'+m.key)!==pinnedPhysCol&&!hiddenCols.has('phys:'+m.key)&&<Th key={m.key} col={'phys:'+m.key} label={m.short} sort={sort} onSort={onSort}/>)}
                   </tr></thead>
                   <tbody>
                     {pageData.map((p,i)=>{
@@ -1693,6 +1708,16 @@ export default function App(){
                           {(()=>{const c=seasonClubFor(p,seasonFilter,leagues);return(<>
                           <td style={T.td}><div style={{display:'flex',alignItems:'center',gap:5}}><Crest id={c.current?p.teamFotmobId:null} name={c.team} size={16}/><span style={{...T.tdm,fontSize:11}}>{c.team}</span></div></td>
                           <td style={{...T.td,...T.tdm,fontSize:11}}>{c.league}</td></>);})()}
+                          {physicalOn&&pinnedPhysCol&&!hiddenCols.has(pinnedPhysCol)&&(()=>{
+                            if(pinnedPhysCol==='athleticGrade'){
+                              const grade=physicalGrade(physicalRecordFor(p),physPoolMode,physMetricMode);
+                              return <td style={T.td}>{grade!=null?<span style={{fontWeight:700,color:'#93c5fd'}}>{grade}</span>:<span style={{color:'#475569'}}>—</span>}</td>;
+                            }
+                            const m=PHYSICAL_METRICS.find(x=>'phys:'+x.key===pinnedPhysCol);
+                            if(!m) return null;
+                            const v=physicalValue(physicalRecordFor(p),m.key,physMetricMode,physPoolMode);
+                            return <td style={{...T.td,color:'#94a3b8'}}>{v!=null?v:<span style={{color:'#475569'}}>—</span>}</td>;
+                          })()}
                           <td style={T.td}>{p.age}</td>
                           <td style={T.td}>{p.foot&&p.foot!=='unknown'&&p.foot!=='nan'?<span style={T.fp(p.foot)}>{formatFoot(p.foot)}</span>:<span style={{color:'#64748b'}}>—</span>}</td>
                           <td style={T.td}><span style={T.rp}>{bestRole}</span></td>
@@ -1715,8 +1740,9 @@ export default function App(){
                           {!hiddenCols.has('xValueGapPct')&&<td style={T.td}>{(()=>{const gp=valueGapPct(p);return gp!=null?<span style={{fontSize:11,fontWeight:700,color:gp>20?'#22c55e':gp<-20?'#ef4444':'#94a3b8'}}>{gp>0?'+':''}{gp.toFixed(0)}%</span>:<span style={{color:'#475569'}}>—</span>;})()}</td>}
                           {!hiddenCols.has('marketValue')&&<td style={{...T.td,color:'#94a3b8'}}>{formatMV(p.marketValue)}</td>}
                           {!hiddenCols.has('contract')&&<td style={{...T.td,color:p.contractYear<=2026?'#fbbf24':'#94a3b8',fontSize:11}}>{p.contract&&p.contract!=='nan'?p.contract:'—'}</td>}
-                          {physicalOn&&!hiddenCols.has('athleticGrade')&&(()=>{const grade=physicalGrade(physicalRecordFor(p),physPoolMode);return <td style={T.td}>{grade!=null?<span style={{fontWeight:700,color:'#93c5fd'}}>{grade}</span>:<span style={{color:'#475569'}}>—</span>}</td>;})()}
+                          {physicalOn&&pinnedPhysCol!=='athleticGrade'&&!hiddenCols.has('athleticGrade')&&(()=>{const grade=physicalGrade(physicalRecordFor(p),physPoolMode,physMetricMode);return <td style={T.td}>{grade!=null?<span style={{fontWeight:700,color:'#93c5fd'}}>{grade}</span>:<span style={{color:'#475569'}}>—</span>}</td>;})()}
                           {physicalOn&&PHYSICAL_METRICS.map(m=>{
+                            if(('phys:'+m.key)===pinnedPhysCol) return null;
                             if(hiddenCols.has('phys:'+m.key)) return null;
                             const v=physicalValue(physicalRecordFor(p),m.key,physMetricMode,physPoolMode);
                             return <td key={m.key} style={{...T.td,color:'#94a3b8'}}>{v!=null?v:<span style={{color:'#475569'}}>—</span>}</td>;

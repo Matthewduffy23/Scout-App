@@ -364,6 +364,7 @@ export async function exportPhysicalCard({
   label, team, league, season, position, age, minutes,
   athleticGrade, archetypeName, radarRows, cohortLine, hasPer90Note, benchmarks = [],
   headerPhotoUrl, headerCrestUrl, headerLeagueLogoUrl, filenamePrefix = 'physical',
+  gradeCohortLabel, // optional — "vs England 1. CFs" (PlayerCard's live-pool recompute, item 6); omitted elsewhere.
 }) {
   if (!radarRows || !radarRows.length) return;
   await ensureMontserratEmbedded();
@@ -382,7 +383,8 @@ export async function exportPhysicalCard({
     <div style="width:190px;height:170px;flex-shrink:0;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;border-radius:18px;border:1px solid ${athleticGrade != null ? toRgba(gradeCol, 0.5) : '#1e2d45'};background:${athleticGrade != null ? toRgba(gradeCol, 0.12) : 'transparent'}">
       <div style="font-size:13px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#94a3b8">Athletic grade</div>
       <div style="font-size:76px;font-weight:900;line-height:1;color:${gradeCol}">${athleticGrade != null ? athleticGrade : '—'}</div>
-      ${athleticGrade != null ? `<div style="font-size:20px;font-weight:800;color:${gradeCol}">${esc(gradeWord(athleticGrade))}</div>` : ''}
+      ${gradeCohortLabel ? `<div style="font-size:16px;font-weight:700;color:${gradeCol}">${esc(gradeCohortLabel)}</div>`
+        : athleticGrade != null ? `<div style="font-size:20px;font-weight:800;color:${gradeCol}">${esc(gradeWord(athleticGrade))}</div>` : ''}
     </div>`;
   // Position/Age/Minutes are always short (a code, a number, a number) and
   // stay on one line. Archetype is the one open-ended value here (up to

@@ -169,11 +169,37 @@ export function physicalValue(rec, metricKey, mode, pool = 'own') {
   return rec[metricKey + m.suffix] ?? null;
 }
 
+// Z-based Grade (item 4, league-style-v1): same per-position GRADE_WEIGHTS
+// applied to the metric Z-SCORES (not percentiles) — physical.json's own
+// '_z'/'_zA' fields, already on the same 50=median/65=+1SD/80=+2SD scale the
+// main app's Outlier Search z-mode uses (build_physical.py's z formula is
+// exactly that: 50+z*15, clamped 0-100 — same convention, not a different
+// one). A weighted AVERAGE of those (not re-ranked to a 0-99 percentile like
+// the normal Grade), so it stays a continuous value — the point of it: the
+// normal Grade's percentile-rank compresses the whole top of a cohort into a
+// handful of 99s, this doesn't.
+function physicalZGrade(rec, pool = 'own') {
+  if (!rec || !rec.posGroup) return null;
+  const weights = GRADE_WEIGHTS[rec.posGroup] || GRADE_WEIGHTS.default;
+  let sum = 0, totalW = 0;
+  for (const name of ATHLETIC_GRADE_METRIC_NAMES) {
+    const key = name.replace(/ /g, '_');
+    const z = pool === 'all' ? rec[key + '_zA'] : rec[key + '_z'];
+    if (z == null) continue;
+    sum += z * weights[name]; totalW += weights[name];
+  }
+  return totalW > 0 ? Math.round((sum / totalW) * 10) / 10 : null;
+}
+
 // Athletic Grade for the given pool — 'own' is the normal (position+league+
 // season) field, 'all' is build_physical.py's all-leagues (position+season
-// only) twin.
-export function physicalGrade(rec, pool = 'own') {
+// only) twin. `mode` ('raw'|'pct'|'z', App.js's physMetricMode) switches to
+// the z-based Grade above when 'z' is selected — every other caller (none of
+// which has a raw/pct/z metric toggle, e.g. PlayerCard's physical section)
+// omits it and keeps the normal percentile-rank Grade.
+export function physicalGrade(rec, pool = 'own', mode = 'pct') {
   if (!rec) return null;
+  if (mode === 'z') return physicalZGrade(rec, pool);
   return pool === 'all' ? rec.athleticGradeAll : rec.athleticGrade;
 }
 
