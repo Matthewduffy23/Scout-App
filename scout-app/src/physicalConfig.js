@@ -152,10 +152,91 @@ export const PHYSICAL_VALUE_MODES = [
 ];
 
 // Reads one PHYSICAL_METRICS key off a physical.json record in the given
-// mode ('raw'|'pct'|'z') — the one place that suffix-mapping happens, so a
-// sort/filter/column never drifts from what the mode selector says it reads.
-export function physicalValue(rec, metricKey, mode) {
+// mode ('raw'|'pct'|'z') and pool ('own'|'all') — the one place that suffix-
+// mapping happens, so a sort/filter/column never drifts from what the mode/
+// pool selectors say they read. Raw is pool-independent (build_physical.py
+// never computes a second raw value, only a second percentile/z-score), so
+// `pool` only changes anything for 'pct'/'z'. physical.json's all-leagues
+// fields use short suffixes (_pA/_zA, not _pct_all/_z_all) — they're new
+// with that pool and repeat per metric per player-season, so kept terse to
+// hold physical.json's size down (item 5).
+export function physicalValue(rec, metricKey, mode, pool = 'own') {
   if (!rec) return null;
   const m = PHYSICAL_VALUE_MODES.find(v => v.key === mode) || PHYSICAL_VALUE_MODES[1];
+  if (pool === 'all' && m.key !== 'raw') {
+    return rec[metricKey + (m.key === 'pct' ? '_pA' : '_zA')] ?? null;
+  }
   return rec[metricKey + m.suffix] ?? null;
+}
+
+// Athletic Grade for the given pool — 'own' is the normal (position+league+
+// season) field, 'all' is build_physical.py's all-leagues (position+season
+// only) twin.
+export function physicalGrade(rec, pool = 'own') {
+  if (!rec) return null;
+  return pool === 'all' ? rec.athleticGradeAll : rec.athleticGrade;
+}
+
+// Running archetype for the given pool, same own/all split as the grade.
+export function physicalArchetype(rec, pool = 'own') {
+  if (!rec) return null;
+  return pool === 'all' ? rec.archetypeAll : rec.archetype;
+}
+
+// League-comparison one-click presets (PlayerCard's physical section and
+// Custom Scatter's breakdown/manual-entry panels) — same 5 names the trailing-
+// period Wyscout league convention uses elsewhere (e.g. "England 1."), since
+// that's exactly how a candidate's own season row names its league.
+export const TOP5_LEAGUES = ['England 1.', 'Spain 1.', 'Germany 1.', 'Italy 1.', 'France 1.'];
+
+// Benchmark-league overlay colours (physical graph's "league average" lines)
+// — fixed, cycled assignment (not random) so the same league keeps the same
+// colour across the radar's dashed arcs, the bar ticks, the legend and the PNG.
+export const BENCHMARK_COLORS = ['#f472b6', '#38bdf8', '#facc15', '#a78bfa', '#34d399', '#fb923c'];
+
+// Percentile of `val` within `arr` (raw values) via count(<=val)/n*100 — the
+// same convention every other client-computed (non-pipeline) percentile in
+// this app already uses for a live comparison pool, not pandas' rank(pct=True)
+// but close enough for a reference line.
+function pctOfRaw(arr, val) {
+  if (!arr || !arr.length || val == null) return null;
+  return Math.round(arr.filter(v => v <= val).length / arr.length * 100);
+}
+
+// Builds benchmark overlay rows for radarRowsSvg's `benchmarks` opt / PctBar's
+// `benchmarks` prop. `metricKeys` is the PHYSICAL_METRICS-style key list
+// (underscored, e.g. 'Sprints_p90') in the SAME ORDER as the caller's own
+// rows/radar — a caller that drops a metric (manual entry has no High
+// intensity distance) must pass its own filtered list. `poolRaw` is
+// {metricKey: [rawValue, ...]} for the CURRENT comparison pool (own league or
+// whatever's active) — benchmark lines rank against that same pool, per the
+// feature's own spec ("where that league's average sits within the current
+// comparison pool"). `getAvg(league, metricKey)` resolves a benchmark
+// league's own raw average for one metric — physical.json's leagueAverages
+// for PlayerCard/manual entry, or computed straight from the uploaded CSV for
+// Custom Scatter's own breakdown panel (two different data sources, one
+// shared ranking/drawing path).
+export function buildBenchmarkOverlays(benchmarkLeagues, metricKeys, poolRaw, getAvg) {
+  if (!benchmarkLeagues || !benchmarkLeagues.size || !getAvg) return [];
+  return [...benchmarkLeagues].sort().map((league, i) => {
+    const color = BENCHMARK_COLORS[i % BENCHMARK_COLORS.length];
+    const values = metricKeys.map(key => pctOfRaw(poolRaw[key], getAvg(league, key)));
+    return { league, color, values };
+  }).filter(bm => bm.values.some(v => v != null));
+}
+
+// `getAvg` for PlayerCard's/manual entry's physical.json-backed data —
+// leagueAverages keys each metric by its ORIGINAL name (spaces, e.g.
+// "Sprints p90"), not the JSON record's underscored field, converted here.
+export function physicalLeagueAvgFn(physicalData, season) {
+  return (league, key) => {
+    // build_physical.py's leagueAverages is keyed by Sofascore's own "Wyscout
+    // league" field, which (unlike the players master / roster .sh[].l
+    // convention everything else here uses) carries NO trailing period
+    // ("England 1", not "England 1.") — stripped here, the one place a
+    // benchmark league name crosses from one convention to the other.
+    const normLeague = league.replace(/\.$/, '');
+    const avg = physicalData && physicalData.leagueAverages && physicalData.leagueAverages[`${normLeague}|${season}`];
+    return avg ? avg[key.replace(/_/g, ' ')] : null;
+  };
 }

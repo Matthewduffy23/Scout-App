@@ -1548,12 +1548,14 @@ export function buildQuickCardElement(player, players, manual = {}, physicalData
       <!-- PHYSICAL panel (optional, only shown when Team Context is halved —
            same bottom-right tile Biography uses, mutually exclusive with it) -->
       <div style="position:absolute;top:${ROW2_TOP}px;left:${984 + STYLE_PANEL_W + PANEL_GAP_H}px;width:${CAREER_PANEL_W}px;height:${ROW2_PANEL_H}px;background:${PANEL_BG};border:1px solid ${PANEL_BORDER};border-radius:${PANEL_RADIUS}px;padding:${PANEL_PAD}px;box-sizing:border-box;overflow:hidden;box-shadow:${PANEL_SHADOW};">
-        <div style="display:flex;align-items:baseline;gap:10px;margin-bottom:6px;">
-          <span style="font-size:22px;font-weight:700;color:${ACCENT_PINK};">Physical</span>
-          ${qcPhysRecord.athleticGrade != null ? `<span style="font-size:15px;font-weight:800;color:${gradeColor(qcPhysRecord.athleticGrade)};">Grade ${qcPhysRecord.athleticGrade} · ${gradeWord(qcPhysRecord.athleticGrade)}</span>` : ''}
+        <div style="font-size:22px;font-weight:700;color:${ACCENT_PINK};margin-bottom:4px;">Physical</div>
+        <!-- Archetype name has no fixed length (up to "Recovery Defender") — never
+             truncated: its own full-width line, wraps instead of ellipsis. -->
+        <div style="font-size:14px;font-weight:600;color:#9aa3b8;line-height:1.3;margin-bottom:8px;">
+          ${qcPhysRecord.athleticGrade != null ? `<span style="font-weight:800;color:${gradeColor(qcPhysRecord.athleticGrade)};">Grade ${qcPhysRecord.athleticGrade}</span> · ` : ''}${qcPhysRecord.archetype || ''}
         </div>
-        <div style="position:relative;width:100%;height:${ROW2_PANEL_H - PANEL_PAD * 2 - 30}px;">
-          ${radarRowsSvg(CAREER_PANEL_W - PANEL_PAD * 2, ROW2_PANEL_H - PANEL_PAD * 2 - 30, qcPhysRows, { wrapLabels: true, radius: Math.min(ROW2_PANEL_H, CAREER_PANEL_W) / 2 - 60, labelGap: 8, fontSize: 12 })}
+        <div style="position:relative;width:100%;height:${ROW2_PANEL_H - PANEL_PAD * 2 - 48}px;">
+          ${radarRowsSvg(CAREER_PANEL_W - PANEL_PAD * 2, ROW2_PANEL_H - PANEL_PAD * 2 - 48, qcPhysRows, { wrapLabels: true, radius: Math.min(ROW2_PANEL_H, CAREER_PANEL_W) / 2 - 65, labelGap: 8, fontSize: 12 })}
         </div>
       </div>` : (manual.halfTeamContext && (manual.biography || manual.scoutStatus)) ? `
       <!-- BIOGRAPHY panel (optional, only shown when Team Context is halved) -->

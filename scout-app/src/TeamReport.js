@@ -1518,7 +1518,7 @@ export function layoutRadarLabels({ w, h, cx, cy, rot, labels, initialR, labelGa
 //   fontSize    - only read when wrapLabels is on: label font size (default 8.5).
 //   labelGap    - only read when wrapLabels is on: fixed px gap past R (default 14).
 export function radarRowsSvg(w, h, rows, opts = {}) {
-  const { showValues = false, wrapLabels = false, wrapChars = 12, radius = null, fontSize = 8.5, labelGap = 14 } = opts;
+  const { showValues = false, wrapLabels = false, wrapChars = 12, radius = null, fontSize = 8.5, labelGap = 14, benchmarks = [] } = opts;
   const N = rows.length;
 
   // Nine metrics in a taller tile means the labels go back on the ring like the
@@ -1560,6 +1560,23 @@ export function radarRowsSvg(w, h, rows, opts = {}) {
   let svg = '';
   rot.forEach(a => { svg += wedge(a, R, '#3a4152', null, 0); });
   rows.forEach(([, p], i) => { svg += wedge(rot[i], rScale(p), radarColor(p), '#ffffff', 1.3); });
+  // Benchmark overlay (physical graph's "league average" lines) — a short
+  // dashed arc per benchmark league, per metric slice, at that league's
+  // average's percentile radius within the CURRENT comparison pool (the
+  // values are pre-computed by the caller, same shape as `rows`: one entry
+  // per spoke, null where that benchmark has no reading). Drawn on top of
+  // the wedges so it reads as a reference mark, not another data layer.
+  benchmarks.forEach(bm => {
+    rows.forEach((_, i) => {
+      const val = bm.values[i];
+      if (val == null) return;
+      const r = rScale(val);
+      const a0 = rot[i] - barW / 2, a1 = rot[i] + barW / 2;
+      const [bx0, by0] = pt(a0, r), [bx1, by1] = pt(a1, r);
+      svg += `<path d="M ${bx0.toFixed(1)} ${by0.toFixed(1)} A ${r.toFixed(1)} ${r.toFixed(1)} 0 0 0 ${bx1.toFixed(1)} ${by1.toFixed(1)}"
+               fill="none" stroke="${bm.color}" stroke-width="2.6" stroke-dasharray="4 3" stroke-linecap="round"/>`;
+    });
+  });
   [25, 50, 75, 90].forEach(rp => {
     svg += `<circle cx="${cx}" cy="${cy}" r="${rScale(rp).toFixed(1)}" fill="none"
              stroke="#c9d2e0" stroke-opacity="${wrapLabels ? 0.22 : 0.4}" stroke-width="0.9" stroke-dasharray="2 3"/>`;

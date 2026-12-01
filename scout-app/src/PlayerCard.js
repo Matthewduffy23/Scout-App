@@ -35,7 +35,7 @@ import { Photo, Crest, useIsMobile, deliverPng, photoUrl } from './utils';
 import ScoutingCardModal from './ScoutingCardModal';
 import QuickCardModal from './QuickCard';
 import PlayerPagerModal from './PlayerPager';
-import { PHYSICAL_METRICS, physicalFor, gradeWord } from './physicalConfig';
+import { PHYSICAL_METRICS, physicalFor, physicalValue, physicalGrade, physicalArchetype, gradeWord, TOP5_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn } from './physicalConfig';
 import { radarColor } from './TeamReport';
 import { teamCrest, leagueLogo } from './cardAssets';
 // Same physical-card layout/labels/export Custom Scatter uses — one
@@ -999,7 +999,7 @@ function CareerTab({ player, players }) {
 }
 
 
-export default function PlayerCard({player,players,onClose,onOpenPlayer=null,rawMode:rawModeProp=false,styleScoreMode='career',seasonRankFor=null,rankMinMins=500,physicalData=null}) {
+export default function PlayerCard({player,players,onClose,onOpenPlayer=null,rawMode:rawModeProp=false,styleScoreMode='career',seasonRankFor=null,rankMinMins=500,physicalData=null,physPoolMode='own'}) {
   const isMobile=useIsMobile();
   // Duplicates build_players.py's SEASON_ORDER (backend source of truth) — keep in sync
   // each season transition, same as the lists in PlayerScoutingCard.js/QuickCard.js.
@@ -1040,6 +1040,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   const selSLeague=selSParts[1]||'';
   const [tab,setTab]=useState('profile');
   const [physCompareOpen,setPhysCompareOpen]=useState(false);
+  const [physBenchmarkOpen,setPhysBenchmarkOpen]=useState(false);
   const [grpTab,setGrpTab]=useState('A');
   const [rawModeLocal,setRawModeLocal]=useState(false);
   const [showScoutingCard,setShowScoutingCard]=useState(false);
@@ -1121,48 +1122,97 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   // deliberately NOT recomputed against this pool (that's the pipeline's own
   // position-weighted re-rank, not something to approximate client-side) —
   // only the metric percentiles (the bars/radar) respond to the comparison,
-  // and the section says so.
+  // and the section says so. `comparePreset` tracks which (if any) one-click
+  // preset produced the current compareLeagues, purely for the label/PNG
+  // text ("vs Top 5 Leagues" reads better than listing all 5) — the preset
+  // buttons and the multi-select both just write compareLeagues; a custom
+  // multi-select pick always sets this back to 'custom'.
   const [compareLeagues,setCompareLeagues]=useState(()=>new Set());
+  const [comparePreset,setComparePreset]=useState('own');
+  // Benchmark overlay leagues (item 4) — independent of compareLeagues: which
+  // comparison pool the player is shown against vs which other leagues' own
+  // averages get drawn as reference lines on top of it.
+  const [benchmarkLeagues,setBenchmarkLeagues]=useState(()=>new Set());
   // Own-league radar rows — physical.json's own precomputed percentiles,
   // same [label, pct] shape Custom Scatter's cards use (PHYSICAL_METRIC_LABEL
   // keyed by lowercased "metric name"; physical.json's keys are the same name
   // with spaces swapped for underscores, so the conversion back is exact).
+  // `keys` is the parallel underscored-key list (same filtering, same order)
+  // — benchmark overlays need it to read the right leagueAverages field per
+  // row without re-deriving it from the label.
+  // Grade/Archetype shown always reflect the Pool switch (Own league/All
+  // leagues, set in App.js's sidebar) — independent of a live league
+  // comparison (compareLeagues/physComparison), which only changes which
+  // bars/radar percentiles are shown, never the Grade/Archetype source.
+  const physGrade=React.useMemo(()=>physicalGrade(physRecord,physPoolMode),[physRecord,physPoolMode]);
+  const physArch=React.useMemo(()=>physicalArchetype(physRecord,physPoolMode),[physRecord,physPoolMode]);
   const physRadarRows=React.useMemo(()=>{
-    if(!physRecord) return [];
-    return PHYSICAL_METRICS.map(m=>{
+    if(!physRecord) return {rows:[],keys:[]};
+    const rows=[],keys=[];
+    for(const m of PHYSICAL_METRICS){
+      const v=physicalValue(physRecord,m.key,'pct',physPoolMode);
+      if(v==null) continue;
       const norm=m.key.replace(/_/g,' ').toLowerCase();
-      return [PHYSICAL_METRIC_LABEL[norm]||m.key,physRecord[m.key+'_pct']];
-    }).filter(([,v])=>v!=null);
-  },[physRecord]);
-  const physComparison=React.useMemo(()=>{
-    if(!physRecord) return null;
-    if(!compareLeagues.size){
-      return {rows:physRadarRows, label:player.league?`vs ${player.league}`:null, isLive:false};
+      rows.push([PHYSICAL_METRIC_LABEL[norm]||m.key,v]); keys.push(m.key);
     }
+    return {rows,keys};
+  },[physRecord,physPoolMode]);
+  // Raw-value pool for whatever's currently active (own league by default,
+  // else compareLeagues) — always built (not just when comparing) so benchmark
+  // lines below have something to rank a league average against even in the
+  // default own-league view.
+  const physPool=React.useMemo(()=>{
+    if(!physRecord||!player.roleKey) return null;
     const season=physRecord.season;
-    const poolRaw={};
-    for(const m of PHYSICAL_METRICS) poolRaw[m.key]=[];
+    const leagues=compareLeagues.size?compareLeagues:(player.league?new Set([player.league]):null);
+    if(!leagues) return null;
+    const raw={};
+    for(const m of PHYSICAL_METRICS) raw[m.key]=[];
     let n=0;
     for(const q of players||[]){
       if(q.roleKey!==player.roleKey) continue;
       const h=(q.sh||[]).find(x=>x.s===season);
-      if(!h||!compareLeagues.has(h.l)) continue;
+      if(!h||!leagues.has(h.l)) continue;
       const rec=physicalFor(physicalData,q.id,season);
       if(!rec) continue;
       n++;
-      for(const m of PHYSICAL_METRICS){ const v=rec[m.key]; if(v!=null) poolRaw[m.key].push(v); }
+      for(const m of PHYSICAL_METRICS){ const v=rec[m.key]; if(v!=null) raw[m.key].push(v); }
+    }
+    return {raw,n};
+  },[physRecord,compareLeagues,players,player.roleKey,player.league,physicalData]);
+  // "The graph/PNG says which pool is used" (item 5) — appended to whichever
+  // label physComparison ends up with, live or not, so it's never dropped on
+  // just one of the two surfaces.
+  const poolSuffix=physPoolMode==='all'?' · All-leagues pool':'';
+  const physComparison=React.useMemo(()=>{
+    if(!physRecord) return null;
+    if(!compareLeagues.size){
+      return {rows:physRadarRows.rows, keys:physRadarRows.keys, label:(player.league?`vs ${player.league}`:'')+poolSuffix||null, isLive:false};
     }
     const pctOf=(key,val)=>{
-      const arr=poolRaw[key];
+      const arr=physPool&&physPool.raw[key];
       if(!arr||!arr.length||val==null) return null;
       return Math.round(arr.filter(v=>v<=val).length/arr.length*100);
     };
-    const rows=PHYSICAL_METRICS.map(m=>{
+    const rows=[],keys=[];
+    for(const m of PHYSICAL_METRICS){
+      const pct=pctOf(m.key,physRecord[m.key]);
+      if(pct==null) continue;
       const norm=m.key.replace(/_/g,' ').toLowerCase();
-      return [PHYSICAL_METRIC_LABEL[norm]||m.key, pctOf(m.key,physRecord[m.key])];
-    }).filter(([,v])=>v!=null);
-    return {rows, label:`vs ${[...compareLeagues].sort().join(', ')} (n=${n})`, isLive:true};
-  },[physRecord,physRadarRows,compareLeagues,players,player.roleKey,player.league,physicalData]);
+      rows.push([PHYSICAL_METRIC_LABEL[norm]||m.key,pct]); keys.push(m.key);
+    }
+    const label=(comparePreset==='top5'?`vs Top 5 Leagues (n=${physPool?.n??0})`
+      :comparePreset==='all'?`vs All leagues (n=${physPool?.n??0})`
+      :`vs ${[...compareLeagues].sort().join(', ')} (n=${physPool?.n??0})`)+poolSuffix;
+    return {rows, keys, label, isLive:true};
+  },[physRecord,physRadarRows,compareLeagues,comparePreset,physPool,poolSuffix]);
+  // Benchmark overlay rows (item 4) — each selected benchmark league's own
+  // average, ranked within physPool (the CURRENT comparison pool, own league
+  // by default), in the exact row order physComparison.rows uses.
+  const physBenchmarks=React.useMemo(()=>{
+    if(!physRecord||!physPool||!physComparison) return [];
+    return buildBenchmarkOverlays(benchmarkLeagues,physComparison.keys,physPool.raw,physicalLeagueAvgFn(physicalData,physRecord.season));
+  },[physRecord,physPool,physComparison,benchmarkLeagues,physicalData]);
   const physHasPer90Note=React.useMemo(()=>
     PHYSICAL_METRICS.some(m=>!NO_PER90_NOTE.has(m.key.replace(/_/g,' ').toLowerCase())&&physRecord?.[m.key+'_pct']!=null),
   [physRecord]);
@@ -1180,12 +1230,12 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
       await exportPhysicalCard({
         label:player.name,team:player.team,league:player.league,season:physRecord.season,
         position:player.position||ROLE_KEY_LABELS[player.roleKey]||null,age:player.age,minutes:physRecord.minutes,
-        athleticGrade:physRecord.athleticGrade,archetypeName:physRecord.archetype,radarRows:physComparison.rows,
-        cohortLine:physComparison.label,hasPer90Note:physHasPer90Note,
+        athleticGrade:physGrade,archetypeName:physArch,radarRows:physComparison.rows,
+        cohortLine:physComparison.label,hasPer90Note:physHasPer90Note,benchmarks:physBenchmarks,
         headerPhotoUrl:physHeaderPhotoUrl,headerCrestUrl:physHeaderCrestUrl,headerLeagueLogoUrl:physHeaderLeagueLogoUrl,
       });
     }finally{ setPhysExportBusy(false); }
-  },[physRecord,physComparison,physHasPer90Note,physHeaderPhotoUrl,physHeaderCrestUrl,physHeaderLeagueLogoUrl,player]);
+  },[physRecord,physComparison,physBenchmarks,physGrade,physArch,physHasPer90Note,physHeaderPhotoUrl,physHeaderCrestUrl,physHeaderLeagueLogoUrl,player]);
   const strengths=sd.strengths||player.latestStrengths||[];
   const weaknesses=sd.weaknesses||player.latestWeaknesses||[];
   const styles=sd.styles||player.latestStyles||[];
@@ -1478,20 +1528,37 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
               <div style={{background:'#0d1624',border:'1px solid #1e2d45',borderRadius:9,padding:'12px 14px'}}>
                 <div style={{...SEC,marginBottom:8,display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:6}}>
                   <span>Physical · {physRecord.season}</span>
-                  <div style={{display:'flex',gap:6,alignItems:'center',position:'relative'}}>
-                    <button onClick={()=>setPhysCompareOpen(v=>!v)} style={{background:'transparent',border:'1px solid #1e2d45',color:compareLeagues.size?'#93c5fd':'#64748b',borderRadius:6,padding:'3px 8px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>Compare ▾</button>
+                  <div style={{display:'flex',gap:6,alignItems:'center',position:'relative',flexWrap:'wrap'}}>
+                    <button onClick={()=>{setCompareLeagues(new Set());setComparePreset('own');}} style={{background:'transparent',border:`1px solid ${comparePreset==='own'?'#3b7de8':'#1e2d45'}`,color:comparePreset==='own'?'#93c5fd':'#64748b',borderRadius:6,padding:'3px 8px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>Own league</button>
+                    <button onClick={()=>{const s=new Set(TOP5_LEAGUES.filter(l=>physCompareOptions.includes(l)));setCompareLeagues(s);setComparePreset('top5');}} style={{background:'transparent',border:`1px solid ${comparePreset==='top5'?'#3b7de8':'#1e2d45'}`,color:comparePreset==='top5'?'#93c5fd':'#64748b',borderRadius:6,padding:'3px 8px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>Top 5 Leagues</button>
+                    <button onClick={()=>{setCompareLeagues(new Set(physCompareOptions));setComparePreset('all');}} style={{background:'transparent',border:`1px solid ${comparePreset==='all'?'#3b7de8':'#1e2d45'}`,color:comparePreset==='all'?'#93c5fd':'#64748b',borderRadius:6,padding:'3px 8px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>All leagues</button>
+                    <button onClick={()=>setPhysCompareOpen(v=>!v)} style={{background:'transparent',border:`1px solid ${comparePreset==='custom'?'#3b7de8':'#1e2d45'}`,color:comparePreset==='custom'?'#93c5fd':'#64748b',borderRadius:6,padding:'3px 8px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>Custom ▾</button>
+                    <button onClick={()=>setPhysBenchmarkOpen(v=>!v)} style={{background:'transparent',border:`1px solid ${benchmarkLeagues.size?'#f472b6':'#1e2d45'}`,color:benchmarkLeagues.size?'#f9a8d4':'#64748b',borderRadius:6,padding:'3px 8px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>Benchmark ▾</button>
                     <button onClick={exportPhysicalPng} disabled={physExportBusy} style={{background:'#0e2040',border:'1px solid #3b7de8',color:'#93c5fd',borderRadius:6,padding:'3px 9px',fontSize:10,fontWeight:700,cursor:'pointer',opacity:physExportBusy?0.6:1,whiteSpace:'nowrap'}}>{physExportBusy?'Exporting…':'⬇ PNG'}</button>
                     {physCompareOpen&&(
                       <div style={{position:'absolute',right:0,top:26,background:'#0d1220',border:'1px solid #1e2d45',borderRadius:8,padding:8,zIndex:30,minWidth:170,maxHeight:220,overflowY:'auto',boxShadow:'0 4px 20px rgba(0,0,0,.5)'}}>
                         <div style={{fontSize:9,color:'#94a3b8',fontWeight:700,letterSpacing:'0.08em',textTransform:'uppercase',marginBottom:6}}>Compare vs league(s)</div>
-                        <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',marginBottom:4,fontSize:11,color:!compareLeagues.size?'#93c5fd':'#94a3b8'}} onClick={()=>setCompareLeagues(new Set())}>
-                          <div style={{width:11,height:11,borderRadius:2,border:`1px solid ${!compareLeagues.size?'#3b7de8':'#475569'}`,background:!compareLeagues.size?'#3b7de8':'transparent',flexShrink:0}}/>
-                          Own league ({player.league})
-                        </label>
                         {physCompareOptions.map(lg=>(
                           <label key={lg} style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',marginBottom:3,fontSize:11,color:compareLeagues.has(lg)?'#93c5fd':'#94a3b8'}}
-                            onClick={()=>setCompareLeagues(s=>{const n=new Set(s);n.has(lg)?n.delete(lg):n.add(lg);return n;})}>
+                            onClick={()=>{setCompareLeagues(s=>{const n=new Set(s);n.has(lg)?n.delete(lg):n.add(lg);return n;});setComparePreset('custom');}}>
                             <div style={{width:11,height:11,borderRadius:2,border:`1px solid ${compareLeagues.has(lg)?'#3b7de8':'#475569'}`,background:compareLeagues.has(lg)?'#3b7de8':'transparent',flexShrink:0}}/>
+                            <span style={{whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{lg}</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                    {physBenchmarkOpen&&(
+                      <div style={{position:'absolute',right:0,top:26,background:'#0d1220',border:'1px solid #1e2d45',borderRadius:8,padding:8,zIndex:30,minWidth:170,maxHeight:220,overflowY:'auto',boxShadow:'0 4px 20px rgba(0,0,0,.5)'}}>
+                        <div style={{fontSize:9,color:'#94a3b8',fontWeight:700,letterSpacing:'0.08em',textTransform:'uppercase',marginBottom:6}}>Benchmark league average(s)</div>
+                        <div style={{display:'flex',gap:4,marginBottom:6,flexWrap:'wrap'}}>
+                          {[['None',()=>new Set()],['Top 5',()=>new Set(TOP5_LEAGUES.filter(l=>physCompareOptions.includes(l)))],['All',()=>new Set(physCompareOptions)]].map(([lbl,fn])=>(
+                            <button key={lbl} onClick={()=>setBenchmarkLeagues(fn())} style={{background:'transparent',border:'1px solid #1e2d45',color:'#94a3b8',borderRadius:5,padding:'2px 7px',fontSize:9.5,fontWeight:600,cursor:'pointer'}}>{lbl}</button>
+                          ))}
+                        </div>
+                        {physCompareOptions.map(lg=>(
+                          <label key={lg} style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer',marginBottom:3,fontSize:11,color:benchmarkLeagues.has(lg)?'#f9a8d4':'#94a3b8'}}
+                            onClick={()=>setBenchmarkLeagues(s=>{const n=new Set(s);n.has(lg)?n.delete(lg):n.add(lg);return n;})}>
+                            <div style={{width:11,height:11,borderRadius:2,border:`1px solid ${benchmarkLeagues.has(lg)?'#f472b6':'#475569'}`,background:benchmarkLeagues.has(lg)?'#f472b6':'transparent',flexShrink:0}}/>
                             <span style={{whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{lg}</span>
                           </label>
                         ))}
@@ -1500,21 +1567,30 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                   </div>
                 </div>
                 <div style={{display:'flex',gap:12,alignItems:'center',marginBottom:6,flexWrap:'wrap'}}>
-                  <div style={{width:72,flexShrink:0,boxSizing:'border-box',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:1,textAlign:'center',padding:'7px 4px',borderRadius:10,border:`1px solid ${physRecord.athleticGrade!=null?radarColor(physRecord.athleticGrade):'#1e2d45'}`,background:'rgba(255,255,255,0.03)'}}>
+                  <div style={{width:72,flexShrink:0,boxSizing:'border-box',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:1,textAlign:'center',padding:'7px 4px',borderRadius:10,border:`1px solid ${physGrade!=null?radarColor(physGrade):'#1e2d45'}`,background:'rgba(255,255,255,0.03)'}}>
                     <div style={{fontSize:8,fontWeight:700,letterSpacing:'0.06em',textTransform:'uppercase',color:'#94a3b8'}}>Grade</div>
-                    <div style={{fontSize:22,fontWeight:900,lineHeight:1,color:physRecord.athleticGrade!=null?radarColor(physRecord.athleticGrade):'#475569'}}>{physRecord.athleticGrade??'—'}</div>
-                    {physRecord.athleticGrade!=null&&<div style={{fontSize:8,fontWeight:700,color:radarColor(physRecord.athleticGrade)}}>{gradeWord(physRecord.athleticGrade)}</div>}
+                    <div style={{fontSize:22,fontWeight:900,lineHeight:1,color:physGrade!=null?radarColor(physGrade):'#475569'}}>{physGrade??'—'}</div>
+                    {physGrade!=null&&<div style={{fontSize:8,fontWeight:700,color:radarColor(physGrade)}}>{gradeWord(physGrade)}</div>}
                   </div>
                   <div style={{flex:1,minWidth:120}}>
                     <div style={{fontSize:8,fontWeight:700,letterSpacing:'0.06em',textTransform:'uppercase',color:'#64748b',marginBottom:2}}>Running archetype</div>
-                    <div style={{fontSize:14,fontWeight:800,color:'#e2e8f4',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{physRecord.archetype}</div>
+                    <div style={{fontSize:14,fontWeight:800,color:'#e2e8f4',lineHeight:1.2}}>{physArch}</div>
                     <div style={{fontSize:9,color:'#64748b',marginTop:1}}>{physRecord.minutes} minutes</div>
                   </div>
                 </div>
                 <div style={{fontSize:9,color:physComparison.isLive?'#60a5fa':'#475569',marginBottom:6}}>{physComparison.label}</div>
                 <div style={{display:'flex',flexDirection:'column',gap:3}}>
-                  {physComparison.rows.map(([label,pct])=><PctBar key={label} label={label} pct={pct}/>)}
+                  {physComparison.rows.map(([label,pct],i)=><PctBar key={label} label={label} pct={pct} benchmarks={physBenchmarks.map(bm=>({color:bm.color,pct:bm.values[i]}))}/>)}
                 </div>
+                {physBenchmarks.length>0&&(
+                  <div style={{display:'flex',gap:10,flexWrap:'wrap',marginTop:6}}>
+                    {physBenchmarks.map(bm=>(
+                      <div key={bm.league} style={{display:'flex',alignItems:'center',gap:4,fontSize:9,color:'#94a3b8'}}>
+                        <div style={{width:14,height:2,background:bm.color}}/>{bm.league} avg
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {physHasPer90Note&&<div style={{marginTop:4,fontSize:8.5,color:'#475569'}}>Per 90 minutes, except Top speed and High intensity %</div>}
                 <div style={{marginTop:6,fontSize:9,color:'#334155'}}>Physical data: Sofascore. Grade/Archetype always vs own position + league + season.</div>
               </div>
