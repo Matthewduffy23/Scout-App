@@ -8,10 +8,10 @@ import { scoreBandColor, scoreLabel, divColor, scoreToStars } from './constants'
 import { useIsMobile } from './utils';
 import { buildTeamSeasonMetrics, teamSeasonMetricsFor, signed } from './teamSeasonMetrics';
 import TeamSimilarCalc from './TeamSimilarCalc';
-import { PHYSICAL_METRICS, gradeWord } from './physicalConfig';
-import { PHYSICAL_METRIC_LABEL, PctBar } from './CustomScatter';
-import { radarColor } from './TeamReport';
-import { teamPhysicalKey } from './teamPhysical';
+import { PHYSICAL_METRICS, gradeWord, TOP5_LEAGUES, buildBenchmarkOverlays } from './physicalConfig';
+import { PHYSICAL_METRIC_LABEL, PctBar, exportPhysicalCard } from './CustomScatter';
+import { radarColor, radarRowsSvg } from './TeamReport';
+import { teamPhysicalKey, teamPhysicalStyleLabel, buildTeamPhysPool, teamLeagueAvgFn } from './teamPhysical';
 
 function Stars({ score, size = 14 }) {
   const stars = scoreToStars(score);
@@ -47,6 +47,18 @@ function Stars({ score, size = 14 }) {
 }
 
 const CREST_BASE = 'https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/crests/';
+
+// Physical section's small compare/benchmark controls (item 2) — same visual
+// language PlayerCard.js's own physical section uses, pulled into named
+// helpers here since TeamCard repeats them 2x (compare + benchmark buttons).
+const physBtn = (active, activeBorder = '#3b7de8', activeColor = '#93c5fd') => ({
+  background: 'transparent', border: `1px solid ${active ? activeBorder : '#1e2d45'}`, color: active ? activeColor : '#64748b',
+  borderRadius: 6, padding: '3px 8px', fontSize: 9.5, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap',
+});
+const physDropdown = { position: 'absolute', right: 0, top: 26, background: '#0d1220', border: '1px solid #1e2d45', borderRadius: 8, padding: 8, zIndex: 30, minWidth: 170, maxHeight: 220, overflowY: 'auto', boxShadow: '0 4px 20px rgba(0,0,0,.5)' };
+const physDropdownTitle = { fontSize: 9, color: '#94a3b8', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 6 };
+const physCheckRow = active => ({ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', marginBottom: 3, fontSize: 11, color: active ? '#93c5fd' : '#94a3b8' });
+const physCheckbox = active => ({ width: 11, height: 11, borderRadius: 2, border: `1px solid ${active ? '#3b7de8' : '#475569'}`, background: active ? '#3b7de8' : 'transparent', flexShrink: 0 });
 
 // Distinct color per style archetype (team_hq's one-pager classification), so the
 // label pill isn't uniformly blue everywhere — same map duplicated in TeamIndex.js.
@@ -200,6 +212,70 @@ export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onO
       return [PHYSICAL_METRIC_LABEL[norm] || m.key, pct];
     }).filter(Boolean);
   }, [teamPhys, teamPhysRank]);
+  const teamStyleLabel = useMemo(() => teamPhysicalStyleLabel(teamPhysRank), [teamPhysRank]);
+
+  // Compare vs other league(s) / benchmark lines (item 2, league-style-v1
+  // round 3) — same pattern as PlayerCard.js's physPool/physComparison/
+  // benchmarks, just built from teamPhysicalAverages instead of a player
+  // pool. Grade/style label stay the pipeline's Own/All-leagues figures
+  // (teamPhysRank, toggled via teamPhysPoolMode above) — only the radar
+  // rows/benchmarks respond to a custom compare, same split PlayerCard uses.
+  const [teamComparePreset, setTeamComparePreset] = useState('own');
+  const [teamCompareLeagues, setTeamCompareLeagues] = useState(() => new Set());
+  const [teamCompareOpen, setTeamCompareOpen] = useState(false);
+  const [teamBenchmarkLeagues, setTeamBenchmarkLeagues] = useState(() => new Set());
+  const [teamBenchmarkOpen, setTeamBenchmarkOpen] = useState(false);
+  const [teamPhysExportBusy, setTeamPhysExportBusy] = useState(false);
+
+  const titleLeague = l => l.replace(/\b\w+/g, w => ['usa', 'uae'].includes(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)) + '.';
+  const physCompareOptions = useMemo(() => {
+    if (!teamPhysicalAverages) return [];
+    const bracket = String(activeTeam.season || '').slice(0, 4);
+    const set = new Set();
+    for (const rec of teamPhysicalAverages.values()) if (String(rec.season).slice(0, 4) === bracket) set.add(rec.league);
+    return [...set].sort().map(titleLeague);
+  }, [teamPhysicalAverages, activeTeam.season]);
+
+  const teamPhysComparison = useMemo(() => {
+    if (!teamPhys) return null;
+    if (!teamCompareLeagues.size) {
+      return { rows: teamPhysRows, label: `vs ${teamPhysPoolMode === 'all' ? 'all teams this season' : activeTeam.league}`, isLive: false };
+    }
+    const pool = buildTeamPhysPool(teamPhysicalAverages, teamCompareLeagues, activeTeam.season);
+    const pctOf = (key, val) => { const arr = pool && pool.raw[key]; if (!arr || !arr.length || val == null) return null; return Math.round(arr.filter(v => v <= val).length / arr.length * 100); };
+    const rows = PHYSICAL_METRICS.map(m => {
+      const pct = pctOf(m.key, teamPhys.metrics[m.key]);
+      if (pct == null) return null;
+      const norm = m.key.replace(/_/g, ' ').toLowerCase();
+      return [PHYSICAL_METRIC_LABEL[norm] || m.key, pct];
+    }).filter(Boolean);
+    const label = teamComparePreset === 'top5' ? `vs Top 5 Leagues (n=${pool?.n ?? 0})`
+      : teamComparePreset === 'all' ? `vs All leagues (n=${pool?.n ?? 0})`
+      : `vs ${[...teamCompareLeagues].sort().join(', ')} (n=${pool?.n ?? 0})`;
+    return { rows, label, isLive: true };
+  }, [teamPhys, teamPhysRows, teamCompareLeagues, teamComparePreset, teamPhysicalAverages, activeTeam.season, activeTeam.league, teamPhysPoolMode]);
+
+  const teamBenchPool = useMemo(() => {
+    if (teamCompareLeagues.size) return buildTeamPhysPool(teamPhysicalAverages, teamCompareLeagues, activeTeam.season);
+    return buildTeamPhysPool(teamPhysicalAverages, teamPhysPoolMode === 'all' ? null : new Set([activeTeam.league]), activeTeam.season);
+  }, [teamPhysicalAverages, teamCompareLeagues, teamPhysPoolMode, activeTeam.season, activeTeam.league]);
+  const teamBenchmarks = useMemo(() => {
+    if (!teamBenchPool) return [];
+    return buildBenchmarkOverlays(teamBenchmarkLeagues, PHYSICAL_METRICS.map(m => m.key), teamBenchPool.raw, teamLeagueAvgFn(teamPhysicalAverages, activeTeam.season));
+  }, [teamBenchPool, teamBenchmarkLeagues, teamPhysicalAverages, activeTeam.season]);
+
+  const exportTeamPhysicalPng = async () => {
+    if (!teamPhysComparison) return;
+    setTeamPhysExportBusy(true);
+    try {
+      await exportPhysicalCard({
+        label: activeTeam.team, team: activeTeam.team, league: activeTeam.league, season: activeTeam.season,
+        athleticGrade: teamPhysGrade, archetypeName: teamStyleLabel,
+        radarRows: teamPhysComparison.rows, cohortLine: teamPhysComparison.label, hasPer90Note: true,
+        benchmarks: teamBenchmarks, headerCrestUrl: activeTeam.crest, filenamePrefix: 'team_physical',
+      });
+    } finally { setTeamPhysExportBusy(false); }
+  };
 
   const record = activeTeam.wins != null ? `${activeTeam.wins}W ${activeTeam.draws}D ${activeTeam.losses}L` : null;
   const [grpTab, setGrpTab] = useState('Attack');
@@ -374,23 +450,70 @@ export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onO
               (350+ mins each) in physical.json, same bar style as the player
               profile's physical section. Grade/metrics are this TEAM's own
               composite, vs other teams in the same league+season. */}
-          {teamPhys && (
+          {teamPhys && teamPhysComparison && (
             <div style={{ background: '#0d1624', border: '1px solid #1e2d45', borderRadius: 9, padding: '12px 14px' }}>
-              <div style={{ fontSize: 9, fontWeight: 700, color: '#c8d4e8', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 10 }}>
-                Physical — {activeTeam.season} · vs {teamPhysPoolMode === 'all' ? 'all leagues' : activeTeam.league}
-              </div>
-              <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 10 }}>
-                <div style={{ width: 72, flexShrink: 0, boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1, textAlign: 'center', padding: '7px 4px', borderRadius: 10, border: `1px solid ${teamPhysGrade != null ? radarColor(teamPhysGrade) : '#1e2d45'}`, background: 'rgba(255,255,255,0.03)' }}>
-                  <div style={{ fontSize: 8, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#94a3b8' }}>Grade</div>
-                  <div style={{ fontSize: 22, fontWeight: 900, lineHeight: 1, color: teamPhysGrade != null ? radarColor(teamPhysGrade) : '#475569' }}>{teamPhysGrade != null ? teamPhysGrade : '—'}</div>
-                  {teamPhysGrade != null && <div style={{ fontSize: 8, fontWeight: 700, color: radarColor(teamPhysGrade) }}>{gradeWord(teamPhysGrade)}</div>}
+              <div style={{ fontSize: 9, fontWeight: 700, color: '#c8d4e8', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                <span>Physical — {activeTeam.season}</span>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', position: 'relative', flexWrap: 'wrap' }}>
+                  <button onClick={() => { setTeamCompareLeagues(new Set()); setTeamComparePreset('own'); }} style={physBtn(teamComparePreset === 'own')}>Own league</button>
+                  <button onClick={() => { const s = new Set(TOP5_LEAGUES.filter(l => physCompareOptions.includes(l))); setTeamCompareLeagues(s); setTeamComparePreset('top5'); }} style={physBtn(teamComparePreset === 'top5')}>Top 5 Leagues</button>
+                  <button onClick={() => { setTeamCompareLeagues(new Set(physCompareOptions)); setTeamComparePreset('all'); }} style={physBtn(teamComparePreset === 'all')}>All leagues</button>
+                  <button onClick={() => setTeamCompareOpen(v => !v)} style={physBtn(teamComparePreset === 'custom')}>Custom ▾</button>
+                  <button onClick={() => setTeamBenchmarkOpen(v => !v)} style={physBtn(teamBenchmarkLeagues.size > 0, '#f472b6', '#f9a8d4')}>Benchmark ▾</button>
+                  <button onClick={exportTeamPhysicalPng} disabled={teamPhysExportBusy} style={{ background: '#0e2040', border: '1px solid #3b7de8', color: '#93c5fd', borderRadius: 6, padding: '3px 9px', fontSize: 10, fontWeight: 700, cursor: 'pointer', opacity: teamPhysExportBusy ? 0.6 : 1, whiteSpace: 'nowrap' }}>{teamPhysExportBusy ? 'Exporting…' : '⬇ PNG'}</button>
+                  {teamCompareOpen && (
+                    <div style={physDropdown}>
+                      <div style={physDropdownTitle}>Compare vs league(s)</div>
+                      {physCompareOptions.map(lg => (
+                        <label key={lg} style={physCheckRow(teamCompareLeagues.has(lg))}
+                          onClick={() => { setTeamCompareLeagues(s => { const n = new Set(s); n.has(lg) ? n.delete(lg) : n.add(lg); return n; }); setTeamComparePreset('custom'); }}>
+                          <div style={physCheckbox(teamCompareLeagues.has(lg))} /><span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{lg}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  {teamBenchmarkOpen && (
+                    <div style={physDropdown}>
+                      <div style={physDropdownTitle}>Benchmark league average(s)</div>
+                      <div style={{ display: 'flex', gap: 4, marginBottom: 6, flexWrap: 'wrap' }}>
+                        {[['None', () => new Set()], ['Top 5', () => new Set(TOP5_LEAGUES.filter(l => physCompareOptions.includes(l)))], ['All', () => new Set(physCompareOptions)]].map(([lbl, fn]) => (
+                          <button key={lbl} onClick={() => setTeamBenchmarkLeagues(fn())} style={{ background: 'transparent', border: '1px solid #1e2d45', color: '#94a3b8', borderRadius: 5, padding: '2px 7px', fontSize: 9.5, fontWeight: 600, cursor: 'pointer' }}>{lbl}</button>
+                        ))}
+                      </div>
+                      {physCompareOptions.map(lg => (
+                        <label key={lg} style={{ ...physCheckRow(teamBenchmarkLeagues.has(lg)), color: teamBenchmarkLeagues.has(lg) ? '#f9a8d4' : '#94a3b8' }}
+                          onClick={() => setTeamBenchmarkLeagues(s => { const n = new Set(s); n.has(lg) ? n.delete(lg) : n.add(lg); return n; })}>
+                          <div style={{ ...physCheckbox(teamBenchmarkLeagues.has(lg)), border: `1px solid ${teamBenchmarkLeagues.has(lg) ? '#f472b6' : '#475569'}`, background: teamBenchmarkLeagues.has(lg) ? '#f472b6' : 'transparent' }} /><span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{lg}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                <div style={{ fontSize: 10, color: '#64748b' }}>{teamPhys.players} outfield player{teamPhys.players === 1 ? '' : 's'} (350+ mins each) averaged into this team-season.</div>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                {teamPhysRows.map(([label, pct]) => <PctBar key={label} label={label} pct={pct} />)}
+              <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+                <div style={{ width: 90, flexShrink: 0, boxSizing: 'border-box', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1, textAlign: 'center', padding: '8px 4px', borderRadius: 10, border: `1px solid ${teamPhysGrade != null ? radarColor(teamPhysGrade) : '#1e2d45'}`, background: 'rgba(255,255,255,0.03)' }}>
+                  <div style={{ fontSize: 8, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#94a3b8' }}>Grade</div>
+                  <div style={{ fontSize: 26, fontWeight: 900, lineHeight: 1, color: teamPhysGrade != null ? radarColor(teamPhysGrade) : '#475569' }}>{teamPhysGrade != null ? teamPhysGrade : '—'}</div>
+                  {teamPhysGrade != null && <div style={{ fontSize: 8, fontWeight: 700, color: radarColor(teamPhysGrade) }}>{gradeWord(teamPhysGrade)}</div>}
+                  {teamStyleLabel && <div style={{ fontSize: 9, fontWeight: 700, color: '#93c5fd', marginTop: 3 }}>{teamStyleLabel}</div>}
+                </div>
+                <div style={{ flex: 1, minWidth: 220, position: 'relative', width: 280, height: 280 }}>
+                  <svg viewBox="0 0 280 280" width="100%" height="100%"
+                    dangerouslySetInnerHTML={{ __html: radarRowsSvg(280, 280, teamPhysComparison.rows, { wrapLabels: true, radius: 90, labelGap: 10, fontSize: 9, benchmarks: teamBenchmarks }) }} />
+                </div>
               </div>
-              <div style={{ marginTop: 6, fontSize: 9, color: '#334155' }}>Physical data: Sofascore. Minutes-weighted, vs {teamPhysPoolMode === 'all' ? 'all teams this season' : 'other teams in the same league + season'}.</div>
+              <div style={{ fontSize: 9, color: teamPhysComparison.isLive ? '#60a5fa' : '#475569', margin: '6px 0' }}>{teamPhysComparison.label}</div>
+              {teamBenchmarks.length > 0 && (
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
+                  {teamBenchmarks.map(bm => (
+                    <div key={bm.league} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 9, color: '#94a3b8' }}>
+                      <div style={{ width: 14, height: 2, background: bm.color }} />{bm.league} avg
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div style={{ fontSize: 10, color: '#64748b' }}>{teamPhys.players} outfield player{teamPhys.players === 1 ? '' : 's'} (350+ mins each) averaged into this team-season.</div>
+              <div style={{ marginTop: 6, fontSize: 9, color: '#334155' }}>Physical data: Sofascore. Per 90 minutes, except Top speed and High intensity %.</div>
             </div>
           )}
 

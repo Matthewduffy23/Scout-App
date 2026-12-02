@@ -3,7 +3,7 @@ import Papa from 'papaparse';
 import { ScatterView, percentilePool } from './ScatterChart';
 import { TEAM_FOTMOB_MAP, CREST_BASE, teamCrest, leagueLogo } from './cardAssets';
 import { matchTeamName, readBadgeFixes, writeBadgeFixes, fixKey, foldName } from './teamNameMatch';
-import { leagueToBand, leagueToRegion, PRESET_LEAGUES } from './constants';
+import { leagueToBand, leagueToRegion, PRESET_LEAGUES, LEAGUE_STRENGTHS, ALL_LEAGUES } from './constants';
 import { radarRowsSvg, radarColor, preloadImages } from './TeamReport';
 import { ensureMontserratEmbedded, MONTSERRAT_EMBED_CSS } from './CoachCard';
 import { esc } from './TeamSimilarCalc';
@@ -271,6 +271,14 @@ const customId = p => p.__id;
 const customName = p => p.__label;
 const customSub = () => '';
 const customTip = () => [];
+const customLeague = p => p.__league;
+// Same league-name normalization TeamIndex.js's own toDotLeague() uses (not
+// imported — TeamIndex.js doesn't import CustomScatter.js, but kept local
+// and consistent for the same reason TeamScatter.js duplicates it).
+const normLg = l => String(l || '').trim().replace(/\.$/, '').toLowerCase();
+const NORM_TO_DOT = {};
+for (const l of ALL_LEAGUES) NORM_TO_DOT[normLg(l)] = l;
+const customStrength = p => (p.__league ? LEAGUE_STRENGTHS[NORM_TO_DOT[normLg(p.__league)] || p.__league] : null);
 
 // Searchable multi-select dropdown for the League/Team filters — no existing
 // component in the app does a generic multi-pick list, so this is new, but kept
@@ -1357,6 +1365,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
         <div style={{ flex:1, minWidth:0 }}>
           <ScatterView
             items={filteredItems} idOf={customId} nameOf={customName} subOf={customSub} tooltipLines={customTip}
+            leagueOf={customLeague} strengthOf={customStrength} labelStorageKey="customscatter"
             buildFields={buildFields} defaultX={defaultX} defaultY={defaultY} metricLabel="Value"
             colorModes={[]} colorOf={noColorOf} legendBase={noLegend}
             scoreQuad={null} targetTiers={null} groups={[]} noun={badgeMatches && badgeMatches.looksLikeTeams ? 'team' : 'player'}

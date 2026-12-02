@@ -1,9 +1,17 @@
 import React, { useMemo, useCallback, useRef, useState } from 'react';
 import { ScatterView } from './ScatterChart';
-import { TEAM_SCORE_STEPS, TEAM_SCORE_LOW, teamScoreColor } from './constants';
+import { TEAM_SCORE_STEPS, TEAM_SCORE_LOW, teamScoreColor, LEAGUE_STRENGTHS, ALL_LEAGUES } from './constants';
 import { teamCrest } from './cardAssets';
 import { buildTeamSeasonMetrics, teamSeasonMetricsFor } from './teamSeasonMetrics';
 import { teamPhysicalKey, teamPhysicalStyleLabel } from './teamPhysical';
+
+// Same league-name normalization TeamIndex.js's own toDotLeague() uses
+// (not imported from there — importing TeamIndex.js here would be
+// circular, since TeamIndex.js renders TeamScatter).
+const normLg = l => String(l || '').trim().replace(/\.$/, '').toLowerCase();
+const NORM_TO_DOT = {};
+for (const l of ALL_LEAGUES) NORM_TO_DOT[normLg(l)] = l;
+const toDotLeague = l => NORM_TO_DOT[normLg(l)] || l;
 
 // Team Index scatter chart: the shared ScatterView (same engine as the player
 // chart) with team axes, colours, tooltip and group conditions. Results are per
@@ -146,6 +154,7 @@ export default function TeamScatter({ teams, allTeams = [], getDisplayScore, sco
       </div>
       <div style={{ flex: 1, minHeight: 0 }}>
         <ScatterView items={teams} idOf={teamId} nameOf={teamName} subOf={teamSub} tooltipLines={teamTip} leagueOf={teamLeague}
+          strengthOf={t => LEAGUE_STRENGTHS[toDotLeague(t.league)]} labelStorageKey="teams"
           buildFields={buildFields} defaultX="xppm" defaultY="ppm" metricLabel="Raw value"
           colorModes={colorModes} colorOf={colorOf} legendBase={legendBase} scoreQuad={null} targetTiers={null}
           groups={TEAM_GROUPS} noun="team" openLabel="Open team card" onSelect={onSelect} onClose={onClose} contextLabel={contextLabel}

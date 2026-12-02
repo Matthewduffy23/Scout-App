@@ -1119,7 +1119,12 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
     for(const q of players||[]){
       if(q.roleKey!==player.roleKey) continue;
       const h=(q.sh||[]).find(x=>seasonBracket(x.s)===targetBracket);
-      if(h&&h.l&&physicalFor(physicalData,q.id,h.s)) set.add(h.l);
+      // athleticGrade==null means a thin league-season (< the own-league
+      // player-pool floor, build_physical.py) — excluded from compare/
+      // benchmark lists even though the player still has a physical record
+      // for the all-leagues pool.
+      const rec=h&&h.l?physicalFor(physicalData,q.id,h.s):null;
+      if(rec&&rec.athleticGrade!=null) set.add(h.l);
     }
     return [...set].sort();
   },[players,player.roleKey,physRecord,physicalData]);

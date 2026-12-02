@@ -25,6 +25,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ScatterView, HL_MAX } from './ScatterChart';
 import { teamPhysicalKey } from './teamPhysical';
+import { leagueToBand, leagueToRegion } from './constants';
+import { leagueLogo, leagueFlag } from './cardAssets';
+
+// Same bare/lowercase league-name normalization every other cross-reference
+// on this page already uses (teamPhysical.js's normLeague) — matches a team
+// roster row's `.league` (any casing/period convention) to league_styles.
+// json's own bare keys.
+const normLeagueName = l => String(l || '').trim().replace(/\.$/, '').toLowerCase();
 
 const levelColor = (level) => {
   if (level == null) return '#64748b';
@@ -79,7 +87,7 @@ function bandsFromCutoffs(cutoffs) {
   };
 }
 
-export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, teamPhysicalRanks = null, includedLeagues = null }) {
+export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, teamPhysicalRanks = null, includedLeagues = null, teams = [] }) {
   const [data, setData] = useState(null);
   const [view, setView] = useState('nextmove'); // 'nextmove' | 'scatter'
   const [nmView, setNmView] = useState('chart'); // 'chart' | 'table' — Next Move only
@@ -90,6 +98,11 @@ export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, 
   const [selected, setSelected] = useState(null); // League Scatter's side panel
   const [includePhysicalInSimilar, setIncludePhysicalInSimilar] = useState(false); // side panel's own toggle
   const [tableSort, setTableSort] = useState({ col: 'dist', asc: true });
+  // Auto-highlight (item 3b, 2026-12-02): off by default — the pivot alone is
+  // always highlighted once picked (item 3a), the "most similar" extras only
+  // join in when this is switched on.
+  const [autoHL, setAutoHL] = useState(false);
+  const [autoHLCount, setAutoHLCount] = useState(5); // 3 | 5 | 10
 
   useEffect(() => {
     fetch('/league_styles.json').then(r => r.ok ? r.json() : null).then(setData).catch(() => setData(null));
@@ -102,8 +115,8 @@ export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, 
   // from before this prop existed.
   const inScope = lg => !includedLeagues || includedLeagues.has(lg);
   const leagueNames = useMemo(() => data ? Object.keys(data.leagues).filter(inScope).sort() : [], [data, includedLeagues]);
-  useEffect(() => { if (!pivot && leagueNames.includes('England 1')) setPivot('England 1'); }, [leagueNames, pivot]);
-  // A pivot the sidebar filters just excluded can't stay selected.
+  // "Measured from" defaults to None (item 3a) — no auto-pick. A pivot the
+  // sidebar filters just excluded can't stay selected.
   useEffect(() => { if (pivot && !leagueNames.includes(pivot)) setPivot(''); }, [pivot, leagueNames]);
 
   const styleWeights = useMemo(() => {
@@ -182,18 +195,21 @@ export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, 
   }, [data, pivot, includePhysical, scatterItems, styleIdxOf, blendIdxOf]);
   const requestedBlend = includePhysical, pivotHasBlend = blendIdxOf.has(pivot);
 
-  // Pivot + "most similar, similar-or-higher" (old bespoke chart's "big dots"),
-  // fed to ScatterView's autoHighlightIds — re-applies whenever pivot/yMode/
-  // includePhysical change, never fights a highlight picked by hand in between.
+  // Pivot alone is always highlighted once picked (item 3a); "most similar,
+  // similar-or-higher" extras (old bespoke chart's "big dots") only join in
+  // when Auto-highlight is on (item 3b) — fed to ScatterView's
+  // autoHighlightIds, which re-applies whenever this array's identity
+  // changes, never fighting a highlight picked by hand in between.
   const nmAutoHighlight = useMemo(() => {
-    if (!pivot || !nmRows.length) return [];
+    if (!pivot) return [];
+    if (!autoHL || !nmRows.length) return [pivot];
     const yv = r => yMode === 'level' ? r.levelDiff : r.physDiff;
     const ranked = nmRows.filter(r => r.league !== pivot && yv(r) != null).sort((a, b) => a.dist - b.dist);
-    const topSet = new Set(ranked.slice(0, 10).map(r => r.league));
+    const topSet = new Set(ranked.slice(0, autoHLCount).map(r => r.league));
     const okBands = new Set(['similar', 'higher', 'muchHigher']);
     const extra = ranked.filter(r => topSet.has(r.league) && okBands.has(bandOf(yv(r), cutoffsNow))).map(r => r.league);
     return [pivot, ...extra].slice(0, HL_MAX);
-  }, [nmRows, yMode, pivot, cutoffsNow]);
+  }, [nmRows, yMode, pivot, cutoffsNow, autoHL, autoHLCount]);
 
   const selectedTeamsPhysical = useMemo(() => {
     if (!selected || !teamPhysicalAverages || !teamPhysicalRanks) return [];
@@ -257,6 +273,16 @@ export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, 
               <label style={chk(yMode === 'physical')} onClick={() => setYMode(m => m === 'level' ? 'physical' : 'level')}>
                 <input type="checkbox" checked={yMode === 'physical'} onChange={() => {}} /> Y = Physical score diff
               </label>
+              <label style={chk(autoHL)} onClick={() => setAutoHL(v => !v)}>
+                <input type="checkbox" checked={autoHL} onChange={() => {}} /> Auto-highlight similar
+              </label>
+              {autoHL && (
+                <div style={{ display: 'flex', gap: 0 }}>
+                  {[3, 5, 10].map((n, i) => (
+                    <button key={n} onClick={() => setAutoHLCount(n)} style={{ ...navBtn(autoHLCount === n), borderRadius: i === 0 ? '5px 0 0 5px' : i === 2 ? '0 5px 5px 0' : 0 }}>{n}</button>
+                  ))}
+                </div>
+              )}
               {requestedBlend && pivot && !pivotHasBlend && (
                 <span style={{ fontSize: 9.5, color: '#475569' }}>({pivot} has no physical.json coverage — showing style-only distance)</span>
               )}
@@ -266,17 +292,18 @@ export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, 
                 ))}
               </div>
             </div>
-            {!pivot ? (
-              <div style={{ padding: 24, color: '#64748b', fontSize: 12 }}>Pick a league above to measure every other league's style distance and level from it.</div>
-            ) : nmView === 'table' ? (
-              <NextMoveTable rows={nmRows} pivot={pivot} data={data} sort={tableSort} setSort={setTableSort} />
+            {nmView === 'table' ? (
+              <NextMoveTable rows={pivot ? nmRows : scatterItems} pivot={pivot} data={data} sort={tableSort} setSort={setTableSort} teams={teams} />
             ) : (
               <div style={{ flex: 1, minHeight: 0 }}>
                 <ScatterView
+                  key={pivot ? 'pivot' : 'none'}
                   items={scatterItems} idOf={l => l.league} nameOf={l => l.league} subOf={l => `Level ${l.level ?? '—'}`}
                   tooltipLines={l => [`Level ${l.level ?? '—'} · Style ${l.styleScore ?? '—'} · Physical ${l.physicalScore ?? '—'}`]}
-                  buildFields={buildFields} defaultX="styleDist" defaultY={yMode === 'level' ? 'levelDiff' : 'physDiff'}
-                  metricLabel="League metric" colorModes={colorModes} colorOf={colorOf} legendBase={legendBase}
+                  buildFields={buildFields}
+                  defaultX={pivot ? 'styleDist' : 'styleScore'}
+                  defaultY={pivot ? (yMode === 'level' ? 'levelDiff' : 'physDiff') : 'physicalScore'}
+                  metricLabel="League metric" colorModes={colorModes} colorOf={colorOf} legendBase={legendBase} strengthOf={l => l.level} labelStorageKey="leaguestyles-nextmove"
                   scoreQuad={null} targetTiers={null} groups={[]} noun="league" openLabel="Measure Next Move from here"
                   onSelect={l => setPivot(l.league)} selectOnClick autoHighlightIds={nmAutoHighlight}
                   contextLabel={`${scatterItems.length} leagues`}
@@ -300,8 +327,8 @@ export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, 
                 items={scatterItems} idOf={l => l.league} nameOf={l => l.league} subOf={l => `Level ${l.level ?? '—'}`}
                 tooltipLines={l => [`Level ${l.level ?? '—'} · Style ${l.styleScore ?? '—'} · Physical ${l.physicalScore ?? '—'}`]}
                 buildFields={buildFields} defaultX="styleScore" defaultY="physicalScore" metricLabel="League metric"
-                colorModes={colorModes} colorOf={colorOf} legendBase={legendBase} scoreQuad={null} targetTiers={null}
-                groups={[]} noun="league" openLabel="View similar leagues" onSelect={setSelected} selectOnClick
+                colorModes={colorModes} colorOf={colorOf} legendBase={legendBase} strengthOf={l => l.level} scoreQuad={null} targetTiers={null}
+                groups={[]} noun="league" openLabel="View similar leagues" onSelect={setSelected} selectOnClick labelStorageKey="leaguestyles-scatter"
                 onClose={onClose} contextLabel={`${scatterItems.length} leagues`}
                 defaultMedianOn={false} defaultSample={scatterItems.length}
               />
@@ -371,20 +398,55 @@ const selStyle = { background: '#0d1220', border: '1px solid #1e2d45', borderRad
 // ---- Next Move's Table view (item 1): same pivot-relative rows the chart
 // plots, as a sortable table — League/Strength/Level diff/Style distance/
 // Style score/Physical index, plus every raw style + physical dimension. ----
-function NextMoveTable({ rows, pivot, data, sort, setSort }) {
+// League table (item 3c) — same look as Team Index/Scout Index's own tables:
+// badge/logo (country flag fallback), a coloured Overall-quality badge (same
+// convention levelColor/LEVEL_LEGEND already use everywhere else on this
+// page), Band/Region, team count, Style/Physical index, Level diff + Style
+// distance (only meaningful once a pivot is picked), and per-league team
+// averages (score/age/squad MV) built from the sidebar-filtered roster
+// Team Index passes down. Sortable, with its own Columns chooser, and
+// already filtered to the sidebar's scope (the same `rows` the chart plots).
+const LEAGUE_TABLE_DEFAULT_COLS = ['level', 'band', 'region', 'teams', 'styleScore', 'physicalScore', 'avgScore', 'avgAge', 'avgMV'];
+function NextMoveTable({ rows, pivot, data, sort, setSort, teams = [] }) {
+  const teamAgg = useMemo(() => {
+    const m = new Map();
+    for (const t of teams) {
+      const key = normLeagueName(t.league);
+      let a = m.get(key);
+      if (!a) { a = { n: 0, score: 0, scoreN: 0, age: 0, ageN: 0, mv: 0, mvN: 0 }; m.set(key, a); }
+      a.n++;
+      if (t.score != null) { a.score += t.score; a.scoreN++; }
+      if (t.avgAge != null) { a.age += t.avgAge; a.ageN++; }
+      if (t.totalMV != null) { a.mv += t.totalMV; a.mvN++; }
+    }
+    return m;
+  }, [teams]);
+  const aggFor = lg => teamAgg.get(normLeagueName(lg));
+
+  const [hiddenCols, setHiddenCols] = useState(() => new Set());
+  const [showColPicker, setShowColPicker] = useState(false);
+
   const cols = useMemo(() => {
     const base = [
-      { key: 'league', label: 'League', get: r => r.league, str: true },
-      { key: 'level', label: 'Strength', get: r => r.level },
-      { key: 'levelDiff', label: 'Level diff', get: r => r.levelDiff },
-      { key: 'dist', label: 'Style distance', get: r => r.dist },
+      { key: 'level', label: 'Overall', get: r => r.level },
+      { key: 'band', label: 'Band', get: r => leagueToBand(r.league + '.'), str: true },
+      { key: 'region', label: 'Region', get: r => leagueToRegion(r.league + '.'), str: true },
+      { key: 'teams', label: 'Teams', get: r => r.teams },
       { key: 'styleScore', label: 'Style score', get: r => r.styleScore },
       { key: 'physicalScore', label: 'Physical index', get: r => r.physicalScore },
+      ...(pivot ? [
+        { key: 'levelDiff', label: 'Level diff', get: r => r.levelDiff },
+        { key: 'dist', label: 'Style distance', get: r => r.dist },
+      ] : []),
+      { key: 'avgScore', label: 'Avg team score', get: r => aggFor(r.league)?.scoreN ? aggFor(r.league).score / aggFor(r.league).scoreN : null },
+      { key: 'avgAge', label: 'Avg age', get: r => aggFor(r.league)?.ageN ? aggFor(r.league).age / aggFor(r.league).ageN : null },
+      { key: 'avgMV', label: 'Avg squad MV', get: r => aggFor(r.league)?.mvN ? aggFor(r.league).mv / aggFor(r.league).mvN : null, fmt: v => `£${(v / 1e6).toFixed(1)}m` },
     ];
-    const dims = (data.meta.dims || []).map(d => ({ key: 'dim:' + d, label: d, get: r => r.dims?.[d] }));
-    const phys = (data.meta.physicalDims || []).map(m => { const k = m.replace(/ /g, '_'); return { key: 'phys:' + k, label: m, get: r => r.physicalRaw?.[k] }; });
+    const dims = (data.meta.dims || []).map(d => ({ key: 'dim:' + d, label: d, get: r => r.dims?.[d], extra: true }));
+    const phys = (data.meta.physicalDims || []).map(m => { const k = m.replace(/ /g, '_'); return { key: 'phys:' + k, label: m, get: r => r.physicalRaw?.[k], extra: true }; });
     return [...base, ...dims, ...phys];
-  }, [data]);
+  }, [data, pivot, teamAgg]);
+  const visibleCols = cols.filter(c => !hiddenCols.has(c.key));
   const sorted = useMemo(() => {
     const col = cols.find(c => c.key === sort.col) || cols[0];
     const arr = [...rows];
@@ -397,32 +459,60 @@ function NextMoveTable({ rows, pivot, data, sort, setSort }) {
     });
     return arr;
   }, [rows, cols, sort]);
-  const onSort = key => setSort(s => s.col === key ? { col: key, asc: !s.asc } : { col: key, asc: key !== 'league' && key !== 'dist' });
-  const fmt = (v, col) => v == null ? '—' : col.str ? v : Math.round(v * 10) / 10;
+  const onSort = key => setSort(s => s.col === key ? { col: key, asc: !s.asc } : { col: key, asc: key === 'league' });
+  const fmt = (v, col) => v == null ? '—' : col.str ? v : col.fmt ? col.fmt(v) : Math.round(v * 10) / 10;
   return (
-    <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '0 14px 14px' }}>
-      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
-        <thead>
-          <tr>
-            {cols.map(c => (
-              <th key={c.key} onClick={() => onSort(c.key)} style={{ position: 'sticky', top: 0, background: '#0a0f1a', textAlign: c.str ? 'left' : 'right', padding: '6px 8px', borderBottom: '1px solid #1e2d45', color: sort.col === c.key ? '#93c5fd' : '#94a3b8', fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                {c.label}{sort.col === c.key ? (sort.asc ? ' ↑' : ' ↓') : ''}
-              </th>
+    <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '6px 14px', position: 'relative' }}>
+        <button onClick={() => setShowColPicker(v => !v)} style={{ padding: '4px 9px', borderRadius: 4, border: '1px solid #1e2d45', background: showColPicker ? '#0e2040' : 'transparent', color: '#94a3b8', fontSize: 10, fontWeight: 600, cursor: 'pointer' }}>⊞ Columns</button>
+        {showColPicker && (
+          <div style={{ position: 'absolute', right: 14, top: 30, background: '#0d1220', border: '1px solid #1e2d45', borderRadius: 8, padding: 10, zIndex: 50, minWidth: 180, maxHeight: 280, overflowY: 'auto', boxShadow: '0 4px 20px rgba(0,0,0,.5)' }}>
+            {cols.filter(c => c.key !== 'league').map(c => (
+              <label key={c.key} style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', marginBottom: 5 }} onClick={() => setHiddenCols(p => { const n = new Set(p); n.has(c.key) ? n.delete(c.key) : n.add(c.key); return n; })}>
+                <div style={{ width: 12, height: 12, borderRadius: 2, border: `1px solid ${!hiddenCols.has(c.key) ? '#3b7de8' : '#475569'}`, background: !hiddenCols.has(c.key) ? '#3b7de8' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  {!hiddenCols.has(c.key) && <span style={{ color: '#fff', fontSize: 8, lineHeight: 1 }}>✓</span>}
+                </div>
+                <span style={{ fontSize: 11, color: !hiddenCols.has(c.key) ? '#e2e8f4' : '#94a3b8' }}>{c.label}</span>
+              </label>
             ))}
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map(r => (
-            <tr key={r.league} style={{ background: r.league === pivot ? '#0e2040' : 'none' }}>
-              {cols.map(c => (
-                <td key={c.key} style={{ padding: '5px 8px', borderBottom: '1px solid #131c2e', textAlign: c.str ? 'left' : 'right', color: c.str ? '#e2e8f4' : '#cbd5e1', fontWeight: r.league === pivot ? 700 : 400, whiteSpace: 'nowrap' }}>
-                  {fmt(c.get(r), c)}
-                </td>
+          </div>
+        )}
+      </div>
+      <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '0 14px 14px' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
+          <thead>
+            <tr>
+              <th style={{ position: 'sticky', top: 0, background: '#0a0f1a', width: 24, borderBottom: '1px solid #1e2d45' }} />
+              <th onClick={() => onSort('league')} style={{ position: 'sticky', top: 0, background: '#0a0f1a', textAlign: 'left', padding: '6px 8px', borderBottom: '1px solid #1e2d45', color: sort.col === 'league' ? '#93c5fd' : '#94a3b8', fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                League{sort.col === 'league' ? (sort.asc ? ' ↑' : ' ↓') : ''}
+              </th>
+              {visibleCols.map(c => (
+                <th key={c.key} onClick={() => onSort(c.key)} style={{ position: 'sticky', top: 0, background: '#0a0f1a', textAlign: c.str ? 'left' : 'right', padding: '6px 8px', borderBottom: '1px solid #1e2d45', color: sort.col === c.key ? '#93c5fd' : '#94a3b8', fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                  {c.label}{sort.col === c.key ? (sort.asc ? ' ↑' : ' ↓') : ''}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {sorted.map(r => {
+              const logo = leagueLogo(r.league + '.') || leagueFlag(r.league + '.');
+              return (
+                <tr key={r.league} style={{ background: r.league === pivot ? '#0e2040' : 'none' }}>
+                  <td style={{ padding: '4px 8px', borderBottom: '1px solid #131c2e' }}>
+                    {logo && <img src={logo} alt="" style={{ width: 18, height: 18, objectFit: 'contain' }} onError={e => { e.target.style.display = 'none'; }} />}
+                  </td>
+                  <td style={{ padding: '5px 8px', borderBottom: '1px solid #131c2e', textAlign: 'left', color: '#e2e8f4', fontWeight: r.league === pivot ? 700 : 400, whiteSpace: 'nowrap' }}>{r.league}</td>
+                  {visibleCols.map(c => (
+                    <td key={c.key} style={{ padding: '5px 8px', borderBottom: '1px solid #131c2e', textAlign: c.str ? 'left' : 'right', color: c.key === 'level' && r.level != null ? levelColor(r.level) : c.str ? '#e2e8f4' : '#cbd5e1', fontWeight: (r.league === pivot || c.key === 'level') ? 700 : 400, whiteSpace: 'nowrap' }}>
+                      {fmt(c.get(r), c)}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

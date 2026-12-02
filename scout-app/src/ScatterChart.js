@@ -438,6 +438,21 @@ function exportHeader(ctx, W, FONT, title, subtitle, legend, xIsScore, showCount
 // Most items that can be highlighted at once (every highlighted name is drawn).
 export const HL_MAX = 10;
 
+// Editable labels (item 5) — per-chart title/subtitle/axis-titles/legend-text/
+// point-name overrides, persisted to localStorage per caller-supplied
+// `labelStorageKey` (a caller omitting it still gets the feature in-session,
+// just not remembered across reloads). Wrapped in try/catch throughout —
+// private browsing / a full quota must never break the chart.
+const LABEL_STORE_PREFIX = 'scatterLabels:';
+function loadLabelStore(key) {
+  if (!key) return {};
+  try { const raw = localStorage.getItem(LABEL_STORE_PREFIX + key); return raw ? JSON.parse(raw) : {}; } catch (e) { return {}; }
+}
+function saveLabelStore(key, store) {
+  if (!key) return;
+  try { localStorage.setItem(LABEL_STORE_PREFIX + key, JSON.stringify(store)); } catch (e) { /* private mode / quota */ }
+}
+
 // ── Club badges (Team chart "Badges") ────────────────────────────────────────
 // Same source as TeamCard/TeamReport (cardAssets.teamCrest). Fetched as a blob — the
 // same CORS fetch TeamReport uses to inline crests for its export — and drawn from a
@@ -474,7 +489,7 @@ function pctIn(sorted, v) {
 }
 
 export function drawScatter(canvas, W, H, dpr, forExport, o) {
-  const { pts, xf, yf, hidden, hoverId, highlightIds = [], showNames, soloLabel, title, subtitle, footer, legend, quad: Q, median, group, groupFullLabels, highlightStyle = 'full', theme: themeName = 'dark', quadThemeKey = 'tealLilac', labelledKeys, fadeOthers, showCounts = true, badges = null, leaders = true } = o;
+  const { pts, xf, yf, hidden, hoverId, highlightIds = [], showNames, soloLabel, title, subtitle, footer, legend, quad: Q, median, group, groupFullLabels, highlightStyle = 'full', theme: themeName = 'dark', quadThemeKey = 'tealLilac', labelledKeys, fadeOthers, showCounts = true, badges = null, leaders = true, xTitleText, yTitleText } = o;
   const T = THEMES[themeName];
   const FONT = forExport ? 'Montserrat, Inter, sans-serif' : 'Inter, sans-serif';
   canvas.width = W*dpr; canvas.height = H*dpr;
@@ -695,10 +710,13 @@ export function drawScatter(canvas, W, H, dpr, forExport, o) {
   ctx.font = f(10.5, T.wAxisTitle); ctx.fillStyle = T.axisTitle; ctx.textAlign = 'center';
   // Inverted axis: note + arrow towards "better". The Y title is drawn rotated -90deg, so
   // its arrow is written as → and shows as ↑ on the chart.
+  // xTitleText/yTitleText (item 5): an edited axis title fully replaces the
+  // default (including the inverted-axis arrow note) — a renamed axis shows
+  // exactly what was typed.
   const axisTitle = af => (af.neg ? `${af.label} (lower = ${af.lowerNote || 'better'}) →` : af.label);
-  ctx.fillText(axisTitle(xf), pad.l + pw/2, pad.t + ph + 36*fs);
+  ctx.fillText(xTitleText || axisTitle(xf), pad.l + pw/2, pad.t + ph + 36*fs);
   ctx.save(); ctx.translate(pad.l - 44*fs, pad.t + ph/2); ctx.rotate(-Math.PI/2);
-  ctx.fillText(axisTitle(yf), 0, 0); ctx.restore();
+  ctx.fillText(yTitleText || axisTitle(yf), 0, 0); ctx.restore();
 
   // ── Dots ─────────────────────────────────────────────────────────────────
   // d.kind (Archetype colour mode only — undefined everywhere else, so this
@@ -1055,6 +1073,24 @@ const PLAIN_SWATCH = '#cbd5e1';
 const LEAGUE_COLORS = ['#3987e5', '#bef264', '#199e70', '#c98500', '#8800f8', '#008300', '#9085e9', '#a0703c'];
 const LEAGUE_OTHER = '#94a3b8';
 
+// "Colour by League strength (5 groups)" (item 4) — the same level buckets
+// used everywhere else a league/team/player's strength gets bucketed (League
+// Styles' levelBucket, Team Index's score bands): Elite 85+, Strong 70-84,
+// Mid 55-69, Weak 40-54, Below 40. Two fixed low->high palettes to switch
+// between; a caller opts in by passing `strengthOf(p)` (a 0-100 number).
+const STRENGTH_BUCKETS = [
+  { key: 'elite', label: 'Elite (85+)', min: 85 },
+  { key: 'strong', label: 'Strong (70-84)', min: 70 },
+  { key: 'mid', label: 'Mid (55-69)', min: 55 },
+  { key: 'weak', label: 'Weak (40-54)', min: 40 },
+  { key: 'verylow', label: 'Below 40', min: -Infinity },
+];
+const strengthBucketOf = v => (v == null ? null : STRENGTH_BUCKETS.find(b => v >= b.min));
+const STRENGTH_PALETTES = {
+  A: { label: 'Red–Yellow–Green–Blue', colors: { verylow: '#ef4444', weak: '#eab308', mid: '#22c55e', strong: '#38bdf8', elite: '#1d4ed8' } },
+  B: { label: 'Red–Orange–Yellow–Green', colors: { verylow: '#ef4444', weak: '#f97316', mid: '#eab308', strong: '#86efac', elite: '#15803d' } },
+};
+
 const GROUP_RED = '#ef4444';
 const GROUP_OUT = '#94a3b8';
 const OPS = { le: ['≤', (a, b) => a <= b], eq: ['=', (a, b) => a === b], ge: ['≥', (a, b) => a >= b] };
@@ -1118,7 +1154,7 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
   noun = 'player', openLabel = 'Open profile', onSelect, onClose, contextLabel, defaultMedianOn = true, defaultSample = 50, archetypeSeasonLabel,
   axesSeasonLabel, showAxesModeToggle, axesMode, setAxesMode, showArchetypeDetailToggle, archetypeDetail, setArchetypeDetail, genericSeasonLabel,
   showLeaning, setShowLeaning, shortSubtitle = false, badgeOf = null, indexMode = false, customMetricsKey = CUSTOM_DEFAULT_KEY, badgeLabel = 'Badges', badgeNote = null,
-  selectOnClick = false, autoHighlightIds = null }) {
+  selectOnClick = false, autoHighlightIds = null, strengthOf = null, labelStorageKey = null }) {
   // searchPool: an unfiltered roster to search for the "ignores filters" add — falls
   // back to items (no override) when the caller doesn't have one (e.g. Team Index).
   const pool = searchPool && searchPool.length ? searchPool : items;
@@ -1137,6 +1173,7 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
   const [paletteKey, setPaletteKey] = useState('rgg'); // colour-by-metric palette (section 1)
   const [reverseMetric, setReverseMetric] = useState(false); // explicit "Reverse" toggle
   const [plainColor, setPlainColor] = useState(null); // Solid mode: null = theme default (white/black)
+  const [strengthPalette, setStrengthPalette] = useState('A'); // "Colour by League strength" palette switch (item 4)
   const [quadThemeKey, setQuadThemeKey] = useState('tealLilac'); // "Quadrant colours" theme (section 3)
   const [showDate, setShowDate] = useState(true); // export footer date (section 5)
   const [highlightStyle, setHighlightStyle] = useState('full'); // 'full' | 'dot' | 'label'
@@ -1182,8 +1219,30 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
   const [forceQuery, setForceQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [exportTheme, setExportTheme] = useState('dark'); // 'dark' | 'light'
-  const [customTitle, setCustomTitle] = useState('');
-  const [customSubtitle, setCustomSubtitle] = useState(''); // blank = auto subtitle
+  // Editable labels (item 5): title/subtitle/axis-titles/legend-text/point-
+  // name overrides all live in one small store, persisted per labelStorageKey.
+  const [labelStore, setLabelStore] = useState(() => loadLabelStore(labelStorageKey));
+  useEffect(() => { saveLabelStore(labelStorageKey, labelStore); }, [labelStorageKey, labelStore]);
+  const resetLabelStore = () => setLabelStore({});
+  const hasLabelEdits = Object.keys(labelStore).length > 0;
+  const customTitle = labelStore.title || '';
+  const setCustomTitle = v => setLabelStore(s => ({ ...s, title: v }));
+  const customSubtitle = labelStore.subtitle || ''; // blank = auto subtitle
+  const setCustomSubtitle = v => setLabelStore(s => ({ ...s, subtitle: v }));
+  const axisTitleOverride = fieldKey => labelStore.axisTitles?.[fieldKey] || '';
+  const setAxisTitleOverride = (fieldKey, v) => setLabelStore(s => ({ ...s, axisTitles: { ...(s.axisTitles || {}), [fieldKey]: v } }));
+  const legendOverride = key => labelStore.legend?.[key];
+  const renameLegend = (key, current) => {
+    const v = window.prompt('Rename this legend entry (blank resets it):', current);
+    if (v == null) return;
+    setLabelStore(s => { const legend = { ...(s.legend || {}) }; v.trim() ? legend[key] = v.trim() : delete legend[key]; return { ...s, legend }; });
+  };
+  const pointNameOverride = id => labelStore.points?.[id];
+  const renamePoint = (id, current) => {
+    const v = window.prompt('Rename this point\'s label (blank resets it):', current);
+    if (v == null) return;
+    setLabelStore(s => { const points = { ...(s.points || {}) }; v.trim() ? points[id] = v.trim() : delete points[id]; return { ...s, points }; });
+  };
   const [trimLow, setTrimLow] = useState(false);
   const [targetMin, setTargetMin] = useState(null); // score-quadrant target level; null = auto
   const [exportLegend, setExportLegend] = useState(false); // band/position counts in the export header
@@ -1264,10 +1323,10 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
   // whose own colorModes already includes one of those keys (or passes none at
   // all) can't produce a repeated <option> / duplicate React key.
   const allColorModes = useMemo(() => {
-    const combined = [...colorModes, ...(leagueOf ? [['league', 'League']] : []), ['metric', 'Metric…'], ['quadrant', 'Quadrant'], ['plain', 'Solid']];
+    const combined = [...colorModes, ...(leagueOf ? [['league', 'League']] : []), ...(strengthOf ? [['strength', 'League strength (5 groups)']] : []), ['metric', 'Metric…'], ['quadrant', 'Quadrant'], ['plain', 'Solid']];
     const seen = new Set();
     return combined.filter(([k]) => (seen.has(k) ? false : (seen.add(k), true)));
-  }, [colorModes, leagueOf]);
+  }, [colorModes, leagueOf, strengthOf]);
   useEffect(() => { if (!allColorModes.some(m => m[0] === colorBy)) setColorBy(colorModes[0]?.[0] ?? 'plain'); }, [allColorModes, colorModes, colorBy]);
 
   const groupDef = groups.find(g => g.key === groupKey) || null;
@@ -1332,10 +1391,14 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
   // (colour needs the quadrant; the quadrant needs these points' x/y; x/y used
   // to be computed in the SAME pass as colour, which would have made colour
   // depend on itself through the quadrant).
+  // Editable point labels (item 5): overrides the DRAWN name only — search
+  // (norm(nameOf(p))) and the "ignores filters" add still match on the real
+  // name, so a renamed point is never impossible to find again.
+  const displayNameOf = p => pointNameOverride(idOf(p)) || nameOf(p);
   const toPointXY = useCallback((p, extra) => {
     const forced = forcedIds.has(idOf(p));
-    return { p, id: idOf(p), name: nameOf(p), x: xf.get(p, forced), y: yf.get(p, forced), rank: rankById.get(idOf(p)), extra };
-  }, [xf, yf, rankById, idOf, nameOf, forcedIds]);
+    return { p, id: idOf(p), name: displayNameOf(p), x: xf.get(p, forced), y: yf.get(p, forced), rank: rankById.get(idOf(p)), extra };
+  }, [xf, yf, rankById, idOf, nameOf, forcedIds, labelStore]);
   const allTopPts = useMemo(() => top.map(p => toPointXY(p, false)).filter(d => Number.isFinite(d.x) && Number.isFinite(d.y)), [top, toPointXY]);
   // "Hide low outliers": same rule as PlayerCard's squad chart — drop points more
   // than 2 SD below the mean, checked on each axis (only with 5+ points).
@@ -1398,6 +1461,10 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
   const underlyingColorOf = useCallback(p => {
     if (colorBy === 'plain') return plainColor ? { g: 'all', color: plainColor } : { g: 'all', color: PLAIN_SWATCH, plain: true };
     if (colorBy === 'league' && leagueColor) { const l = leagueOf(p); return leagueColor.has(l) ? { g: 'L:' + l, color: leagueColor.get(l) } : { g: 'L:other', color: LEAGUE_OTHER }; }
+    if (colorBy === 'strength' && strengthOf) {
+      const b = strengthBucketOf(strengthOf(p));
+      return b ? { g: 's:' + b.key, color: STRENGTH_PALETTES[strengthPalette].colors[b.key] } : { g: 'none', color: NODATA_COLOR };
+    }
     if (colorBy === 'metric') { const v = cf.get(p); return mScale && Number.isFinite(v) ? { g: 'val', color: mScale.color(v) } : { g: 'none', color: NODATA_COLOR }; }
     if (colorBy === 'quadrant') {
       if (!quad) return { g: 'none', color: NODATA_COLOR };
@@ -1409,7 +1476,7 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
       return { g: 'q:' + corner, color: qDot[corner] };
     }
     return colorOfMode(p, colorBy);
-  }, [colorOfMode, colorBy, cf, mScale, plainColor, leagueColor, leagueOf, quad, quadThemeKey, xf, yf, forcedIds, idOf]);
+  }, [colorOfMode, colorBy, cf, mScale, plainColor, leagueColor, leagueOf, quad, quadThemeKey, xf, yf, forcedIds, idOf, strengthOf, strengthPalette]);
 
   const colorOf = useCallback(p => {
     // A forced-in player (added despite filters) always reads as a group member —
@@ -1437,8 +1504,8 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
 
   const toPoint = useCallback((p, extra) => {
     const forced = forcedIds.has(idOf(p));
-    return { p, id: idOf(p), name: nameOf(p), x: xf.get(p, forced), y: yf.get(p, forced), rank: rankById.get(idOf(p)), extra, ...colorOf(p) };
-  }, [xf, yf, rankById, colorOf, idOf, nameOf, forcedIds]);
+    return { p, id: idOf(p), name: displayNameOf(p), x: xf.get(p, forced), y: yf.get(p, forced), rank: rankById.get(idOf(p)), extra, ...colorOf(p) };
+  }, [xf, yf, rankById, colorOf, idOf, nameOf, forcedIds, labelStore]);
 
   // Resolve each highlighted id against `items` first; a forced-in id that `items`
   // doesn't have (it failed the app's filters) falls back to the search pool.
@@ -1472,6 +1539,7 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
     const base = (inGroup && highlightStyle !== 'label') ? [{ key: 'in', label: groupLabel, color: GROUP_RED }, { key: 'out', label: 'Others', color: GROUP_OUT }]
       : colorBy === 'plain' ? [{ key: 'all', label: 'All', color: plainColor || PLAIN_SWATCH }]
       : colorBy === 'league' && leagueColor ? [...[...leagueColor.entries()].map(([l, col]) => ({ key: 'L:' + l, label: l, color: col })), { key: 'L:other', label: 'Other leagues', color: LEAGUE_OTHER }]
+      : colorBy === 'strength' ? STRENGTH_BUCKETS.map(b => ({ key: 's:' + b.key, label: b.label, color: STRENGTH_PALETTES[strengthPalette].colors[b.key] }))
       : colorBy === 'metric' ? [
           ...(mScale ? [{ key: 'val', label: baseName(cf), color: mScale.stops[4],
             gradient: { label: baseName(cf), stops: mScale.stops, kind: mScale.kind, min: valueText(mScale.min, cf), med: valueText(mScale.med, cf), max: valueText(mScale.max, cf) } }] : []),
@@ -1480,8 +1548,11 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
           ? ['tr', 'br', 'tl', 'bl'].map(k => ({ key: 'q:' + k, label: quad.names[k] || k.toUpperCase(), color: (QUADRANT_THEMES[quadThemeKey] || QUADRANT_THEMES.tealLilac).dot[k] }))
           : [{ key: 'none', label: 'No quadrant split for these axes', color: NODATA_COLOR }])
       : legendBase(colorBy);
-    return base.filter(it => c[it.key]).map(it => ({ ...it, count: c[it.key] }));
-  }, [topPts, colorBy, inGroup, groupLabel, legendBase, mScale, cf, plainColor, leagueColor, highlightStyle, quad, quadThemeKey]);
+    // Editable legend text (item 5) — a renamed entry's own `it.label` is
+    // overridden here, upstream of both the live sidebar render and the PNG
+    // export header, so both read the same edited text.
+    return base.filter(it => c[it.key]).map(it => ({ ...it, count: c[it.key], label: legendOverride(it.key) || it.label }));
+  }, [topPts, colorBy, inGroup, groupLabel, legendBase, mScale, cf, plainColor, leagueColor, highlightStyle, quad, quadThemeKey, strengthPalette, labelStore]);
   const groupCount = inGroup ? topPts.filter(d => d.inGrp).length : 0;
 
   const colorLabel = colorBy === 'metric' ? `Colour: ${baseName(cf)}` : allColorModes.find(o => o[0] === colorBy)?.[1] || colorModes[0]?.[1] || '';
@@ -1543,11 +1614,12 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
     return () => { live = false; if (timer) clearTimeout(timer); };
   }, [useBadges, drawPts]);
   const drawOpts = { pts: drawPts, xf, yf, hidden, highlightIds, showNames, soloLabel, quad, median, group: !!inGroup, groupFullLabels, highlightStyle, labelledKeys: archLabelledKeys, fadeOthers, showCounts, quadThemeKey,
-    badges: useBadges ? { size: BADGE_SIZES[badgeSize], key: badgeSize } : null, leaders: labelLines };
+    badges: useBadges ? { size: BADGE_SIZES[badgeSize], key: badgeSize } : null, leaders: labelLines,
+    xTitleText: axisTitleOverride(xf.key) || undefined, yTitleText: axisTitleOverride(yf.key) || undefined };
   useEffect(() => {
     if (!canvasRef.current) return;
     layoutRef.current = drawScatter(canvasRef.current, width, H, window.devicePixelRatio || 1, false, { ...drawOpts, hoverId: hover?.d.id });
-  }, [drawPts, xf, yf, hidden, hover, highlightIds, showNames, soloLabel, quad, median, inGroup, groupFullLabels, highlightStyle, archLabelledKeys, fadeOthers, width, H, quadThemeKey, useBadges, badgeSize, badgeTick, labelLines]);
+  }, [drawPts, xf, yf, hidden, hover, highlightIds, showNames, soloLabel, quad, median, inGroup, groupFullLabels, highlightStyle, archLabelledKeys, fadeOthers, width, H, quadThemeKey, useBadges, badgeSize, badgeTick, labelLines, labelStore]);
 
   useEffect(() => {
     if (!highlightIds.length) return;
@@ -1712,6 +1784,15 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
             </select>
           </label>
         )}
+        {colorBy === 'strength' && (
+          <label style={col}><span style={lbl}>Strength palette</span>
+            <div style={{ display:'flex', gap:3 }}>
+              {Object.entries(STRENGTH_PALETTES).map(([k, p]) => (
+                <button key={k} style={btn(strengthPalette === k)} title={p.label} onClick={() => setStrengthPalette(k)}>{k}</button>
+              ))}
+            </div>
+          </label>
+        )}
         {groups.length > 0 && (
           <label style={col}><span style={lbl}>Group</span>
             <div style={{ display:'flex', gap:4 }}>
@@ -1859,12 +1940,18 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
           style={{ ...sel, width:isMobile?200:280, padding:'6px 8px', maxWidth:'100%' }}/>
         <input aria-label="Chart subtitle" placeholder={`Subtitle: ${autoSubtitle}`} value={customSubtitle} onChange={e => setCustomSubtitle(e.target.value)}
           style={{ ...sel, width:isMobile?200:280, padding:'6px 8px', maxWidth:'100%' }}/>
+        <input aria-label="X axis title" placeholder={`X title: ${xf.label}`} value={axisTitleOverride(xf.key)} onChange={e => setAxisTitleOverride(xf.key, e.target.value)}
+          style={{ ...sel, width:isMobile?140:160, padding:'6px 8px', maxWidth:'100%' }}/>
+        <input aria-label="Y axis title" placeholder={`Y title: ${yf.label}`} value={axisTitleOverride(yf.key)} onChange={e => setAxisTitleOverride(yf.key, e.target.value)}
+          style={{ ...sel, width:isMobile?140:160, padding:'6px 8px', maxWidth:'100%' }}/>
+        {hasLabelEdits && <button style={{ ...btn(false), padding:'4px 10px' }} onClick={resetLabelStore} title="Reset every edited title, axis title, legend entry and point label on this chart">Reset labels</button>}
         {hlItems.map(it => { const hp = hlPointOf(it); const forced = forcedIds.has(idOf(it)); return (
           <div key={idOf(it)} data-hl-chip={idOf(it)} style={{ display:'flex', alignItems:'center', gap:8, padding:'4px 6px 4px 10px', borderRadius:14, border:`1px ${forced ? 'dashed #f0a637' : 'solid #26456f'}`, background:'#0e2040' }}>
             <span style={{ fontSize:11, color:'#dbeafe' }}>
-              <b>{nameOf(it)}</b> · {subOf(it)} · #{rankById.get(idOf(it)) ?? '—'}
+              <b>{displayNameOf(it)}</b> · {subOf(it)} · #{rankById.get(idOf(it)) ?? '—'}
               {forced ? ' · added despite filters' : !hp ? ' · no data for these axes' : !hp.extra ? '' : hp.rank != null && hp.rank <= sample.length ? ' · low outlier, shown because highlighted' : ` · outside the ${sample.length} Sample`}
             </span>
+            <button aria-label="Rename this point's label" title="Rename this point's label on the chart" onClick={() => renamePoint(idOf(it), displayNameOf(it))} style={{ ...btn(false), padding:'3px 8px' }}>✎</button>
             {onSelect && <button onClick={() => onSelect(it)} style={{ ...btn(false), padding:'3px 8px' }}>{openLabel}</button>}
             <button onClick={() => { setExcluded(prev => new Set(prev).add(idOf(it))); unhighlight(idOf(it)); }} style={{ ...btn(false), padding:'3px 8px' }}>Remove from plot</button>
             <button aria-label="Clear highlight" onClick={() => unhighlight(idOf(it))} style={{ ...btn(false), padding:'3px 8px' }}>✕</button>
@@ -1991,13 +2078,15 @@ export function ScatterView({ items, searchPool, idOf, nameOf, subOf, tooltipLin
           <button key={it.key} onClick={() => toggleLabelledKey(it.key)} title={labelledKeys.has(it.key) ? 'Stop labelling' : 'Label every player in this entry'}
             style={{ display:'flex', alignItems:'center', gap:5, background:'none', border:'none', cursor:'pointer', padding:0 }}>
             <span style={{ width:9, height:9, borderRadius:'50%', background:it.color }}/>
-            <span style={{ fontSize:11, color: labelledKeys.has(it.key) ? '#f1f5f9' : '#cbd5e1', fontWeight: labelledKeys.has(it.key) ? 800 : 400, textDecoration: labelledKeys.has(it.key) ? 'underline' : 'none' }}>{it.label}{showCounts && <span style={{ color:'#64748b', fontWeight:400, textDecoration:'none' }}> {it.count}</span>}</span>
+            <span onDoubleClick={e => { e.stopPropagation(); renameLegend(it.key, it.label); }} title="Double-click to rename"
+              style={{ fontSize:11, color: labelledKeys.has(it.key) ? '#f1f5f9' : '#cbd5e1', fontWeight: labelledKeys.has(it.key) ? 800 : 400, textDecoration: labelledKeys.has(it.key) ? 'underline' : 'none' }}>{it.label}{showCounts && <span style={{ color:'#64748b', fontWeight:400, textDecoration:'none' }}> {it.count}</span>}</span>
           </button>
         ) : (
           <button key={it.key} onClick={() => toggleGroup(it.key)} title={hidden.has(it.key) ? 'Show' : 'Hide'}
             style={{ display:'flex', alignItems:'center', gap:5, background:'none', border:'none', cursor:'pointer', padding:0, opacity:hidden.has(it.key) ? 0.4 : 1 }}>
             <span style={{ width:9, height:9, borderRadius:'50%', background:it.color }}/>
-            <span style={{ fontSize:11, color:'#cbd5e1', textDecoration:hidden.has(it.key) ? 'line-through' : 'none' }}>{it.label}{showCounts && <span style={{ color:'#64748b' }}> {it.count}</span>}</span>
+            <span onDoubleClick={e => { e.stopPropagation(); renameLegend(it.key, it.label); }} title="Double-click to rename"
+              style={{ fontSize:11, color:'#cbd5e1', textDecoration:hidden.has(it.key) ? 'line-through' : 'none' }}>{it.label}{showCounts && <span style={{ color:'#64748b' }}> {it.count}</span>}</span>
           </button>
         ))}
         {colorBy === 'archetype' && (

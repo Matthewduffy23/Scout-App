@@ -51,7 +51,7 @@ function teamCountry(l) {
 // Reverse-lookup: normalized league name -> the '.' formatted key constants.js actually uses.
 const NORM_TO_DOT = {};
 for (const l of ALL_LEAGUES) NORM_TO_DOT[normLeague(l)] = l;
-function toDotLeague(teamLeague) {
+export function toDotLeague(teamLeague) {
   return NORM_TO_DOT[normLeague(teamLeague)] || teamLeague;
 }
 
@@ -582,6 +582,15 @@ export default function TeamIndex({ players = [], physicalData = null }) {
   const onSort = (col) => setSort(p => p.col === col ? { col, asc: !p.asc } : { col, asc: false });
   const paged = sorted.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
+  // League Styles' table view (item 3c) needs per-league avg team score/age/
+  // squad MV — not stored on a team row itself (computed per-render via
+  // getTotalMV etc elsewhere), so built once here off the currently filtered
+  // team list (same set the main table itself shows, pre-sort — order
+  // doesn't matter for an aggregate).
+  const leagueTableTeams = useMemo(() => filtered.map(t => ({
+    team: t.team, league: t.league, score: getDisplayScore(t), avgAge: t.avgAge, totalMV: getTotalMV(t.team, t.league),
+  })), [filtered]);
+
   if (loading) return <div style={{ padding: 40, color: '#94a3b8' }}>Loading teams…</div>;
 
   return (
@@ -936,7 +945,7 @@ export default function TeamIndex({ players = [], physicalData = null }) {
             contextLabel={season === 'latest' ? 'Latest season' : season === 'weighted' ? 'All seasons (weighted)' : season}
             teamPhysicalRanks={teamPhysicalPct}/>
         ) : mainView === 'leagueStyles' ? (
-          <LeagueStyleView onClose={() => setMainView('table')} teamPhysicalAverages={teamPhysicalAverages} teamPhysicalRanks={teamPhysicalPctOwn} includedLeagues={includedLeagueNames}/>
+          <LeagueStyleView onClose={() => setMainView('table')} teamPhysicalAverages={teamPhysicalAverages} teamPhysicalRanks={teamPhysicalPctOwn} includedLeagues={includedLeagueNames} teams={leagueTableTeams}/>
         ) : (<>
         <div style={T.tw}>
           {sorted.length === 0

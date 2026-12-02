@@ -1516,9 +1516,11 @@ export function layoutRadarLabels({ w, h, cx, cy, rot, labels, initialR, labelGa
 //   wrapChars   - the length threshold for wrapLabels (default 12).
 //   radius      - only read when wrapLabels is on: a starting R for the layout.
 //   fontSize    - only read when wrapLabels is on: label font size (default 8.5).
+//   fontWeight  - only read when wrapLabels is on: label font weight (default 800 —
+//                 every existing caller keeps its current look unless it opts in).
 //   labelGap    - only read when wrapLabels is on: fixed px gap past R (default 14).
 export function radarRowsSvg(w, h, rows, opts = {}) {
-  const { showValues = false, wrapLabels = false, wrapChars = 12, radius = null, fontSize = 8.5, labelGap = 14, benchmarks = [] } = opts;
+  const { showValues = false, wrapLabels = false, wrapChars = 12, radius = null, fontSize = 8.5, fontWeight = 800, labelGap = 14, benchmarks = [] } = opts;
   const N = rows.length;
 
   // Nine metrics in a taller tile means the labels go back on the ring like the
@@ -1590,7 +1592,7 @@ export function radarRowsSvg(w, h, rows, opts = {}) {
              stroke="#fff" stroke-opacity="${cross ? 1 : 0.25}" stroke-width="${cross ? 1.4 : 0.8}"/>`;
   });
   if (wrapLabels) {
-    const attrs = `font-family="Montserrat,sans-serif" font-size="${fontSize}" font-weight="800" fill="#c8d2e0" letter-spacing="0.02em"`;
+    const attrs = `font-family="Montserrat,sans-serif" font-size="${fontSize}" font-weight="${fontWeight}" fill="#c8d2e0" letter-spacing="0.02em"`;
     labelLayout.blocks.forEach(({ lines, rect, hAlign }) => {
       const x = hAlign === 'start' ? rect.left : hAlign === 'end' ? rect.right : (rect.left + rect.right) / 2;
       lines.forEach((line, li) => {

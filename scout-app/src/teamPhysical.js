@@ -54,7 +54,10 @@ export function buildTeamPhysicalAverages(players, physicalData) {
       if (NON_SCORING_LEAGUES.has(row.l)) continue;
       if (row.mins == null || row.mins < MIN_PHYSICAL_MINUTES) continue;
       const rec = physicalFor(physicalData, p.id, row.s);
-      if (!rec) continue;
+      // athleticGrade==null means a thin league-season (build_physical.py's
+      // own-league player-pool floor) — a team fielding only such players
+      // gets no team physical average/grade at all, same as the player side.
+      if (!rec || rec.athleticGrade == null) continue;
       const key = teamPhysicalKey(row.team, row.l, row.s);
       let b = buckets.get(key);
       if (!b) {
@@ -81,6 +84,47 @@ export function buildTeamPhysicalAverages(players, physicalData) {
     out.set(key, { team: b.team, league: b.league, season: b.season, players: b.players, metrics });
   }
   return out;
+}
+
+// Live comparison pool for the Team Physical radar (item 2, 2026-12-02) —
+// mirrors PlayerCard.js's physPool, but built entirely from
+// teamPhysicalAverages (no physicalData needed): every other team-season's
+// own already-computed raw metric average is a pool "member", the same role
+// a player's own raw per-90 values play in PlayerCard's pool. `leagues` null/
+// empty = no league filter (the "All leagues" pool); a Set of league names
+// (any casing/period convention — normalized here) = that pool.
+export function buildTeamPhysPool(teamPhysicalAverages, leagues, season) {
+  if (!teamPhysicalAverages) return null;
+  const bracket = seasonBracket(season);
+  const wanted = leagues && leagues.size ? new Set([...leagues].map(normLeague)) : null;
+  const raw = {}; for (const m of PHYSICAL_METRICS) raw[m.key] = [];
+  let n = 0;
+  for (const rec of teamPhysicalAverages.values()) {
+    if (wanted && !wanted.has(rec.league)) continue;
+    if (seasonBracket(rec.season) !== bracket) continue;
+    n++;
+    for (const m of PHYSICAL_METRICS) { const v = rec.metrics[m.key]; if (v != null) raw[m.key].push(v); }
+  }
+  return { raw, n };
+}
+
+// A benchmark league's own average TEAM (minutes-weighted across every team
+// in that league+bracket) — same role physicalLeagueAvgFn plays for players'
+// benchmark lines, just built from teamPhysicalAverages instead of
+// physical.json's player-population leagueAverages.
+export function teamLeagueAvgFn(teamPhysicalAverages, season) {
+  return (league, key) => {
+    if (!teamPhysicalAverages) return null;
+    const bracket = seasonBracket(season);
+    const want = normLeague(league);
+    let sum = 0, n = 0;
+    for (const rec of teamPhysicalAverages.values()) {
+      if (rec.league !== want || seasonBracket(rec.season) !== bracket) continue;
+      const v = rec.metrics[key];
+      if (v != null) { sum += v; n++; }
+    }
+    return n ? sum / n : null;
+  };
 }
 
 function robustZ(vals, v) {

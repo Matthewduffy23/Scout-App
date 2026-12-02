@@ -1442,7 +1442,7 @@ export function buildQuickCardElement(player, players, manual = {}, physicalData
       ${qcPhysRecord.athleticGrade != null ? `<span style="font-weight:800;color:${gradeColor(qcPhysRecord.athleticGrade)};">Grade ${qcPhysRecord.athleticGrade}</span> · ` : ''}${qcPhysRecord.archetype || ''}
     </div>
     <div style="position:relative;width:100%;height:${h - 48}px;">
-      ${radarRowsSvg(w, h - 48, qcPhysRows, { wrapLabels: true, radius: Math.min(h, w) / 2 - 65, labelGap: 8, fontSize: 12 })}
+      ${radarRowsSvg(w, h - 48, qcPhysRows, { wrapLabels: true, radius: Math.min(h, w) / 2 - 42, labelGap: 6, fontSize: 9.5, fontWeight: 600 })}
     </div>`;
   const biographyHtml = `
     <div style="font-size:22px;font-weight:700;color:${ACCENT_PINK};margin-bottom:14px;">Biography</div>
