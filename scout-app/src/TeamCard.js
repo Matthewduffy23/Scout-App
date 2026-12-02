@@ -8,7 +8,7 @@ import { scoreBandColor, scoreLabel, divColor, scoreToStars } from './constants'
 import { useIsMobile } from './utils';
 import { buildTeamSeasonMetrics, teamSeasonMetricsFor, signed } from './teamSeasonMetrics';
 import TeamSimilarCalc from './TeamSimilarCalc';
-import { PHYSICAL_METRICS, gradeWord, TOP5_LEAGUES, buildBenchmarkOverlays } from './physicalConfig';
+import { PHYSICAL_METRICS, gradeWord, TOP5_LEAGUES, TOP9_EUROPE_LEAGUES, buildBenchmarkOverlays } from './physicalConfig';
 import { PHYSICAL_METRIC_LABEL, PctBar, exportPhysicalCard } from './CustomScatter';
 import { radarColor, radarRowsSvg } from './TeamReport';
 import { teamPhysicalKey, buildTeamPhysPool, teamLeagueAvgFn } from './teamPhysical';
@@ -250,6 +250,7 @@ export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onO
       return [PHYSICAL_METRIC_LABEL[norm] || m.key, pct];
     }).filter(Boolean);
     const label = teamComparePreset === 'top5' ? `vs Top 5 Leagues (n=${pool?.n ?? 0})`
+      : teamComparePreset === 'top9' ? `vs Top 9 Europe (n=${pool?.n ?? 0})`
       : teamComparePreset === 'all' ? `vs All leagues (n=${pool?.n ?? 0})`
       : `vs ${[...teamCompareLeagues].sort().join(', ')} (n=${pool?.n ?? 0})`;
     return { rows, label, isLive: true };
@@ -463,6 +464,7 @@ export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onO
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', position: 'relative', flexWrap: 'wrap' }}>
                   <button onClick={() => { setTeamCompareLeagues(new Set()); setTeamComparePreset('own'); }} style={physBtn(teamComparePreset === 'own')}>Own league</button>
                   <button onClick={() => { const s = new Set(TOP5_LEAGUES.filter(l => physCompareOptions.includes(l))); setTeamCompareLeagues(s); setTeamComparePreset('top5'); }} style={physBtn(teamComparePreset === 'top5')}>Top 5 Leagues</button>
+                  <button onClick={() => { const s = new Set(TOP9_EUROPE_LEAGUES.filter(l => physCompareOptions.includes(l))); setTeamCompareLeagues(s); setTeamComparePreset('top9'); }} style={physBtn(teamComparePreset === 'top9')}>Top 9 Europe</button>
                   <button onClick={() => { setTeamCompareLeagues(new Set(physCompareOptions)); setTeamComparePreset('all'); }} style={physBtn(teamComparePreset === 'all')}>All leagues</button>
                   <button onClick={() => setTeamCompareOpen(v => !v)} style={physBtn(teamComparePreset === 'custom')}>Custom ▾</button>
                   <button onClick={() => setTeamBenchmarkOpen(v => !v)} style={physBtn(teamBenchmarkLeagues.size > 0, '#f472b6', '#f9a8d4')}>Benchmark ▾</button>
@@ -482,7 +484,7 @@ export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onO
                     <div style={physDropdown}>
                       <div style={physDropdownTitle}>Benchmark league average(s)</div>
                       <div style={{ display: 'flex', gap: 4, marginBottom: 6, flexWrap: 'wrap' }}>
-                        {[['None', () => new Set()], ['Top 5', () => new Set(TOP5_LEAGUES.filter(l => physCompareOptions.includes(l)))], ['All', () => new Set(physCompareOptions)]].map(([lbl, fn]) => (
+                        {[['None', () => new Set()], ['Top 5', () => new Set(TOP5_LEAGUES.filter(l => physCompareOptions.includes(l)))], ['Top 9 Europe', () => new Set(TOP9_EUROPE_LEAGUES.filter(l => physCompareOptions.includes(l)))], ['All', () => new Set(physCompareOptions)]].map(([lbl, fn]) => (
                           <button key={lbl} onClick={() => setTeamBenchmarkLeagues(fn())} style={{ background: 'transparent', border: '1px solid #1e2d45', color: '#94a3b8', borderRadius: 5, padding: '2px 7px', fontSize: 9.5, fontWeight: 600, cursor: 'pointer' }}>{lbl}</button>
                         ))}
                       </div>

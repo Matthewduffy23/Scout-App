@@ -35,7 +35,7 @@ import { Photo, Crest, useIsMobile, deliverPng, photoUrl } from './utils';
 import ScoutingCardModal from './ScoutingCardModal';
 import QuickCardModal from './QuickCard';
 import PlayerPagerModal from './PlayerPager';
-import { PHYSICAL_METRICS, physicalFor, physicalValue, physicalGrade, physicalArchetype, gradeWord, TOP5_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn, GRADE_WEIGHTS, ATHLETIC_GRADE_METRIC_NAMES, classifyArchetype, seasonBracket } from './physicalConfig';
+import { PHYSICAL_METRICS, physicalFor, physicalValue, physicalGrade, physicalArchetype, gradeWord, TOP5_LEAGUES, TOP9_EUROPE_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn, GRADE_WEIGHTS, ATHLETIC_GRADE_METRIC_NAMES, classifyArchetype, seasonBracket } from './physicalConfig';
 import { radarColor } from './TeamReport';
 import { teamCrest, leagueLogo } from './cardAssets';
 // Same physical-card layout/labels/export Custom Scatter uses — one
@@ -1226,6 +1226,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
     }
     const rc=roleCode?' '+roleCode:'';
     const label=comparePreset==='top5'?`vs Top 5 Leagues${rc} (n=${physPool?.n??0})`
+      :comparePreset==='top9'?`vs Top 9 Europe${rc} (n=${physPool?.n??0})`
       :comparePreset==='all'?`vs All leagues${rc} (n=${physPool?.n??0})`
       :`vs ${[...compareLeagues].sort().join(', ')}${rc} (n=${physPool?.n??0})`;
     return {rows, keys, label, isLive:true};
@@ -1273,7 +1274,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   const liveGradeLabel=React.useMemo(()=>{
     if(!physComparison?.isLive||!liveGradeArchetype) return null;
     const roleCode=player.roleKey?`${player.roleKey}s`:'';
-    const poolLabel=comparePreset==='top5'?'Top 5 Leagues':comparePreset==='all'?'All leagues':[...compareLeagues].sort().join(', ');
+    const poolLabel=comparePreset==='top5'?'Top 5 Leagues':comparePreset==='top9'?'Top 9 Europe':comparePreset==='all'?'All leagues':[...compareLeagues].sort().join(', ');
     return `vs ${poolLabel} ${roleCode}`;
   },[physComparison,liveGradeArchetype,comparePreset,compareLeagues,player.roleKey]);
   const displayGrade=liveGradeArchetype?liveGradeArchetype.grade:physGrade;
@@ -1603,6 +1604,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                   <div style={{display:'flex',gap:6,alignItems:'center',position:'relative',flexWrap:'wrap'}}>
                     <button onClick={()=>{setCompareLeagues(new Set());setComparePreset('own');}} style={{background:'transparent',border:`1px solid ${comparePreset==='own'?'#3b7de8':'#1e2d45'}`,color:comparePreset==='own'?'#93c5fd':'#64748b',borderRadius:6,padding:'3px 8px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>Own league</button>
                     <button onClick={()=>{const s=new Set(TOP5_LEAGUES.filter(l=>physCompareOptions.includes(l)));setCompareLeagues(s);setComparePreset('top5');}} style={{background:'transparent',border:`1px solid ${comparePreset==='top5'?'#3b7de8':'#1e2d45'}`,color:comparePreset==='top5'?'#93c5fd':'#64748b',borderRadius:6,padding:'3px 8px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>Top 5 Leagues</button>
+                    <button onClick={()=>{const s=new Set(TOP9_EUROPE_LEAGUES.filter(l=>physCompareOptions.includes(l)));setCompareLeagues(s);setComparePreset('top9');}} style={{background:'transparent',border:`1px solid ${comparePreset==='top9'?'#3b7de8':'#1e2d45'}`,color:comparePreset==='top9'?'#93c5fd':'#64748b',borderRadius:6,padding:'3px 8px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>Top 9 Europe</button>
                     <button onClick={()=>{setCompareLeagues(new Set(physCompareOptions));setComparePreset('all');}} style={{background:'transparent',border:`1px solid ${comparePreset==='all'?'#3b7de8':'#1e2d45'}`,color:comparePreset==='all'?'#93c5fd':'#64748b',borderRadius:6,padding:'3px 8px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>All leagues</button>
                     <button onClick={()=>setPhysCompareOpen(v=>!v)} style={{background:'transparent',border:`1px solid ${comparePreset==='custom'?'#3b7de8':'#1e2d45'}`,color:comparePreset==='custom'?'#93c5fd':'#64748b',borderRadius:6,padding:'3px 8px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>Custom ▾</button>
                     <button onClick={()=>setPhysBenchmarkOpen(v=>!v)} style={{background:'transparent',border:`1px solid ${benchmarkLeagues.size?'#f472b6':'#1e2d45'}`,color:benchmarkLeagues.size?'#f9a8d4':'#64748b',borderRadius:6,padding:'3px 8px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>Benchmark ▾</button>
@@ -1623,7 +1625,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                       <div style={{position:'absolute',right:0,top:26,background:'#0d1220',border:'1px solid #1e2d45',borderRadius:8,padding:8,zIndex:30,minWidth:170,maxHeight:220,overflowY:'auto',boxShadow:'0 4px 20px rgba(0,0,0,.5)'}}>
                         <div style={{fontSize:9,color:'#94a3b8',fontWeight:700,letterSpacing:'0.08em',textTransform:'uppercase',marginBottom:6}}>Benchmark league average(s)</div>
                         <div style={{display:'flex',gap:4,marginBottom:6,flexWrap:'wrap'}}>
-                          {[['None',()=>new Set()],['Top 5',()=>new Set(TOP5_LEAGUES.filter(l=>physCompareOptions.includes(l)))],['All',()=>new Set(physCompareOptions)]].map(([lbl,fn])=>(
+                          {[['None',()=>new Set()],['Top 5',()=>new Set(TOP5_LEAGUES.filter(l=>physCompareOptions.includes(l)))],['Top 9 Europe',()=>new Set(TOP9_EUROPE_LEAGUES.filter(l=>physCompareOptions.includes(l)))],['All',()=>new Set(physCompareOptions)]].map(([lbl,fn])=>(
                             <button key={lbl} onClick={()=>setBenchmarkLeagues(fn())} style={{background:'transparent',border:'1px solid #1e2d45',color:'#94a3b8',borderRadius:5,padding:'2px 7px',fontSize:9.5,fontWeight:600,cursor:'pointer'}}>{lbl}</button>
                           ))}
                         </div>

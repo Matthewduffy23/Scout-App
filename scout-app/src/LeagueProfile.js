@@ -1,22 +1,26 @@
-// LeagueProfile.js (item 5, release-dec-2) — a league profile modal, same
-// visual language and structure as TeamCard.js/PlayerCard.js: header (badge/
-// flag, strength+band+stars, region, teams, avg age, avg squad MV), Style
-// (17 dims as percentile bars vs all leagues, PPDA inverted), Physical (a
-// radar, same design as the player/team one — league badge in the circle,
-// no archetype line), Similar leagues (+physical toggle) and a small Next
-// Move chart pivoted on this league, a Teams table, and Top players by
-// position group. PNG export rasterizes the whole card, the same
-// html-to-image path every other export in this app uses.
+// LeagueProfile.js (item 5, release-dec-2; tidied up release-dec-3) — a league
+// profile modal, same visual language and structure as TeamCard.js/
+// PlayerCard.js: header (badge/flag, strength+band+stars, region, teams, avg
+// age, avg squad MV), Style (17 dims grouped into Attacking/Possession/
+// Defending & Pressing/Competitive balance, as percentile bars vs all
+// leagues, PPDA inverted and tagged), Physical (a radar, same design as the
+// player/team one — league badge in the circle, no archetype line, its own
+// Top 5/Top 9 Europe/All/Custom compare presets and PNG export), Similar
+// leagues (+physical toggle) and a compact Next Move summary with a button
+// to the full chart, a sortable Teams table, and Top players by position
+// group plus Top 5 by xValue/Potential. PNG export of the whole card
+// rasterizes it via html-to-image, the same path every other export in this
+// app uses; the Physical section also gets its own focused export via the
+// shared exportPhysicalCard primitive (same one players/teams use).
 import React, { useMemo, useRef, useState } from 'react';
 import { scoreBandColor, scoreToStars, leagueToBand, leagueToRegion } from './constants';
-import { teamCrest, leagueLogo, leagueFlag } from './cardAssets';
-import { PctBar, PHYSICAL_METRIC_LABEL } from './CustomScatter';
-import { buildBenchmarkOverlays } from './physicalConfig';
-import { radarRowsSvg, radarColor } from './TeamReport';
+import { teamCrest, teamFotmobId, leagueLogo, leagueFlag } from './cardAssets';
+import { PctBar, PHYSICAL_METRIC_LABEL, exportPhysicalCard } from './CustomScatter';
+import { TOP5_LEAGUES, TOP9_EUROPE_LEAGUES, buildBenchmarkOverlays } from './physicalConfig';
+import { radarRowsSvg } from './TeamReport';
 import { teamPhysicalKey } from './teamPhysical';
-import { ScatterView } from './ScatterChart';
 import PlayerCard from './PlayerCard';
-import { useIsMobile, deliverPng } from './utils';
+import { Photo, useIsMobile, deliverPng } from './utils';
 import { ensureMontserratEmbedded, MONTSERRAT_EMBED_CSS } from './CoachCard';
 
 function Stars({ score, size = 13 }) {
@@ -42,29 +46,136 @@ const normLg = l => String(l || '').trim().replace(/\.$/, '').toLowerCase();
 // convention (same alias LeagueStyleView.js's table uses).
 const toDotName = lg => lg.replace(/^Saudi(?=\s\d)/, 'Saudi Arabia') + '.';
 const round1 = v => (v == null ? null : Math.round(v * 10) / 10);
+// Same 5-band colour scale as LeagueStyleView.js's league table (duplicated
+// rather than imported — that file renders LeagueProfile, so importing back
+// would be circular; same reasoning as every other normLg-style helper in
+// this app). Keeps "strength coloured like the league table" literal.
+const levelColor = (level) => {
+  if (level == null) return '#64748b';
+  if (level >= 85) return '#22c55e';
+  if (level >= 70) return '#4ade80';
+  if (level >= 55) return '#facc15';
+  if (level >= 40) return '#fb923c';
+  return '#f87171';
+};
 
 // Percentile of `val` within `arr` via count(<=val)/n*100 (count(>=val) when
 // lowerBetter) — same convention every client-computed percentile in this
-// app already uses, and the one place PPDA's direction gets corrected for
-// the Style section (its own ScatterView-based display elsewhere uses the
-// neg/lowerNote field trick; a plain percentile bar just flips the count).
+// app already uses. PPDA is the one dim passed lowerBetter=true: a league
+// that presses a lot has a LOW raw PPDA, so counting how many leagues have a
+// value >= it is what makes a big bar mean "presses more" instead of "allows
+// more passes per challenge", the literal raw-value direction.
 function pctOfRaw(arr, val, lowerBetter = false) {
   if (!arr || !arr.length || val == null) return null;
   const n = lowerBetter ? arr.filter(v => v >= val).length : arr.filter(v => v <= val).length;
   return Math.round(n / arr.length * 100);
 }
 
+// Small pill marking a bar whose raw value runs the opposite way to its
+// percentile — instead of squeezing "(lower = more pressing)" into the label
+// itself (that's still the literal truth, just not the text any more).
+function InvertedTag() {
+  return (
+    <span title="Lower raw value = more pressing. The bar and percentile already read the right way round — a bigger bar always means more of what the label says." style={{
+      fontSize: 7, fontWeight: 800, color: '#94a3b8', background: '#1e2d45', borderRadius: 3, padding: '1px 4px',
+      marginLeft: 5, letterSpacing: '0.04em', textTransform: 'uppercase', cursor: 'help', verticalAlign: 1,
+    }}>inv</span>
+  );
+}
+
+// Reusable team crest <img> — falls back from the self-hosted mirror
+// (cardAssets.js's TEAM_FOTMOB_MAP, ~3,444 entries but not every club has a
+// mirrored PNG, e.g. Hull City) to Fotmob's own public CDN under the same
+// team id, instead of just hiding on a 404. Same "never just hide" fix
+// already applied to league badges.
+function TeamCrestImg({ team, size = 16 }) {
+  const primary = teamCrest(team);
+  const fid = teamFotmobId(team);
+  const fallback = fid ? `https://images.fotmob.com/image_resources/logo/teamlogo/${fid}.png` : '';
+  const src = primary || fallback;
+  if (!src) return null;
+  return <img src={src} alt="" style={{ width: size, height: size, objectFit: 'contain', flexShrink: 0 }}
+    onError={e => { if (fallback && e.target.src !== fallback) e.target.src = fallback; else e.target.style.display = 'none'; }} />;
+}
+
+function PlayerMiniCard({ p, scoreVal, scoreColor, onClick }) {
+  return (
+    <div onClick={onClick} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 6px', borderRadius: 7, cursor: 'pointer', background: '#07090f', border: '1px solid #131c2e' }}>
+      <Photo name={p.name} team={p.team} size={28} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 11, fontWeight: 700, color: '#e2e8f4', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 9.5, color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden' }}>
+          <TeamCrestImg team={p.team} size={11} />
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.team}</span>
+          {p.age != null && <span style={{ flexShrink: 0 }}>· {p.age}y</span>}
+        </div>
+      </div>
+      <div style={{ fontSize: 12, fontWeight: 800, color: scoreColor || '#93c5fd', flexShrink: 0 }}>{scoreVal}</div>
+    </div>
+  );
+}
+
 const SEC = { background: '#0d1624', border: '1px solid #1e2d45', borderRadius: 9, padding: '12px 14px' };
 const SEC_TITLE = { fontSize: 9, fontWeight: 700, color: '#c8d4e8', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 10 };
 const LBL = { fontSize: 8, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#64748b' };
 const VAL = { fontSize: 14, fontWeight: 800, color: '#e2e8f4', marginTop: 2 };
+const GROUP_LBL = { fontSize: 9, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 5 };
 
-export default function LeagueProfile({ leagueName, data, teams = [], players = [], physicalData = null, teamPhysicalRanks = null, onOpenTeam, onClose, onPickLeague }) {
+const physBtn = (active, borderColor = '#3b7de8', textColor = '#93c5fd') => ({
+  background: 'transparent', border: `1px solid ${active ? borderColor : '#1e2d45'}`, color: active ? textColor : '#64748b',
+  borderRadius: 6, padding: '3px 8px', fontSize: 9.5, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap',
+});
+const physDropdown = { position: 'absolute', right: 0, top: 26, background: '#0d1220', border: '1px solid #1e2d45', borderRadius: 8, padding: 8, zIndex: 30, minWidth: 180, maxHeight: 240, overflowY: 'auto', boxShadow: '0 4px 20px rgba(0,0,0,.5)' };
+const physDropdownTitle = { fontSize: 9, color: '#94a3b8', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 6 };
+const physCheckRow = active => ({ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', marginBottom: 3, fontSize: 11, color: active ? '#93c5fd' : '#94a3b8' });
+const physCheckbox = active => ({ width: 11, height: 11, borderRadius: 2, border: `1px solid ${active ? '#3b7de8' : '#475569'}`, background: active ? '#3b7de8' : 'transparent', flexShrink: 0 });
+
+// The 17 style dims, grouped the same way player/team cards group their own
+// metric percentiles. "(spread)" dims measure how much teams WITHIN a league
+// differ from each other on that stat (competitive balance / parity), not a
+// value judgement on the league itself — so they get a plain-English label
+// but no inverted tag.
+const STYLE_GROUPS = [
+  ['Attacking', ['Shots p90', 'Crosses p90', 'Dribbles p90', 'Progressive Runs p90', 'Through Passes p90']],
+  ['Possession', ['Passes p90', 'Pass Accuracy %', 'Long Pass Share', 'Progressive Passes p90', 'Passes to Final Third p90']],
+  ['Defending & Pressing', ['PPDA', 'Defensive Duels p90', 'Aerial Duels p90']],
+  ['Competitive balance', ['Possession % (spread)', 'PPDA (spread)', 'Passes p90 (spread)', 'Long Pass Share (spread)']],
+];
+const SPREAD_PLAIN_LABEL = {
+  'Possession % (spread)': 'Possession gap between teams',
+  'PPDA (spread)': 'Pressing gap between teams',
+  'Passes p90 (spread)': 'Passing volume gap between teams',
+  'Long Pass Share (spread)': 'Long-ball gap between teams',
+};
+
+// data.leagues keys are bare ("England 1"); TOP5_LEAGUES/TOP9_EUROPE_LEAGUES
+// use the rest of the app's trailing-period convention ("England 1.") —
+// stripped here once so the compare/benchmark presets below actually match
+// instead of silently finding zero leagues and falling back to "all".
+const BARE_TOP5 = TOP5_LEAGUES.map(l => l.replace(/\.$/, ''));
+const BARE_TOP9_EUROPE = TOP9_EUROPE_LEAGUES.map(l => l.replace(/\.$/, ''));
+
+const TEAM_COLS = [
+  ['team', 'Team', t => t.team, true],
+  ['score', 'Score', t => t.score],
+  ['attack', 'Attack', t => t.attack],
+  ['defence', 'Defence', t => t.defence],
+  ['possession', 'Possession', t => t.possession],
+  ['pressing', 'Pressing', t => t.pressing],
+  ['style', 'Style', t => t.style, true],
+];
+
+export default function LeagueProfile({ leagueName, data, teams = [], players = [], physicalData = null, teamPhysicalRanks = null, onOpenTeam, onOpenNextMove, onClose, onPickLeague }) {
   const isMobile = useIsMobile();
   const rec = data.leagues[leagueName];
   const [includePhysicalSimilar, setIncludePhysicalSimilar] = useState(false);
   const [benchmarkLeagues, setBenchmarkLeagues] = useState(() => new Set());
   const [benchmarkOpen, setBenchmarkOpen] = useState(false);
+  const [physComparePreset, setPhysComparePreset] = useState('all');
+  const [physCompareLeagues, setPhysCompareLeagues] = useState(() => new Set());
+  const [physCompareOpen, setPhysCompareOpen] = useState(false);
+  const [physExportBusy, setPhysExportBusy] = useState(false);
+  const [teamSort, setTeamSort] = useState({ col: 'score', asc: false });
   const [selPlayer, setSelPlayer] = useState(null);
   const [exportBusy, setExportBusy] = useState(false);
   const cardRef = useRef(null);
@@ -80,38 +191,56 @@ export default function LeagueProfile({ leagueName, data, teams = [], players = 
   const avgAge = useMemo(() => { const vs = leagueTeams.map(t => t.avgAge).filter(v => v != null); return vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : null; }, [leagueTeams]);
   const avgMV = useMemo(() => { const vs = leagueTeams.map(t => t.totalMV).filter(v => v != null); return vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : null; }, [leagueTeams]);
 
-  const allLeagueRecs = useMemo(() => Object.values(data.leagues), [data]);
+  // Every league, carrying its own (bare) name — Object.values alone (the
+  // original shape here) can't be filtered/matched back to a league name.
+  const allLeagueEntries = useMemo(() => Object.entries(data.leagues).map(([league, r]) => ({ league, ...r })), [data]);
 
-  const styleRows = useMemo(() => {
+  const styleGroups = useMemo(() => {
     if (!rec) return [];
-    return (data.meta.dims || []).map(dim => {
-      const val = rec.dims?.[dim];
-      if (val == null) return null;
-      const vals = allLeagueRecs.map(l => l.dims?.[dim]).filter(v => v != null);
-      const pct = pctOfRaw(vals, val, dim === 'PPDA');
-      return pct == null ? null : [dim === 'PPDA' ? 'PPDA (lower = more pressing)' : dim, pct];
-    }).filter(Boolean);
-  }, [data, rec, allLeagueRecs]);
+    const dims = new Set(data.meta.dims || []);
+    return STYLE_GROUPS.map(([group, keys]) => {
+      const rows = keys.filter(k => dims.has(k)).map(dim => {
+        const val = rec.dims?.[dim];
+        if (val == null) return null;
+        const vals = allLeagueEntries.map(l => l.dims?.[dim]).filter(v => v != null);
+        const pct = pctOfRaw(vals, val, dim === 'PPDA');
+        if (pct == null) return null;
+        return { dim, label: SPREAD_PLAIN_LABEL[dim] || dim, pct, val: round1(val), inverted: dim === 'PPDA' };
+      }).filter(Boolean);
+      return [group, rows];
+    }).filter(([, rows]) => rows.length);
+  }, [data, rec, allLeagueEntries]);
 
   const physKeys = (data.meta.physicalDims || []).map(m => m.replace(/ /g, '_'));
+  // Compare presets choose the PERCENTILE POOL (same idea as the player/team
+  // physical section's Own league/Top 5/Top 9 Europe/All/Custom toggle — a
+  // league has no "own league" equivalent, so this starts at All).
+  const physCompareOptions = useMemo(() => Object.keys(data.leagues).filter(lg => lg !== leagueName && data.leagues[lg].physicalRaw).sort(), [data, leagueName]);
+  const physPoolEntries = useMemo(() => physCompareLeagues.size ? allLeagueEntries.filter(l => physCompareLeagues.has(l.league)) : allLeagueEntries, [allLeagueEntries, physCompareLeagues]);
   const physRows = useMemo(() => {
     if (!rec?.physicalRaw) return [];
     return (data.meta.physicalDims || []).map(m => {
       const key = m.replace(/ /g, '_');
       const val = rec.physicalRaw?.[key];
       if (val == null) return null;
-      const vals = allLeagueRecs.map(l => l.physicalRaw?.[key]).filter(v => v != null);
+      const vals = physPoolEntries.map(l => l.physicalRaw?.[key]).filter(v => v != null);
       const norm = m.replace(/_/g, ' ').toLowerCase();
       const pct = pctOfRaw(vals, val);
       return pct == null ? null : [PHYSICAL_METRIC_LABEL[norm] || m, pct];
     }).filter(Boolean);
-  }, [data, rec, allLeagueRecs, physKeys]);
+  }, [data, rec, physPoolEntries, physKeys]);
+  const physCohortLine = useMemo(() => {
+    const n = physPoolEntries.filter(l => l.physicalRaw).length;
+    const word = physComparePreset === 'top5' ? 'Top 5 Leagues' : physComparePreset === 'top9' ? 'Top 9 Europe'
+      : physComparePreset === 'all' ? 'All leagues' : [...physCompareLeagues].sort().join(', ');
+    return `vs ${n} ${word}`;
+  }, [physPoolEntries, physComparePreset, physCompareLeagues]);
 
   const benchPool = useMemo(() => {
     const raw = {};
-    for (const key of physKeys) raw[key] = allLeagueRecs.map(l => l.physicalRaw?.[key]).filter(v => v != null);
+    for (const key of physKeys) raw[key] = allLeagueEntries.map(l => l.physicalRaw?.[key]).filter(v => v != null);
     return raw;
-  }, [allLeagueRecs, physKeys]);
+  }, [allLeagueEntries, physKeys]);
   const benchGetAvg = (league, key) => data.leagues[league]?.physicalRaw?.[key] ?? null;
   const benchmarks = useMemo(() => buildBenchmarkOverlays(benchmarkLeagues, physKeys, benchPool, benchGetAvg),
     [benchmarkLeagues, benchPool, physKeys, data]);
@@ -133,26 +262,31 @@ export default function LeagueProfile({ leagueName, data, teams = [], players = 
     }
     return out;
   }, [players, leagueName]);
+  const topByXValue = useMemo(() => {
+    const want = normLg(leagueName);
+    return players.filter(p => normLg(p.league) === want && p.xValue).sort((a, b) => b.xValue - a.xValue).slice(0, 5);
+  }, [players, leagueName]);
+  const topByPotential = useMemo(() => {
+    const want = normLg(leagueName);
+    return players.filter(p => normLg(p.league) === want && p.potentialScore != null && p.age != null && p.age <= 23)
+      .sort((a, b) => b.potentialScore - a.potentialScore).slice(0, 5);
+  }, [players, leagueName]);
 
-  // Mini Next Move chart, pivoted on this league — style-only distance (no
-  // blend toggle, this is a small embedded summary, not the full Next Move
-  // tool). Auto-highlights this league + its top similar ones.
-  const styleIdx = useMemo(() => new Map(data.distanceMeta.styleOrder.map((lg, i) => [lg, i])), [data]);
-  const miniItems = useMemo(() => Object.entries(data.leagues).map(([league, r]) => ({ league, ...r })), [data]);
-  const miniBuildFields = useMemo(() => () => {
-    const pi = styleIdx.get(leagueName);
-    return [
-      { key: 'level', group: 'Overview', label: 'League strength', get: l => l.level ?? null },
-      { key: 'styleDist', group: 'From here', label: `Style distance from ${leagueName}`, get: l => {
-        if (l.league === leagueName) return 0;
-        const j = styleIdx.get(l.league);
-        return (pi == null || j == null) ? null : data.styleDistance[pi][j];
-      } },
-      { key: 'levelDiff', group: 'From here', label: `Level diff from ${leagueName}`, get: l => (l.level != null && rec?.level != null) ? round1(l.level - rec.level) : null },
-    ];
-  }, [data, leagueName, styleIdx, rec]);
-  const miniAutoHighlight = useMemo(() => [leagueName, ...((rec?.similar || []).slice(0, 4).map(s => s.league))], [leagueName, rec]);
-  const miniColorOf = () => ({ g: 'all', color: '#60a5fa' });
+  const sortedTeams = useMemo(() => {
+    const col = TEAM_COLS.find(c => c[0] === teamSort.col);
+    const arr = [...leagueTeams];
+    if (!col) return arr;
+    arr.sort((a, b) => {
+      const av = col[2](a), bv = col[2](b);
+      if (av == null) return bv == null ? 0 : 1;
+      if (bv == null) return -1;
+      if (col[3]) return teamSort.asc ? String(av).localeCompare(bv) : String(bv).localeCompare(av);
+      return teamSort.asc ? av - bv : bv - av;
+    });
+    return arr;
+  }, [leagueTeams, teamSort]);
+  const onTeamSort = key => setTeamSort(s => s.col === key ? { col: key, asc: !s.asc } : { col: key, asc: false });
+  const gradeOf = t => teamPhysicalRanks ? teamPhysicalRanks.get(teamPhysicalKey(t.team, t.league, t.season))?.athleticGrade?.pct ?? null : null;
 
   const exportLeaguePng = async () => {
     if (!cardRef.current) return;
@@ -165,6 +299,25 @@ export default function LeagueProfile({ leagueName, data, teams = [], players = 
       const dataUrl = await toPng(cardRef.current, opts);
       if (dataUrl) await deliverPng(dataUrl, `${leagueName.replace(/\W+/g, '_')}_profile.png`);
     } finally { setExportBusy(false); }
+  };
+
+  // Dedicated Physical-section export, same shared primitive the player/team
+  // physical cards use: league badge (or flag) in the big circle, country
+  // flag next to the name line, league logo next to the league+season line,
+  // no archetype, a "vs <comparison>" line, benchmark legend.
+  const exportLeaguePhysicalPng = async () => {
+    if (!physRows.length) return;
+    setPhysExportBusy(true);
+    try {
+      await exportPhysicalCard({
+        label: leagueName, team: country, league: leagueName, season: rec.seasonsUsed?.[0] || null,
+        athleticGrade: rec.physicalScore != null ? Math.round(rec.physicalScore) : null,
+        gradeLabel: 'Physical index',
+        radarRows: physRows, cohortLine: physCohortLine, hasPer90Note: true, benchmarks,
+        headerPhotoUrl: logo || flag, headerCrestUrl: flag, headerLeagueLogoUrl: logo || flag,
+        filenamePrefix: 'league_physical',
+      });
+    } finally { setPhysExportBusy(false); }
   };
 
   if (!rec) return null;
@@ -202,37 +355,68 @@ export default function LeagueProfile({ leagueName, data, teams = [], players = 
             {/* Style */}
             <div style={SEC}>
               <div style={SEC_TITLE}>Style — {rec.styleScore ?? '—'}</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                {styleRows.map(([label, pct]) => <PctBar key={label} label={label} pct={pct} />)}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {styleGroups.map(([group, rows]) => (
+                  <div key={group}>
+                    <div style={GROUP_LBL}>{group}</div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                      {rows.map(r => (
+                        <PctBar key={r.dim} label={<>{r.label}{r.inverted && <InvertedTag />}</>} pct={r.pct} val={r.val} />
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
-              <div style={{ marginTop: 6, fontSize: 9, color: '#334155' }}>Percentile vs all {allLeagueRecs.length} leagues.</div>
+              <div style={{ marginTop: 8, fontSize: 9, color: '#334155' }}>Percentile vs all {allLeagueEntries.length} leagues · right value = raw. PPDA is tagged <InvertedTag /> — a bigger bar always means more pressing, even though its raw value runs the other way.</div>
             </div>
 
             {/* Physical */}
             <div style={SEC}>
-              <div style={{ ...SEC_TITLE, display: 'flex', justifyContent: 'space-between', alignItems: 'center', position: 'relative' }}>
+              <div style={{ ...SEC_TITLE, display: 'flex', justifyContent: 'space-between', alignItems: 'center', position: 'relative', flexWrap: 'wrap', gap: 6 }}>
                 <span>Physical — {rec.physicalScore ?? '—'}</span>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button onClick={() => setBenchmarkOpen(v => !v)} style={{ background: 'transparent', border: `1px solid ${benchmarkLeagues.size ? '#f472b6' : '#1e2d45'}`, color: benchmarkLeagues.size ? '#f9a8d4' : '#64748b', borderRadius: 6, padding: '3px 8px', fontSize: 9.5, fontWeight: 700, cursor: 'pointer' }}>Benchmark ▾</button>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button onClick={() => { setPhysCompareLeagues(new Set()); setPhysComparePreset('all'); }} style={physBtn(physComparePreset === 'all')}>All leagues</button>
+                  <button onClick={() => { setPhysCompareLeagues(new Set(BARE_TOP5.filter(l => physCompareOptions.includes(l)))); setPhysComparePreset('top5'); }} style={physBtn(physComparePreset === 'top5')}>Top 5 Leagues</button>
+                  <button onClick={() => { setPhysCompareLeagues(new Set(BARE_TOP9_EUROPE.filter(l => physCompareOptions.includes(l)))); setPhysComparePreset('top9'); }} style={physBtn(physComparePreset === 'top9')}>Top 9 Europe</button>
+                  <button onClick={() => setPhysCompareOpen(v => !v)} style={physBtn(physComparePreset === 'custom')}>Custom ▾</button>
+                  <button onClick={() => setBenchmarkOpen(v => !v)} style={physBtn(benchmarkLeagues.size > 0, '#f472b6', '#f9a8d4')}>Benchmark ▾</button>
+                  <button onClick={exportLeaguePhysicalPng} disabled={physExportBusy} style={{ background: '#0e2040', border: '1px solid #3b7de8', color: '#93c5fd', borderRadius: 6, padding: '3px 9px', fontSize: 10, fontWeight: 700, cursor: 'pointer', opacity: physExportBusy ? 0.6 : 1, whiteSpace: 'nowrap' }}>{physExportBusy ? 'Exporting…' : '⬇ PNG'}</button>
+                  {physCompareOpen && (
+                    <div style={physDropdown}>
+                      <div style={physDropdownTitle}>Compare vs league(s)</div>
+                      {physCompareOptions.map(lg => (
+                        <label key={lg} style={physCheckRow(physCompareLeagues.has(lg))}
+                          onClick={() => { setPhysCompareLeagues(s => { const n = new Set(s); n.has(lg) ? n.delete(lg) : n.add(lg); return n; }); setPhysComparePreset('custom'); }}>
+                          <div style={physCheckbox(physCompareLeagues.has(lg))} /><span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{lg}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  {benchmarkOpen && (
+                    <div style={physDropdown}>
+                      <div style={physDropdownTitle}>Benchmark league average(s)</div>
+                      <div style={{ display: 'flex', gap: 4, marginBottom: 6, flexWrap: 'wrap' }}>
+                        {[['None', () => new Set()], ['Top 5', () => new Set(BARE_TOP5.filter(l => physCompareOptions.includes(l)))], ['Top 9 Europe', () => new Set(BARE_TOP9_EUROPE.filter(l => physCompareOptions.includes(l)))], ['All', () => new Set(physCompareOptions)]].map(([lbl, fn]) => (
+                          <button key={lbl} onClick={() => setBenchmarkLeagues(fn())} style={{ background: 'transparent', border: '1px solid #1e2d45', color: '#94a3b8', borderRadius: 5, padding: '2px 7px', fontSize: 9.5, fontWeight: 600, cursor: 'pointer' }}>{lbl}</button>
+                        ))}
+                      </div>
+                      {physCompareOptions.map(lg => (
+                        <label key={lg} style={{ ...physCheckRow(benchmarkLeagues.has(lg)), color: benchmarkLeagues.has(lg) ? '#f9a8d4' : '#94a3b8' }}
+                          onClick={() => setBenchmarkLeagues(s => { const n = new Set(s); n.has(lg) ? n.delete(lg) : n.add(lg); return n; })}>
+                          <div style={{ ...physCheckbox(benchmarkLeagues.has(lg)), border: `1px solid ${benchmarkLeagues.has(lg) ? '#f472b6' : '#475569'}`, background: benchmarkLeagues.has(lg) ? '#f472b6' : 'transparent' }} /><span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{lg}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                {benchmarkOpen && (
-                  <div style={{ position: 'absolute', right: 0, top: 26, background: '#0d1220', border: '1px solid #1e2d45', borderRadius: 8, padding: 8, zIndex: 30, minWidth: 170, maxHeight: 220, overflowY: 'auto', boxShadow: '0 4px 20px rgba(0,0,0,.5)' }}>
-                    {Object.keys(data.leagues).filter(lg => lg !== leagueName && data.leagues[lg].physicalRaw).sort().map(lg => (
-                      <label key={lg} style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', marginBottom: 3, fontSize: 11, color: benchmarkLeagues.has(lg) ? '#f9a8d4' : '#94a3b8' }}
-                        onClick={() => setBenchmarkLeagues(s => { const n = new Set(s); n.has(lg) ? n.delete(lg) : n.add(lg); return n; })}>
-                        <div style={{ width: 11, height: 11, borderRadius: 2, border: `1px solid ${benchmarkLeagues.has(lg) ? '#f472b6' : '#475569'}`, background: benchmarkLeagues.has(lg) ? '#f472b6' : 'transparent', flexShrink: 0 }} />
-                        <span>{lg}</span>
-                      </label>
-                    ))}
-                  </div>
-                )}
               </div>
               {physRows.length ? (
-                <div style={{ position: 'relative', width: 260, height: 260, margin: '0 auto' }}>
-                  <svg viewBox="0 0 260 260" width="100%" height="100%"
-                    dangerouslySetInnerHTML={{ __html: radarRowsSvg(260, 260, physRows, { wrapLabels: true, radius: 85, labelGap: 10, fontSize: 9, benchmarks }) }} />
+                <div style={{ position: 'relative', width: '100%', maxWidth: 420, height: 380, margin: '0 auto' }}>
+                  <svg viewBox="0 0 420 380" width="100%" height="100%"
+                    dangerouslySetInnerHTML={{ __html: radarRowsSvg(420, 380, physRows, { wrapLabels: true, radius: 130, labelGap: 11, fontSize: 10, benchmarks }) }} />
                 </div>
               ) : <div style={{ fontSize: 11, color: '#64748b' }}>No physical coverage for this league.</div>}
+              {physRows.length > 0 && <div style={{ textAlign: 'center', fontSize: 10.5, color: '#94a3b8', marginTop: 2 }}>{physCohortLine}</div>}
               {benchmarks.length > 0 && (
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', marginTop: 6 }}>
                   {benchmarks.map(bm => (
@@ -244,38 +428,51 @@ export default function LeagueProfile({ leagueName, data, teams = [], players = 
               )}
             </div>
 
-            {/* Similar leagues + mini Next Move */}
+            {/* Similar leagues + Next Move summary */}
             <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-              <div style={{ ...SEC, flex: 1, minWidth: 260 }}>
+              <div style={{ ...SEC, flex: 1, minWidth: 280 }}>
                 <div style={{ ...SEC_TITLE, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span>Similar leagues</span>
                   {rec.similarPhysical && (
-                    <label style={{ fontSize: 9.5, color: includePhysicalSimilar ? '#93c5fd' : '#94a3b8', cursor: 'pointer', textTransform: 'none', fontWeight: 600, letterSpacing: 0 }} onClick={() => setIncludePhysicalSimilar(v => !v)}>
-                      <input type="checkbox" checked={includePhysicalSimilar} onChange={() => {}} /> +physical
-                    </label>
+                    <button onClick={() => setIncludePhysicalSimilar(v => !v)} style={physBtn(includePhysicalSimilar, '#60a5fa', '#93c5fd')}>+physical</button>
                   )}
                 </div>
-                {similarList.slice(0, 10).map((s, i) => (
-                  <div key={s.league} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid #131c2e', fontSize: 11, cursor: onPickLeague ? 'pointer' : 'default' }}
-                    onClick={() => onPickLeague && onPickLeague(s.league)}>
-                    <span style={{ color: '#e2e8f4' }}>{i + 1}. {s.league}</span>
-                    <span style={{ color: '#60a5fa', fontWeight: 700 }}>{s.similarity}%</span>
-                  </div>
-                ))}
-              </div>
-              <div style={{ ...SEC, flex: 1.3, minWidth: 320 }}>
-                <div style={SEC_TITLE}>Next Move from {leagueName}</div>
-                <div style={{ height: 280 }}>
-                  <ScatterView
-                    items={miniItems} idOf={l => l.league} nameOf={l => l.league} subOf={l => `Level ${l.level ?? '—'}`}
-                    tooltipLines={l => [`Level ${l.level ?? '—'}`]} buildFields={miniBuildFields}
-                    defaultX="styleDist" defaultY="levelDiff" metricLabel="League metric"
-                    colorModes={[]} colorOf={miniColorOf} legendBase={() => []} scoreQuad={null} targetTiers={null}
-                    groups={[]} noun="league" openLabel="Open league" onSelect={l => onPickLeague && onPickLeague(l.league)} selectOnClick
-                    autoHighlightIds={miniAutoHighlight} contextLabel={`${miniItems.length} leagues`}
-                    defaultMedianOn={false} defaultSample={miniItems.length}
-                  />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {similarList.slice(0, 10).map((s, i) => {
+                    const sRec = data.leagues[s.league];
+                    const sDotName = toDotName(s.league);
+                    const sLogo = leagueLogo(sDotName), sFlag = leagueFlag(sDotName);
+                    const simColor = s.similarity >= 70 ? '#22c55e' : s.similarity >= 50 ? '#f59e0b' : '#64748b';
+                    return (
+                      <div key={s.league} onClick={() => onPickLeague && onPickLeague(s.league)}
+                        style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 0', borderBottom: '1px solid #131c2e', cursor: onPickLeague ? 'pointer' : 'default' }}>
+                        <div style={{ width: 14, fontSize: 9.5, color: '#475569', flexShrink: 0 }}>{i + 1}</div>
+                        {(sLogo || sFlag) && <img src={sLogo || sFlag} alt="" style={{ width: 16, height: 16, objectFit: 'contain', flexShrink: 0 }}
+                          onError={e => { if (sFlag && e.target.src !== sFlag) e.target.src = sFlag; else e.target.style.display = 'none'; }} />}
+                        <div style={{ flex: 1, minWidth: 0, fontSize: 11, color: '#e2e8f4', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{s.league}</div>
+                        <div style={{ width: 24, fontSize: 10.5, fontWeight: 700, color: sRec?.level != null ? levelColor(sRec.level) : '#64748b', textAlign: 'right', flexShrink: 0 }}>{sRec?.level ?? '—'}</div>
+                        <div style={{ width: 56, flexShrink: 0 }}>
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', fontSize: 11, fontWeight: 800, color: simColor }}>{s.similarity}%</div>
+                          <div style={{ height: 3, background: '#0c1120', borderRadius: 2, marginTop: 2 }}>
+                            <div style={{ width: `${Math.max(0, Math.min(100, s.similarity))}%`, height: '100%', borderRadius: 2, background: simColor }} />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
+              </div>
+              <div style={{ ...SEC, flex: 1, minWidth: 260, display: 'flex', flexDirection: 'column' }}>
+                <div style={SEC_TITLE}>Next Move from {leagueName}</div>
+                <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 10 }}>Closest leagues by style distance. Open the full chart to plot it, switch to Level diff or Blend, or measure from a different league.</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 12 }}>
+                  {(rec.similar || []).slice(0, 4).map(s => (
+                    <div key={s.league} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+                      <span style={{ color: '#e2e8f4' }}>{s.league}</span><span style={{ color: '#60a5fa', fontWeight: 700 }}>{s.similarity}% similar</span>
+                    </div>
+                  ))}
+                </div>
+                {onOpenNextMove && <button onClick={() => onOpenNextMove(leagueName)} style={{ marginTop: 'auto', background: '#0e2040', border: '1px solid #3b7de8', color: '#93c5fd', borderRadius: 6, padding: '7px 10px', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>Open Next Move from this league →</button>}
               </div>
             </div>
 
@@ -286,28 +483,30 @@ export default function LeagueProfile({ leagueName, data, teams = [], players = 
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11 }}>
                   <thead>
                     <tr>
-                      {['', 'Team', 'Score', 'Attack', 'Defence', 'Possession', 'Pressing', 'Style', 'Phys. grade'].map(h => (
-                        <th key={h} style={{ textAlign: h === 'Team' || h === '' ? 'left' : 'right', padding: '4px 8px', color: '#94a3b8', fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', borderBottom: '1px solid #1e2d45', whiteSpace: 'nowrap' }}>{h}</th>
+                      <th style={{ padding: '4px 8px', borderBottom: '1px solid #1e2d45' }} />
+                      {TEAM_COLS.map(([key, label, , isStr]) => (
+                        <th key={key} onClick={() => onTeamSort(key)} style={{ textAlign: isStr ? 'left' : 'right', padding: '4px 8px', color: teamSort.col === key ? '#93c5fd' : '#94a3b8', fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', borderBottom: '1px solid #1e2d45', whiteSpace: 'nowrap', cursor: 'pointer' }}>
+                          {label}{teamSort.col === key ? (teamSort.asc ? ' ↑' : ' ↓') : ''}
+                        </th>
                       ))}
+                      <th onClick={() => onTeamSort('grade')} style={{ textAlign: 'right', padding: '4px 8px', color: teamSort.col === 'grade' ? '#93c5fd' : '#94a3b8', fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', borderBottom: '1px solid #1e2d45', whiteSpace: 'nowrap', cursor: 'pointer' }}>
+                        Phys. grade{teamSort.col === 'grade' ? (teamSort.asc ? ' ↑' : ' ↓') : ''}
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {leagueTeams.map(t => {
-                      const grade = teamPhysicalRanks
-                        ? teamPhysicalRanks.get(teamPhysicalKey(t.team, t.league, t.season))?.athleticGrade?.pct ?? null
-                        : null;
+                    {sortedTeams.map(t => {
+                      const grade = gradeOf(t);
                       return (
                         <tr key={t.team + t.season} style={{ cursor: onOpenTeam ? 'pointer' : 'default' }} onClick={() => onOpenTeam && onOpenTeam({ team: t.team, league: t.league, season: t.season })}>
-                          <td style={{ padding: '4px 8px', borderBottom: '1px solid #131c2e' }}>
-                            {teamCrest(t.team) && <img src={teamCrest(t.team)} alt="" style={{ width: 16, height: 16, objectFit: 'contain' }} onError={e => { e.target.style.display = 'none'; }} />}
-                          </td>
+                          <td style={{ padding: '4px 8px', borderBottom: '1px solid #131c2e' }}><TeamCrestImg team={t.team} size={16} /></td>
                           <td style={{ padding: '4px 8px', borderBottom: '1px solid #131c2e', color: '#e2e8f4', fontWeight: 600, whiteSpace: 'nowrap' }}>{t.team}</td>
                           <td style={{ padding: '4px 8px', borderBottom: '1px solid #131c2e', textAlign: 'right', color: '#93c5fd', fontWeight: 700 }}>{t.score != null ? t.score.toFixed(1) : '—'}</td>
                           <td style={{ padding: '4px 8px', borderBottom: '1px solid #131c2e', textAlign: 'right', color: '#cbd5e1' }}>{t.attack ?? '—'}</td>
                           <td style={{ padding: '4px 8px', borderBottom: '1px solid #131c2e', textAlign: 'right', color: '#cbd5e1' }}>{t.defence ?? '—'}</td>
                           <td style={{ padding: '4px 8px', borderBottom: '1px solid #131c2e', textAlign: 'right', color: '#cbd5e1' }}>{t.possession ?? '—'}</td>
                           <td style={{ padding: '4px 8px', borderBottom: '1px solid #131c2e', textAlign: 'right', color: '#cbd5e1' }}>{t.pressing ?? '—'}</td>
-                          <td style={{ padding: '4px 8px', borderBottom: '1px solid #131c2e', textAlign: 'right', color: '#94a3b8', whiteSpace: 'nowrap' }}>{t.style || '—'}</td>
+                          <td style={{ padding: '4px 8px', borderBottom: '1px solid #131c2e', textAlign: 'left', color: '#94a3b8', whiteSpace: 'nowrap' }}>{t.style || '—'}</td>
                           <td style={{ padding: '4px 8px', borderBottom: '1px solid #131c2e', textAlign: 'right', color: '#93c5fd', fontWeight: 700 }}>{grade ?? '—'}</td>
                         </tr>
                       );
@@ -320,19 +519,41 @@ export default function LeagueProfile({ leagueName, data, teams = [], players = 
             {/* Top players */}
             <div style={SEC}>
               <div style={SEC_TITLE}>Top players</div>
-              {topPlayersByGroup.length === 0 && <div style={{ fontSize: 11, color: '#64748b' }}>No player data for this league.</div>}
+              {topPlayersByGroup.length === 0 && topByXValue.length === 0 && <div style={{ fontSize: 11, color: '#64748b' }}>No player data for this league.</div>}
               <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fill, minmax(260px, 1fr))', gap: 12 }}>
                 {topPlayersByGroup.map(([g, list]) => (
                   <div key={g}>
-                    <div style={{ fontSize: 9.5, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4 }}>{g}</div>
-                    {list.map(p => (
-                      <div key={p.id} onClick={() => setSelPlayer(p)} style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', borderBottom: '1px solid #131c2e', fontSize: 11, cursor: 'pointer' }}>
-                        <span style={{ color: '#e2e8f4' }}>{p.name}</span>
-                        <span style={{ color: '#93c5fd', fontWeight: 700 }}>{p.careerScore != null ? p.careerScore.toFixed(1) : '—'}</span>
-                      </div>
-                    ))}
+                    <div style={GROUP_LBL}>{g}</div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {list.map(p => (
+                        <PlayerMiniCard key={p.id} p={p} onClick={() => setSelPlayer(p)}
+                          scoreVal={p.careerScore != null ? p.careerScore.toFixed(1) : '—'}
+                          scoreColor={p.careerScore != null ? scoreBandColor(p.careerScore) : null} />
+                      ))}
+                    </div>
                   </div>
                 ))}
+                {topByXValue.length > 0 && (
+                  <div>
+                    <div style={GROUP_LBL}>Top 5 by xValue</div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {topByXValue.map(p => (
+                        <PlayerMiniCard key={p.id} p={p} onClick={() => setSelPlayer(p)} scoreVal={`£${(p.xValue / 1e6).toFixed(1)}m`} />
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {topByPotential.length > 0 && (
+                  <div>
+                    <div style={GROUP_LBL}>Top 5 by Potential (≤23)</div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {topByPotential.map(p => (
+                        <PlayerMiniCard key={p.id} p={p} onClick={() => setSelPlayer(p)}
+                          scoreVal={p.potentialScore.toFixed(1)} scoreColor={scoreBandColor(p.potentialScore)} />
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>

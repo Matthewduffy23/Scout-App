@@ -489,6 +489,7 @@ export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, 
           leagueName={profileLeague} data={data} teams={teams} players={players} physicalData={physicalData}
           teamPhysicalRanks={teamPhysicalRanks} onOpenTeam={onOpenTeam}
           onClose={() => setProfileLeague(null)} onPickLeague={lg => setProfileLeague(lg)}
+          onOpenNextMove={lg => { setPivot(lg); setView('nextmove'); setNmView('chart'); setProfileLeague(null); }}
         />
       )}
     </div>

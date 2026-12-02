@@ -227,6 +227,11 @@ export function physicalArchetype(rec, pool = 'own') {
 // that's exactly how a candidate's own season row names its league.
 export const TOP5_LEAGUES = ['England 1.', 'Spain 1.', 'Germany 1.', 'Italy 1.', 'France 1.'];
 
+// Same idea, wider pool: the top 5 plus England 2./Portugal 1./Netherlands 1./
+// Belgium 1. — a second one-click preset next to Top 5/All leagues everywhere
+// TOP5_LEAGUES is offered.
+export const TOP9_EUROPE_LEAGUES = ['England 1.', 'Spain 1.', 'Germany 1.', 'Italy 1.', 'France 1.', 'England 2.', 'Portugal 1.', 'Netherlands 1.', 'Belgium 1.'];
+
 // Benchmark-league overlay colours (physical graph's "league average" lines)
 // — fixed, cycled assignment (not random) so the same league keeps the same
 // colour across the radar's dashed arcs, the bar ticks, the legend and the PNG.
