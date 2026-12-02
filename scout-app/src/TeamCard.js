@@ -11,7 +11,8 @@ import TeamSimilarCalc from './TeamSimilarCalc';
 import { PHYSICAL_METRICS, gradeWord, TOP5_LEAGUES, buildBenchmarkOverlays } from './physicalConfig';
 import { PHYSICAL_METRIC_LABEL, PctBar, exportPhysicalCard } from './CustomScatter';
 import { radarColor, radarRowsSvg } from './TeamReport';
-import { teamPhysicalKey, teamPhysicalStyleLabel, buildTeamPhysPool, teamLeagueAvgFn } from './teamPhysical';
+import { teamPhysicalKey, buildTeamPhysPool, teamLeagueAvgFn } from './teamPhysical';
+import { leagueLogo, leagueFlag } from './cardAssets';
 
 function Stars({ score, size = 14 }) {
   const stars = scoreToStars(score);
@@ -212,13 +213,12 @@ export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onO
       return [PHYSICAL_METRIC_LABEL[norm] || m.key, pct];
     }).filter(Boolean);
   }, [teamPhys, teamPhysRank]);
-  const teamStyleLabel = useMemo(() => teamPhysicalStyleLabel(teamPhysRank), [teamPhysRank]);
 
   // Compare vs other league(s) / benchmark lines (item 2, league-style-v1
   // round 3) — same pattern as PlayerCard.js's physPool/physComparison/
   // benchmarks, just built from teamPhysicalAverages instead of a player
-  // pool. Grade/style label stay the pipeline's Own/All-leagues figures
-  // (teamPhysRank, toggled via teamPhysPoolMode above) — only the radar
+  // pool. Grade stays the pipeline's Own/All-leagues figure (teamPhysRank,
+  // toggled via teamPhysPoolMode above) — only the radar
   // rows/benchmarks respond to a custom compare, same split PlayerCard uses.
   const [teamComparePreset, setTeamComparePreset] = useState('own');
   const [teamCompareLeagues, setTeamCompareLeagues] = useState(() => new Set());
@@ -270,9 +270,15 @@ export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onO
     try {
       await exportPhysicalCard({
         label: activeTeam.team, team: activeTeam.team, league: activeTeam.league, season: activeTeam.season,
-        athleticGrade: teamPhysGrade, archetypeName: teamStyleLabel,
+        athleticGrade: teamPhysGrade,
         radarRows: teamPhysComparison.rows, cohortLine: teamPhysComparison.label, hasPer90Note: true,
-        benchmarks: teamBenchmarks, headerCrestUrl: activeTeam.crest, filenamePrefix: 'team_physical',
+        benchmarks: teamBenchmarks,
+        // Big circle = the team's own badge (not a player-silhouette fallback);
+        // the small icon next to the team name, which a player card uses for
+        // their CLUB badge, shows the country flag instead for a team (there's
+        // no separate club to badge — the team already owns the big circle).
+        headerPhotoUrl: activeTeam.crest, headerCrestUrl: leagueFlag(activeTeam.league), headerLeagueLogoUrl: leagueLogo(activeTeam.league),
+        filenamePrefix: 'team_physical',
       });
     } finally { setTeamPhysExportBusy(false); }
   };
@@ -495,7 +501,6 @@ export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onO
                   <div style={{ fontSize: 8, fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: '#94a3b8' }}>Grade</div>
                   <div style={{ fontSize: 26, fontWeight: 900, lineHeight: 1, color: teamPhysGrade != null ? radarColor(teamPhysGrade) : '#475569' }}>{teamPhysGrade != null ? teamPhysGrade : '—'}</div>
                   {teamPhysGrade != null && <div style={{ fontSize: 8, fontWeight: 700, color: radarColor(teamPhysGrade) }}>{gradeWord(teamPhysGrade)}</div>}
-                  {teamStyleLabel && <div style={{ fontSize: 9, fontWeight: 700, color: '#93c5fd', marginTop: 3 }}>{teamStyleLabel}</div>}
                 </div>
                 <div style={{ flex: 1, minWidth: 220, position: 'relative', width: 280, height: 280 }}>
                   <svg viewBox="0 0 280 280" width="100%" height="100%"

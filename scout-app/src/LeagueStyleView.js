@@ -27,12 +27,17 @@ import { ScatterView, HL_MAX } from './ScatterChart';
 import { teamPhysicalKey } from './teamPhysical';
 import { leagueToBand, leagueToRegion } from './constants';
 import { leagueLogo, leagueFlag } from './cardAssets';
+import LeagueProfile from './LeagueProfile';
 
 // Same bare/lowercase league-name normalization every other cross-reference
 // on this page already uses (teamPhysical.js's normLeague) — matches a team
 // roster row's `.league` (any casing/period convention) to league_styles.
 // json's own bare keys.
 const normLeagueName = l => String(l || '').trim().replace(/\.$/, '').toLowerCase();
+// league_styles.json's bare key -> the rest of the app's trailing-period
+// convention (LEAGUE_LOGOS / leagueToCountry keys) — only known mismatch is
+// "Saudi 1"/"Saudi 2" vs "Saudi Arabia 1."/"Saudi Arabia 2.".
+const leagueLookupName = lg => lg.replace(/^Saudi(?=\s\d)/, 'Saudi Arabia') + '.';
 
 const levelColor = (level) => {
   if (level == null) return '#64748b';
@@ -69,6 +74,17 @@ const BAND_INFO = {
   muchLower: { label: 'Much lower', color: '#ef4444' },
 };
 const BAND_ORDER = ['muchLower', 'lower', 'similar', 'higher', 'muchHigher'];
+
+// League Scatter's distance-colour groups (item 4) — closest/best end dark
+// blue (A) / dark green (B), same two palettes ScatterChart.js's "League
+// strength" colour mode offers, duplicated here rather than imported (this
+// file already keeps its own BAND_INFO/levelColor rather than reaching into
+// ScatterChart.js's internals).
+const DIST_PALETTES = {
+  A: ['#1d4ed8', '#38bdf8', '#22c55e', '#eab308', '#ef4444'],
+  B: ['#15803d', '#86efac', '#eab308', '#f97316', '#ef4444'],
+};
+const DIST_GROUP_LABELS = ['Closest', 'Near', 'Mid', 'Far', 'Furthest'];
 function bandOf(diff, cutoffs) {
   if (diff == null || !cutoffs) return null;
   const a = Math.abs(diff);
@@ -87,7 +103,8 @@ function bandsFromCutoffs(cutoffs) {
   };
 }
 
-export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, teamPhysicalRanks = null, includedLeagues = null, teams = [] }) {
+export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, teamPhysicalRanks = null, includedLeagues = null, teams = [], players = [], physicalData = null, onOpenTeam }) {
+  const [profileLeague, setProfileLeague] = useState(null); // item 5: league profile modal
   const [data, setData] = useState(null);
   const [view, setView] = useState('nextmove'); // 'nextmove' | 'scatter'
   const [nmView, setNmView] = useState('chart'); // 'chart' | 'table' — Next Move only
@@ -103,6 +120,7 @@ export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, 
   // join in when this is switched on.
   const [autoHL, setAutoHL] = useState(false);
   const [autoHLCount, setAutoHLCount] = useState(5); // 3 | 5 | 10
+  const [distPalette, setDistPalette] = useState('A'); // League Scatter's distance-colour palette (item 4)
 
   useEffect(() => {
     fetch('/league_styles.json').then(r => r.ok ? r.json() : null).then(setData).catch(() => setData(null));
@@ -163,8 +181,22 @@ export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, 
           customBands: physBands, get: l => (l.physicalScore != null && pivotRec.physicalScore != null) ? round1(l.physicalScore - pivotRec.physicalScore) : null },
       );
     }
+    // PPDA (item 1, release-dec-2): the one style dim where lower is better
+    // (fewer passes allowed per defensive action = more intense pressing).
+    // Pre-negating in get() and setting neg/lowerNote (the same field
+    // properties player Raw-mode's invertLB sets, just applied directly here
+    // since LeagueStyleView doesn't use ScatterChart's indexMode machinery)
+    // makes the axis plot inverted (better = up/right) with a "(lower = more
+    // pressing) →" note, AND makes "Colour by: Metric…" read the right
+    // direction too — drawScatter/tickText/valueText un-negate via field.neg
+    // for every displayed number, so the real PPDA value is what's ever shown.
     for (const dim of data.meta.dims) {
-      fields.push({ key: 'dim:' + dim, group: 'Style dimensions (raw)', label: dim, short: dim, neutral: true, get: l => l.dims?.[dim] ?? null });
+      const lower = dim === 'PPDA';
+      fields.push({
+        key: 'dim:' + dim, group: 'Style dimensions (raw)', label: dim, short: dim, neutral: true,
+        ...(lower ? { neg: true, lowerNote: 'more pressing' } : {}),
+        get: l => { const v = l.dims?.[dim] ?? null; return lower && v != null ? -v : v; },
+      });
     }
     for (const m of data.meta.physicalDims) {
       const key = m.replace(/ /g, '_');
@@ -176,6 +208,63 @@ export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, 
   const colorModes = useMemo(() => [['level', 'League level']], []);
   const colorOf = (l) => ({ g: levelBucket(l.level), color: levelColor(l.level) });
   const legendBase = () => LEVEL_LEGEND;
+
+  // League Scatter's pivot-relative colour modes (item 4, release-dec-2):
+  // rank-based quintiles (closest -> furthest), not fixed thresholds — a
+  // distance has no natural 0-100 scale, so each league's RANK among the
+  // currently plotted ones decides its group. Blend min-max-rescales each
+  // of style distance / |level diff| to 0-1 first (same convention
+  // build_league_styles.py's own weight^2 normalization uses the spirit
+  // of: put both components on a comparable scale before combining).
+  const distGroupsByMode = useMemo(() => {
+    if (!pivot) return null;
+    const fields = buildFields();
+    const styleField = fields.find(f => f.key === 'styleDist');
+    const levelField = fields.find(f => f.key === 'levelDiff');
+    if (!styleField || !levelField) return null;
+    const styleVals = [], levelVals = [];
+    for (const l of scatterItems) {
+      const sv = styleField.get(l);
+      if (sv != null) styleVals.push([l.league, sv]);
+      const lv = levelField.get(l);
+      if (lv != null) levelVals.push([l.league, Math.abs(lv)]);
+    }
+    const normalize = pairs => {
+      const vs = pairs.map(p => p[1]);
+      const lo = Math.min(...vs), hi = Math.max(...vs);
+      return new Map(pairs.map(([lg, v]) => [lg, hi > lo ? (v - lo) / (hi - lo) : 0]));
+    };
+    const styleNorm = normalize(styleVals), levelNorm = normalize(levelVals);
+    const blendNorm = new Map();
+    for (const [lg, sN] of styleNorm) { const lN = levelNorm.get(lg); if (lN != null) blendNorm.set(lg, (sN + lN) / 2); }
+    const quintiles = normMap => {
+      const entries = [...normMap.entries()].sort((a, b) => a[1] - b[1]);
+      const n = entries.length, out = new Map();
+      entries.forEach(([lg], i) => out.set(lg, Math.min(4, Math.floor(i / n * 5))));
+      return out;
+    };
+    return { distStyle: quintiles(styleNorm), distLevel: quintiles(levelNorm), distBlend: quintiles(blendNorm) };
+  }, [pivot, buildFields, scatterItems]);
+  const DIST_MODE_KEY = { distStyle: 'style', distLevel: 'level', distBlend: 'blend' };
+  const scatterColorModes = useMemo(() => {
+    const base = [['level', 'League level']];
+    if (pivot && distGroupsByMode) base.push(
+      ['distStyle', `Style distance from ${pivot} (5 groups)`],
+      ['distLevel', `Level diff from ${pivot} (5 groups)`],
+      ['distBlend', `Blend from ${pivot} (5 groups)`],
+    );
+    return base;
+  }, [pivot, distGroupsByMode]);
+  const scatterColorOf = (l, mode) => {
+    if (DIST_MODE_KEY[mode] && distGroupsByMode) {
+      const g = distGroupsByMode[mode].get(l.league);
+      return g == null ? { g: 'none', color: '#64748b' } : { g: 'd:' + g, color: DIST_PALETTES[distPalette][g] };
+    }
+    return colorOf(l);
+  };
+  const scatterLegendBase = mode => DIST_MODE_KEY[mode]
+    ? DIST_GROUP_LABELS.map((label, i) => ({ key: 'd:' + i, label, color: DIST_PALETTES[distPalette][i] }))
+    : LEVEL_LEGEND;
 
   // ---- Next Move: pivot-relative rows, used for the auto-highlight set and the Table view ----
   const nmRows = useMemo(() => {
@@ -293,7 +382,7 @@ export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, 
               </div>
             </div>
             {nmView === 'table' ? (
-              <NextMoveTable rows={pivot ? nmRows : scatterItems} pivot={pivot} data={data} sort={tableSort} setSort={setTableSort} teams={teams} />
+              <NextMoveTable rows={pivot ? nmRows : scatterItems} pivot={pivot} data={data} sort={tableSort} setSort={setTableSort} teams={teams} onOpenProfile={setProfileLeague} />
             ) : (
               <div style={{ flex: 1, minHeight: 0 }}>
                 <ScatterView
@@ -321,13 +410,21 @@ export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, 
                 {leagueNames.map(lg => <option key={lg} value={lg}>{lg}</option>)}
               </select>
               {pivot && !scatterPivotHasBlend && <span style={{ fontSize: 9.5, color: '#475569' }}>({pivot} has no physical coverage for the blend)</span>}
+              {pivot && (
+                <div style={{ display: 'flex', gap: 3, marginLeft: 'auto' }} title="Palette for the Style distance / Level diff / Blend colour modes">
+                  <span style={{ fontSize: 9.5, color: '#64748b', alignSelf: 'center', marginRight: 2 }}>Distance palette:</span>
+                  {Object.keys(DIST_PALETTES).map(k => (
+                    <button key={k} onClick={() => setDistPalette(k)} style={navBtn(distPalette === k)}>{k}</button>
+                  ))}
+                </div>
+              )}
             </div>
             <div style={{ flex: 1, minHeight: 0 }}>
               <ScatterView
                 items={scatterItems} idOf={l => l.league} nameOf={l => l.league} subOf={l => `Level ${l.level ?? '—'}`}
                 tooltipLines={l => [`Level ${l.level ?? '—'} · Style ${l.styleScore ?? '—'} · Physical ${l.physicalScore ?? '—'}`]}
                 buildFields={buildFields} defaultX="styleScore" defaultY="physicalScore" metricLabel="League metric"
-                colorModes={colorModes} colorOf={colorOf} legendBase={legendBase} strengthOf={l => l.level} scoreQuad={null} targetTiers={null}
+                colorModes={scatterColorModes} colorOf={scatterColorOf} legendBase={scatterLegendBase} strengthOf={l => l.level} scoreQuad={null} targetTiers={null}
                 groups={[]} noun="league" openLabel="View similar leagues" onSelect={setSelected} selectOnClick labelStorageKey="leaguestyles-scatter"
                 onClose={onClose} contextLabel={`${scatterItems.length} leagues`}
                 defaultMedianOn={false} defaultSample={scatterItems.length}
@@ -352,6 +449,7 @@ export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, 
               Driven by: {selected.styleTopDims.map(d => d.label).join(', ')}
             </div>
           )}
+          <button onClick={() => setProfileLeague(selected.league)} style={{ ...navBtn(false), marginBottom: 6 }}>View full profile</button>
           <button onClick={() => { setPivot(selected.league); setView('nextmove'); setNmView('chart'); }} style={{ ...navBtn(false), marginBottom: 10 }}>Measure Next Move from here</button>
           {selected.similarPhysical && (
             <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10.5, color: '#94a3b8', cursor: 'pointer', marginBottom: 8 }} onClick={() => setIncludePhysicalInSimilar(v => !v)}>
@@ -386,6 +484,13 @@ export default function LeagueStyleView({ onClose, teamPhysicalAverages = null, 
           )}
         </div>
       )}
+      {profileLeague && (
+        <LeagueProfile
+          leagueName={profileLeague} data={data} teams={teams} players={players} physicalData={physicalData}
+          teamPhysicalRanks={teamPhysicalRanks} onOpenTeam={onOpenTeam}
+          onClose={() => setProfileLeague(null)} onPickLeague={lg => setProfileLeague(lg)}
+        />
+      )}
     </div>
   );
 }
@@ -407,7 +512,7 @@ const selStyle = { background: '#0d1220', border: '1px solid #1e2d45', borderRad
 // Team Index passes down. Sortable, with its own Columns chooser, and
 // already filtered to the sidebar's scope (the same `rows` the chart plots).
 const LEAGUE_TABLE_DEFAULT_COLS = ['level', 'band', 'region', 'teams', 'styleScore', 'physicalScore', 'avgScore', 'avgAge', 'avgMV'];
-function NextMoveTable({ rows, pivot, data, sort, setSort, teams = [] }) {
+function NextMoveTable({ rows, pivot, data, sort, setSort, teams = [], onOpenProfile }) {
   const teamAgg = useMemo(() => {
     const m = new Map();
     for (const t of teams) {
@@ -442,7 +547,7 @@ function NextMoveTable({ rows, pivot, data, sort, setSort, teams = [] }) {
       { key: 'avgAge', label: 'Avg age', get: r => aggFor(r.league)?.ageN ? aggFor(r.league).age / aggFor(r.league).ageN : null },
       { key: 'avgMV', label: 'Avg squad MV', get: r => aggFor(r.league)?.mvN ? aggFor(r.league).mv / aggFor(r.league).mvN : null, fmt: v => `£${(v / 1e6).toFixed(1)}m` },
     ];
-    const dims = (data.meta.dims || []).map(d => ({ key: 'dim:' + d, label: d, get: r => r.dims?.[d], extra: true }));
+    const dims = (data.meta.dims || []).map(d => ({ key: 'dim:' + d, label: d === 'PPDA' ? 'PPDA (lower = more pressing)' : d, get: r => r.dims?.[d], extra: true }));
     const phys = (data.meta.physicalDims || []).map(m => { const k = m.replace(/ /g, '_'); return { key: 'phys:' + k, label: m, get: r => r.physicalRaw?.[k], extra: true }; });
     return [...base, ...dims, ...phys];
   }, [data, pivot, teamAgg]);
@@ -495,11 +600,23 @@ function NextMoveTable({ rows, pivot, data, sort, setSort, teams = [] }) {
           </thead>
           <tbody>
             {sorted.map(r => {
-              const logo = leagueLogo(r.league + '.') || leagueFlag(r.league + '.');
+              // league_styles.json's bare key ("Saudi 1") differs from the
+              // rest of the app's convention ("Saudi Arabia 1.") in one known
+              // case — aliased here so it still finds a logo/flag.
+              const dotName = leagueLookupName(r.league);
+              const logo = leagueLogo(dotName);
+              const flag = leagueFlag(dotName);
+              const src = logo || flag;
               return (
-                <tr key={r.league} style={{ background: r.league === pivot ? '#0e2040' : 'none' }}>
+                <tr key={r.league} style={{ background: r.league === pivot ? '#0e2040' : 'none', cursor: onOpenProfile ? 'pointer' : 'default' }}
+                  onClick={() => onOpenProfile && onOpenProfile(r.league)}>
                   <td style={{ padding: '4px 8px', borderBottom: '1px solid #131c2e' }}>
-                    {logo && <img src={logo} alt="" style={{ width: 18, height: 18, objectFit: 'contain' }} onError={e => { e.target.style.display = 'none'; }} />}
+                    {/* onError falls back from a (possibly dead-link) logo to
+                        the flag, instead of just hiding the image — a logo
+                        URL with no live image must never leave a league with
+                        nothing when a flag would have worked. */}
+                    {src && <img src={src} alt="" style={{ width: 18, height: 18, objectFit: 'contain' }}
+                      onError={e => { if (flag && e.target.src !== flag) e.target.src = flag; else e.target.style.display = 'none'; }} />}
                   </td>
                   <td style={{ padding: '5px 8px', borderBottom: '1px solid #131c2e', textAlign: 'left', color: '#e2e8f4', fontWeight: r.league === pivot ? 700 : 400, whiteSpace: 'nowrap' }}>{r.league}</td>
                   {visibleCols.map(c => (

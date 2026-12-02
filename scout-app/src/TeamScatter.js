@@ -3,7 +3,6 @@ import { ScatterView } from './ScatterChart';
 import { TEAM_SCORE_STEPS, TEAM_SCORE_LOW, teamScoreColor, LEAGUE_STRENGTHS, ALL_LEAGUES } from './constants';
 import { teamCrest } from './cardAssets';
 import { buildTeamSeasonMetrics, teamSeasonMetricsFor } from './teamSeasonMetrics';
-import { teamPhysicalKey, teamPhysicalStyleLabel } from './teamPhysical';
 
 // Same league-name normalization TeamIndex.js's own toDotLeague() uses
 // (not imported from there — importing TeamIndex.js here would be
@@ -64,17 +63,13 @@ export default function TeamScatter({ teams, allTeams = [], getDisplayScore, sco
   // shows next to each dot), so a reactive nameOf closing over this state,
   // not the plain module-level function every other ScatterView page uses.
   const [showStyleTag, setShowStyleTag] = useState(false);
-  const [showPhysicalTag, setShowPhysicalTag] = useState(false);
+  // Physical style tag ("Quick Side" etc.) removed (item 2, release-dec-2) —
+  // team physical no longer shows a running-archetype label anywhere.
   const teamName = useCallback(t => {
     const tags = [];
     if (showStyleTag && t.style) tags.push(t.style);
-    if (showPhysicalTag && teamPhysicalRanks) {
-      const rank = teamPhysicalRanks.get(teamPhysicalKey(t.team, t.league, t.season));
-      const label = teamPhysicalStyleLabel(rank);
-      if (label) tags.push(label);
-    }
     return tags.length ? `${t.team} (${tags.join(', ')})` : t.team;
-  }, [showStyleTag, showPhysicalTag, teamPhysicalRanks]);
+  }, [showStyleTag]);
   // xPosition / league-table differences per team-season (teamSeasonMetrics.js), over
   // every team row so the previous season is always there to compare with.
   const seasonMetrics = useMemo(() => buildTeamSeasonMetrics(allTeams.length ? allTeams : teams), [allTeams, teams]);
@@ -147,9 +142,6 @@ export default function TeamScatter({ teams, allTeams = [], getDisplayScore, sco
         <span style={{ fontSize: 9.5, color: '#64748b', alignSelf: 'center' }}>Chart labels:</span>
         <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10.5, color: '#94a3b8', cursor: 'pointer' }} onClick={() => setShowStyleTag(v => !v)}>
           <input type="checkbox" checked={showStyleTag} onChange={() => {}} /> Style tag
-        </label>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10.5, color: '#94a3b8', cursor: 'pointer' }} onClick={() => setShowPhysicalTag(v => !v)}>
-          <input type="checkbox" checked={showPhysicalTag} onChange={() => {}} /> Physical style tag
         </label>
       </div>
       <div style={{ flex: 1, minHeight: 0 }}>

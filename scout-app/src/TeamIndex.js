@@ -90,8 +90,16 @@ const IMPROVED_FIELD = { Overall: 'completeScore', 'Raw Overall': 'overall', Att
 const DECAY = 0.45; // matches build_players.py's recency decay for the "weighted avg" season mode
 
 const T = {
-  layout: { display: 'flex', gap: 0, minHeight: '100vh', background: '#0a0e17', color: '#e2e8f4', fontFamily: 'system-ui,-apple-system,sans-serif' },
-  sb: { width: 260, flexShrink: 0, borderRight: '1px solid #1e2d45', padding: 14, overflowY: 'auto', maxHeight: '100vh', boxSizing: 'border-box' },
+  // flex:1 + minHeight:0 (not minHeight:'100vh') — TeamIndex's root <div> is a
+  // direct sibling of App.js's own header inside App's column flex, same
+  // pattern App.js's own T.layout uses for Scout Index's sidebar. Without
+  // minHeight:0 here (and on `main` below), a flex child can't shrink below
+  // its content's intrinsic height, so overflowY:auto on the sidebar/table
+  // never gets a bounded height to actually scroll within — the whole page
+  // grows past the viewport instead (seen as a horizontal scrollbar at the
+  // bottom and a squashed, cut-off sidebar).
+  layout: { display: 'flex', flex: 1, minHeight: 0, gap: 0, background: '#0a0e17', color: '#e2e8f4', fontFamily: 'system-ui,-apple-system,sans-serif' },
+  sb: { width: 260, flexShrink: 0, borderRight: '1px solid #1e2d45', padding: 14, overflowY: 'auto', boxSizing: 'border-box' },
   // Drawer: off to one side of the viewport rather than in the flex row, so the table
   // gets the full width instead of the ~130px the fixed sidebar used to leave it.
   sbMobile: { position: 'fixed', top: 0, left: 0, bottom: 0, width: '86vw', maxWidth: 330,
@@ -99,7 +107,7 @@ const T = {
               padding: 14, overflowY: 'auto', boxSizing: 'border-box',
               boxShadow: '0 0 40px rgba(0,0,0,.6)' },
   scrim: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,.55)', zIndex: 55 },
-  main: { flex: 1, padding: 14, overflowX: 'auto' },
+  main: { flex: 1, minHeight: 0, padding: 14, overflowX: 'auto', overflowY: 'auto' },
   mainMobile: { flex: 1, padding: 10, minWidth: 0, boxSizing: 'border-box' },
   // Card list replaces the table: a 10-column table cannot be read on a phone, and
   // horizontal scrolling hides the columns that matter.
@@ -588,8 +596,16 @@ export default function TeamIndex({ players = [], physicalData = null }) {
   // team list (same set the main table itself shows, pre-sort — order
   // doesn't matter for an aggregate).
   const leagueTableTeams = useMemo(() => filtered.map(t => ({
-    team: t.team, league: t.league, score: getDisplayScore(t), avgAge: t.avgAge, totalMV: getTotalMV(t.team, t.league),
+    team: t.team, league: t.league, season: t.season, score: getDisplayScore(t), avgAge: t.avgAge, totalMV: getTotalMV(t.team, t.league),
+    attack: t.attack, defence: t.defence, possession: t.possession, pressing: t.pressing, style: t.style,
   })), [filtered]);
+
+  // League Profile (item 5, release-dec-2): opens a TeamCard exactly the way
+  // every other "click a team" spot in this file already does — the one
+  // place this enrichment (crest/avgXValue/totalMV/mvPerf) happens, reused
+  // by the main table, TeamScatter's onSelect, TeamCard's own onOpenTeam,
+  // and now LeagueStyleView's Teams table.
+  const openTeamProfile = t => setSelTeam({ ...t, crest: teamCrest(t.team), avgXValue: getAvgXValue(t.team, t.league), totalMV: getTotalMV(t.team, t.league), mvPerf: getMVPerf(t.team, t.league) });
 
   if (loading) return <div style={{ padding: 40, color: '#94a3b8' }}>Loading teams…</div>;
 
@@ -945,7 +961,8 @@ export default function TeamIndex({ players = [], physicalData = null }) {
             contextLabel={season === 'latest' ? 'Latest season' : season === 'weighted' ? 'All seasons (weighted)' : season}
             teamPhysicalRanks={teamPhysicalPct}/>
         ) : mainView === 'leagueStyles' ? (
-          <LeagueStyleView onClose={() => setMainView('table')} teamPhysicalAverages={teamPhysicalAverages} teamPhysicalRanks={teamPhysicalPctOwn} includedLeagues={includedLeagueNames} teams={leagueTableTeams}/>
+          <LeagueStyleView onClose={() => setMainView('table')} teamPhysicalAverages={teamPhysicalAverages} teamPhysicalRanks={teamPhysicalPctOwn} includedLeagues={includedLeagueNames} teams={leagueTableTeams}
+            players={players} physicalData={physicalData} onOpenTeam={openTeamProfile}/>
         ) : (<>
         <div style={T.tw}>
           {sorted.length === 0
