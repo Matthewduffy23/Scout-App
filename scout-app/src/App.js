@@ -31,7 +31,8 @@ const tcRangeText=(min,max)=>min<=0&&max>=100?'any':min<=0?`bottom ${max}%`:max>
 import { Photo, Crest, photoUrl, useIsMobile, deliverJson } from './utils';
 import { scoreBandColor, formatMV, valueGapPct, formatFoot, ROLE_KEY_LABELS, ROLES_BY_KEY, POSITION_ATTRIBUTES, playerHasAttribute, ALL_LEAGUES, DEFAULT_LEAGUES, HIDDEN_LEAGUES, YOUTH_LEAGUES, PRESET_LEAGUES, COUNTRY_TO_REGION, GBE_LEAGUE_BANDS, leagueToRegion, leagueToBand, scoreLabel, scoreToStars, promotionBadge, ALL_SEASONS, CURRENT_SEASON, PREV_SEASON, seasonRoleKeyFor, seasonBucketMatch, seasonDetailFor, seasonRowFor, seasonEntryFor, seasonClubFor, leagueSeasonMatch, seasonLeagueFor, metricFromDetail, METRIC_OPTIONS, LEAGUE_STRENGTHS, CAREER_POSITION_GROUPS, styleRolesFor, styleScoreDisplay } from './constants';
 import { PHYSICAL_METRICS, PHYSICAL_VALUE_MODES, physicalFor, physicalValue, physicalGrade, physicalArchetype, gradeWord,
-  buildLivePool, liveGradeAndArchetype, benchmarkLabel, THIN_BENCHMARK_POOL, BENCHMARK_MODES, TOP5_LEAGUES, TOP9_EUROPE_LEAGUES, seasonBracket, pctOfSorted } from './physicalConfig';
+  buildLivePool, liveGradeAndArchetype, benchmarkLabel, THIN_BENCHMARK_POOL, BENCHMARK_MODES, TOP5_LEAGUES, TOP9_EUROPE_LEAGUES, seasonBracket, pctOfSorted,
+  isLivePoolMember, liveZGrade, zPctOfStats } from './physicalConfig';
 
 // Physical mode: 90% normal score + 10% Athletic Grade (see getDisplayScore).
 // Picked after comparing 5/10/15% blends' effect on top-20 ordering for a few
@@ -557,9 +558,11 @@ export default function App(){
   // — the SAME buildLivePool/liveGradeAndArchetype physicalConfig.js exports
   // for PlayerCard's profile, so the table and the profile always agree for
   // the same player/benchmark. `pct(key, mode)` mirrors physicalValue's
-  // signature; 'z' basis is only available on the fast path (robust z-scores
-  // aren't computed for a live pool) — falls back to null, same as any other
-  // missing figure, rather than approximating a third way.
+  // signature. Round 2: 'z' now computes live too (zPctOfStats/liveZGrade),
+  // same robust median/MAD convention as physical.json's own z fields —
+  // the fast path (Own league/All leagues, Same position) is untouched and
+  // still reads physical.json's precomputed _z/_zA fields exactly, so that
+  // combination keeps matching the pipeline bit-for-bit.
   const resolvePhysBenchmark=useCallback((rec,p)=>{
     if(!rec) return {grade:null,archetype:null,n:null,thin:false,pct:()=>null};
     const fast=!physAllOutfield&&(physBenchmarkMode==='own'||physBenchmarkMode==='all');
@@ -578,18 +581,27 @@ export default function App(){
     else if(physBenchmarkMode==='custom'){ leagueSet=physBenchmarkLeagues.size?physBenchmarkLeagues:null; leagueSetKey='custom:'+[...physBenchmarkLeagues].sort().join(','); }
     else if(physBenchmarkMode==='own'){ leagueSet=p.league?new Set([p.league]):null; leagueSetKey='own:'+(p.league||''); }
     const pool=getPhysLivePool(bracket,p.roleKey,physAllOutfield,leagueSet,leagueSetKey);
-    const {grade,archetype}=liveGradeAndArchetype(pool,rec,p.roleKey);
+    // Is `p` actually inside this pool, or an outsider being measured
+    // against it (e.g. an England 4 CF vs Custom = England 1)? Position
+    // always matches by construction (the pool's own roleKey/allOutfield
+    // came from `p` itself) — only the league restriction can exclude him.
+    const isMember=isLivePoolMember(p,leagueSet);
+    const {grade,archetype}=liveGradeAndArchetype(pool,rec,p.roleKey,isMember);
+    const zGrade=liveZGrade(pool,rec,p.roleKey);
     return {
-      grade,archetype,n:pool.n,thin:pool.n<THIN_BENCHMARK_POOL,
-      // Binary search (pctOfSorted), not a linear scan — this runs once per
-      // visible table CELL across the whole filtered/sorted player list, so
-      // an O(n) scan per cell against a 15,000-member All-outfield pool was
-      // the other half of the freeze this fixes (buildLivePool.sorted pairs
-      // with this).
+      grade:physMetricMode==='z'?zGrade:grade,archetype,n:pool.n,thin:pool.n<THIN_BENCHMARK_POOL,
+      // Binary search (pctOfSorted/zPctOfStats), not a linear scan — this
+      // runs once per visible table CELL across the whole filtered/sorted
+      // player list, so an O(n) scan per cell against a 15,000-member
+      // All-outfield pool was the other half of the freeze this fixes
+      // (buildLivePool.sorted/.stats pair with this).
       pct:(key,mode=physMetricMode)=>{
         if(mode==='raw') return rec[key]??null;
-        if(mode!=='pct') return null;
-        const v=pctOfSorted(pool.sorted[key],rec[key]);
+        if(mode==='z'){
+          const z=zPctOfStats(pool.stats[key],rec[key]);
+          return z==null?null:Math.round(z);
+        }
+        const v=pctOfSorted(pool.sorted[key],rec[key],isMember);
         return v==null?null:Math.round(v);
       },
     };

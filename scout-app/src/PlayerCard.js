@@ -1195,6 +1195,13 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
     if(!leagueSet&&!allOutfield) return null;
     return buildLivePool(players,physicalData,targetBracket,{roleKey:player.roleKey,allOutfield,leagueSet});
   },[physRecord,compareLeagues,players,player.roleKey,player.league,physicalData,allOutfield]);
+  // Is the player actually inside physPool, or an outsider being measured
+  // against it (a Top 5/Top 9/Custom pick that doesn't include his own
+  // league, e.g. an England 4 CF vs Custom = England 1)? Own league
+  // (compareLeagues empty) always builds the pool AROUND his own league, so
+  // he's trivially a member then — only a league-scope preset/multi-select
+  // that excludes his own league can make him an outsider.
+  const physIsMember=React.useMemo(()=>!compareLeagues.size||compareLeagues.has(player.league),[compareLeagues,player.league]);
   // isLive: anything other than the plain own-league/same-position default
   // needs the live pool above (All-outfield has no precomputed twin even for
   // "Own league", so it's live too) — the ONLY case that still reads
@@ -1207,14 +1214,14 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
       return {rows:physRadarRows.rows, keys:physRadarRows.keys,
         label:benchmarkLabel({mode:'own',allOutfield:false,roleKey:player.roleKey,n:null,ownLeague:player.league}), isLive:false};
     }
-    const {keys,pcts}=livePercentileRows(physPool,physRecord);
+    const {keys,pcts}=livePercentileRows(physPool,physRecord,physIsMember);
     const rows=keys.map((k,i)=>{
       const norm=k.replace(/_/g,' ').toLowerCase();
       return [PHYSICAL_METRIC_LABEL[norm]||k,pcts[i]];
     });
     const label=benchmarkLabel({mode:comparePreset,customLeagues:compareLeagues,allOutfield,roleKey:player.roleKey,n:physPool?.n??0,ownLeague:player.league});
     return {rows,keys,label,isLive:true};
-  },[physRecord,physRadarRows,compareLeagues,comparePreset,physPool,allOutfield,player.roleKey,player.league]);
+  },[physRecord,physRadarRows,compareLeagues,comparePreset,physPool,allOutfield,player.roleKey,player.league,physIsMember]);
   // Live Grade/Archetype recompute: when comparing against another league/
   // preset or All-outfield, Grade and archetype recalculate vs THAT pool —
   // same two-pass method (percentile each metric -> position-weighted
@@ -1225,8 +1232,8 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   // player's own league) — see pctOfSorted's average-rank fix in physicalConfig.js.
   const liveGradeArchetype=React.useMemo(()=>{
     if(!physComparison?.isLive||!player.roleKey||!physRecord) return null;
-    return liveGradeAndArchetype(physPool,physRecord,player.roleKey);
-  },[physComparison,physPool,physRecord,player.roleKey]);
+    return liveGradeAndArchetype(physPool,physRecord,player.roleKey,physIsMember);
+  },[physComparison,physPool,physRecord,player.roleKey,physIsMember]);
   const physPoolThin=physComparison?.isLive&&physPool&&physPool.n<THIN_BENCHMARK_POOL;
   // Label shown right next to the recalculated Grade when live — same text
   // physComparison.label uses (single source, item 1), so the badge and the

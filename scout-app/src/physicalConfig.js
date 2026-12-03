@@ -290,13 +290,23 @@ export function seasonBracket(season) {
 // figure it's meant to match used pandas' average rank, so a cohort with any
 // tied metric value — common with integer-ish Sprints/HSR counts in a
 // 48-player pool — gave a different Grade for the exact same cohort/player).
+// `isMember` (default true) says whether `val`'s owner is ALREADY one of
+// `sortedArr`'s own entries: the +1 in (eq+1)/2 above accounts for the
+// player's own tie-breaking slot, which only exists when they're actually
+// in the array. A player OUTSIDE the pool (e.g. an England 4 CF benchmarked
+// against Custom = England 1, isMember=false) has no such slot — ranking him
+// with the self-inclusive formula could read just over 100 if he beats every
+// single pool member (lt=n, eq=0 -> (n+0.5)/n*100 > 100, the reported bug).
+// The non-member formula is the plain midpoint-of-ties rank, (lt + eq/2)/n,
+// which is mathematically bounded to [0, 100] — the clamp below is a
+// safety net on top of that, not the actual fix.
 // Binary search, not a linear filter: liveGradeAndArchetype calls this once
 // per metric for EVERY pool member (to re-rank the whole pool's composites),
 // so a linear scan here makes pool-building O(n²) — fine for an Own-league
 // pool (tens-hundreds of players) but an "All outfield" + "All leagues" pool
 // is 15,000+ players, where O(n²) is tens of seconds of blocked UI (hit live
 // during testing — n=15045 froze the tab for ~40s). O(log n) fixes it.
-export function pctOfSorted(sortedArr, val) {
+export function pctOfSorted(sortedArr, val, isMember = true) {
   if (!sortedArr || !sortedArr.length || val == null) return null;
   const n = sortedArr.length;
   let lo = 0, hi = n;
@@ -305,7 +315,22 @@ export function pctOfSorted(sortedArr, val) {
   lo = 0; hi = n;
   while (lo < hi) { const mid = (lo + hi) >>> 1; if (sortedArr[mid] <= val) lo = mid + 1; else hi = mid; }
   const eq = lo - lt;
-  return (lt + (eq + 1) / 2) / n * 100;
+  const pct = isMember ? (lt + (eq + 1) / 2) / n * 100 : (lt + eq / 2) / n * 100;
+  return Math.min(100, Math.max(0, pct));
+}
+
+// Is `player` (their OWN league/position, not the subject of some other
+// query) actually inside a live pool built with these params, or would they
+// be measured against it from outside? Position always matches by
+// construction here — every live pool's roleKey/allOutfield param is always
+// derived from the exact player being evaluated (see buildLivePool's
+// callers), so a non-GK player can never fail the position half of this —
+// only the league restriction (Top 5/Top 9/Custom naming leagues the player
+// isn't in) can make them an outsider. `leagueSet` null (Own league/All
+// leagues) always includes everyone by construction, so this is only
+// non-trivial for Top5/Top9/Custom.
+export function isLivePoolMember(player, leagueSet) {
+  return !leagueSet || leagueSet.has(player?.league);
 }
 
 // Builds a live comparison pool from `players` (the app's roster, each with a
@@ -343,7 +368,87 @@ export function buildLivePool(players, physicalData, targetBracket, { roleKey, a
   // same-league version used.
   const sorted = {};
   for (const m of PHYSICAL_METRICS) sorted[m.key] = [...raw[m.key]].sort((a, b) => a - b);
-  return { raw, sorted, members, n: members.length };
+  // Robust (median/MAD) stats per metric, for live z-scores — computed once
+  // per pool here, same reason as `sorted` above (every live Grade/metric
+  // lookup in z-mode would otherwise re-scan the whole pool per row).
+  const stats = {};
+  for (const m of PHYSICAL_METRICS) stats[m.key] = robustStatsOfSorted(sorted[m.key]);
+  return { raw, sorted, stats, members, n: members.length };
+}
+
+// Minimum pool size for a z-score to mean anything — same threshold
+// build_physical.py's own Z_MIN_POOL uses (median/MAD on fewer than 8 points
+// is noise); a smaller pool gets no z at all, same as the pipeline.
+const Z_MIN_POOL = 8;
+
+// Robust median/MAD (+ plain mean/SD fallback for a MAD==0 pool, e.g. most
+// members sharing one value) of a SORTED-ASCENDING array — the exact
+// convention build_physical.py's own z-score columns use (robust first,
+// mean/SD only when MAD can't tell ties apart). Computed once per pool per
+// metric (buildLivePool, above), not per lookup.
+function robustStatsOfSorted(sortedArr) {
+  if (!sortedArr || sortedArr.length < Z_MIN_POOL) return null;
+  const n = sortedArr.length;
+  const medianOf = arr => { const m = arr.length; return m % 2 ? arr[(m - 1) / 2] : (arr[m / 2 - 1] + arr[m / 2]) / 2; };
+  const median = medianOf(sortedArr);
+  const absDevs = sortedArr.map(v => Math.abs(v - median)).sort((a, b) => a - b);
+  const mad = medianOf(absDevs) * 1.4826;
+  const mean = sortedArr.reduce((a, b) => a + b, 0) / n;
+  const variance = sortedArr.reduce((a, b) => a + (b - mean) * (b - mean), 0) / n;
+  const sd = Math.sqrt(variance);
+  return { median, mad, mean, sd, n };
+}
+
+// Z-score percentile (50 + z*15, clamped 0-100) of `val` against a pool's
+// own robust stats — build_physical.py's Outlier-Search convention (50 =
+// cohort median, 65 = +1 robust SD, 80 = +2). Unlike pctOfSorted, this
+// needs no member/non-member distinction: a location/scale estimate of the
+// pool doesn't depend on whether `val` is itself one of the pool's own
+// entries, only on the pool's own composition — which already correctly
+// excludes an outside player (buildLivePool never added them), giving
+// "measured against, not added to" automatically, the same rule percentiles
+// now also follow.
+export function zPctOfStats(stats, val) {
+  if (!stats || val == null) return null;
+  let z;
+  if (stats.mad > 0) z = (val - stats.median) / stats.mad;
+  else if (stats.sd > 0) z = (val - stats.mean) / stats.sd;
+  else return null;
+  return Math.min(100, Math.max(0, 50 + z * 15));
+}
+
+// Live Z-score Grade (item 2, round 2): position weights applied to the
+// metric z-scores (already on the 50+z*15 scale) — same shape/formula as
+// the existing physicalZGrade() above for the two precomputed pools, now for
+// any live pool (Top5/Top9/Custom/All-outfield). A weighted AVERAGE, not a
+// re-ranked 0-99 percentile — the whole point of z-mode is a continuous
+// score with no pile-up of ties at 99.
+export function liveZGrade(pool, rawRecord, roleKey) {
+  if (!pool || !roleKey || !rawRecord) return null;
+  const weights = GRADE_WEIGHTS[roleKey] || GRADE_WEIGHTS.default;
+  let sum = 0, totalW = 0;
+  for (const name of ATHLETIC_GRADE_METRIC_NAMES) {
+    const key = name.replace(/ /g, '_');
+    const val = rawRecord[key];
+    if (val == null) continue;
+    const z = zPctOfStats(pool.stats?.[key], val);
+    if (z == null) continue;
+    sum += z * weights[name]; totalW += weights[name];
+  }
+  return totalW > 0 ? Math.round((sum / totalW) * 10) / 10 : null;
+}
+
+// Per-metric live z-score rows [[underscoredKey, zPct], ...] — same shape
+// livePercentileRows uses, for callers that show the raw/pct/z metric-basis
+// toggle (App.js's sidebar table).
+export function liveZRows(pool, rawRecord) {
+  const keys = [], zs = [];
+  for (const m of PHYSICAL_METRICS) {
+    const z = zPctOfStats(pool?.stats?.[m.key], rawRecord?.[m.key]);
+    if (z == null) continue;
+    keys.push(m.key); zs.push(Math.round(z));
+  }
+  return { keys, zs };
 }
 
 // Live Grade + Archetype for one player's raw record against a live pool —
@@ -355,16 +460,23 @@ export function buildLivePool(players, physicalData, targetBracket, { roleKey, a
 // always uses the player's OWN position weights (GRADE_WEIGHTS[roleKey]),
 // even when the pool itself is all-outfield (item 2's spec) — only which
 // members get ranked against changes, never the weighting.
-export function liveGradeAndArchetype(pool, rawRecord, roleKey) {
+// `isMember` (default true, see isLivePoolMember above): whether `rawRecord`
+// is actually inside `pool`, or an outsider being measured against it (e.g.
+// an England 4 CF vs Custom = England 1) — every pool MEMBER is always
+// ranked self-inclusively when the shared composites array is built (each
+// one genuinely is in that pool, by definition of being in pool.members),
+// only the SUBJECT's own composite/metric lookups need the non-member
+// formula when they're the outsider.
+export function liveGradeAndArchetype(pool, rawRecord, roleKey, isMember = true) {
   if (!pool || !pool.members?.length || !roleKey || !rawRecord) return { grade: null, archetype: null };
   const weights = GRADE_WEIGHTS[roleKey] || GRADE_WEIGHTS.default;
-  const compositeOf = raw => {
+  const compositeOf = (raw, member) => {
     let sum = 0, totalW = 0;
     for (const name of ATHLETIC_GRADE_METRIC_NAMES) {
       const key = name.replace(/ /g, '_');
       const val = raw[key];
       if (val == null) continue;
-      const pct = pctOfSorted(pool.sorted[key], val);
+      const pct = pctOfSorted(pool.sorted[key], val, member);
       if (pct == null) continue;
       sum += pct * weights[name]; totalW += weights[name];
     }
@@ -374,17 +486,19 @@ export function liveGradeAndArchetype(pool, rawRecord, roleKey) {
   // depend on it) — a live benchmark's Grade is resolved once per TABLE ROW
   // (App.js's resolvePhysBenchmark), so without this a shared pool's
   // 15,000-member composite set would be rebuilt and re-sorted on every
-  // single row instead of once per distinct pool+position.
+  // single row instead of once per distinct pool+position. Every member
+  // here IS actually in the pool, so this always builds with isMember=true,
+  // independent of whether the CALLER's own subject happens to be one.
   pool._compositeCache = pool._compositeCache || new Map();
   let composites = pool._compositeCache.get(roleKey);
   if (!composites) {
-    composites = pool.members.map(compositeOf).filter(v => v != null).sort((a, b) => a - b);
+    composites = pool.members.map(m => compositeOf(m, true)).filter(v => v != null).sort((a, b) => a - b);
     pool._compositeCache.set(roleKey, composites);
   }
-  const ownComposite = compositeOf(rawRecord);
+  const ownComposite = compositeOf(rawRecord, isMember);
   if (ownComposite == null || !composites.length) return { grade: null, archetype: null };
-  const grade = Math.round(pctOfSorted(composites, ownComposite) * 99 / 100);
-  const pct = key => pctOfSorted(pool.sorted[key], rawRecord[key]);
+  const grade = Math.round(pctOfSorted(composites, ownComposite, isMember) * 99 / 100);
+  const pct = key => pctOfSorted(pool.sorted[key], rawRecord[key], isMember);
   const avgOf = (a, b) => (a != null && b != null) ? (a + b) / 2 : null;
   const volume = avgOf(pct('Distance_km_p90'), pct('Running_m_p90'));
   const intensity = avgOf(pct('HSR_m_p90'), pct('High_intensity_%'));
@@ -397,10 +511,11 @@ export function liveGradeAndArchetype(pool, rawRecord, roleKey) {
 // Per-metric percentile rows [[underscoredKey, pct], ...] for one raw record
 // against a live pool — same shape PlayerCard's own-pool physRadarRows uses,
 // minus the label (callers attach their own label table, e.g. PHYSICAL_METRIC_LABEL).
-export function livePercentileRows(pool, rawRecord) {
+// `isMember` — see liveGradeAndArchetype above.
+export function livePercentileRows(pool, rawRecord, isMember = true) {
   const keys = [], pcts = [];
   for (const m of PHYSICAL_METRICS) {
-    const pct = pctOfSorted(pool?.sorted?.[m.key], rawRecord?.[m.key]);
+    const pct = pctOfSorted(pool?.sorted?.[m.key], rawRecord?.[m.key], isMember);
     if (pct == null) continue;
     keys.push(m.key); pcts.push(Math.round(pct));
   }
