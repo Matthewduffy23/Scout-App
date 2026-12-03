@@ -279,6 +279,168 @@ export function seasonBracket(season) {
   return String(season || '').slice(0, 4);
 }
 
+// Percentile of `val` within a SORTED-ASCENDING array, AVERAGE-RANK tie
+// convention — matches pandas' `rank(pct=True)` exactly (build_physical.py's
+// own-league/all-leagues percentiles and Grade re-rank both use it): a tied
+// group of size t straddling `lt` strictly-lower values gets the mean of the
+// ranks it would span, (lt + (t+1)/2) / n, not the top of its own tie
+// (count(<=val) would hand every tied value the SAME top-of-tie rank,
+// inflating all of them — this was test (a)'s root cause: the live Custom-
+// league comparison used strict count(<=) while the precomputed Own-league
+// figure it's meant to match used pandas' average rank, so a cohort with any
+// tied metric value — common with integer-ish Sprints/HSR counts in a
+// 48-player pool — gave a different Grade for the exact same cohort/player).
+// Binary search, not a linear filter: liveGradeAndArchetype calls this once
+// per metric for EVERY pool member (to re-rank the whole pool's composites),
+// so a linear scan here makes pool-building O(n²) — fine for an Own-league
+// pool (tens-hundreds of players) but an "All outfield" + "All leagues" pool
+// is 15,000+ players, where O(n²) is tens of seconds of blocked UI (hit live
+// during testing — n=15045 froze the tab for ~40s). O(log n) fixes it.
+export function pctOfSorted(sortedArr, val) {
+  if (!sortedArr || !sortedArr.length || val == null) return null;
+  const n = sortedArr.length;
+  let lo = 0, hi = n;
+  while (lo < hi) { const mid = (lo + hi) >>> 1; if (sortedArr[mid] < val) lo = mid + 1; else hi = mid; }
+  const lt = lo;
+  lo = 0; hi = n;
+  while (lo < hi) { const mid = (lo + hi) >>> 1; if (sortedArr[mid] <= val) lo = mid + 1; else hi = mid; }
+  const eq = lo - lt;
+  return (lt + (eq + 1) / 2) / n * 100;
+}
+
+// Builds a live comparison pool from `players` (the app's roster, each with a
+// `.sh` season-history array) + physicalData, for one season bracket — used
+// for any benchmark that ISN'T one of physical.json's two precomputed twins
+// (own-league-same-position via `athleticGrade`, all-leagues-same-position
+// via `athleticGradeAll`): Top 5/Top 9 Europe/Custom league scopes, and the
+// All-outfield position scope (any league scope) — physical.json has no
+// precomputed field for either, so these are always computed here instead.
+// `roleKey` is required unless `allOutfield` is set (every non-GK position
+// group counts then). `leagueSet` null = every league (used for the 'all'
+// league scope combined with allOutfield, or Top5/Top9/custom pass their own
+// set); pass a single-league Set for an 'own league' live pool.
+export function buildLivePool(players, physicalData, targetBracket, { roleKey, allOutfield, leagueSet } = {}) {
+  const raw = {}; for (const m of PHYSICAL_METRICS) raw[m.key] = [];
+  const members = [];
+  for (const q of players || []) {
+    if (allOutfield) { if (q.roleKey === 'GK') continue; }
+    else if (q.roleKey !== roleKey) continue;
+    const h = (q.sh || []).find(x => seasonBracket(x.s) === targetBracket);
+    if (!h || !h.l) continue;
+    if (leagueSet && !leagueSet.has(h.l)) continue;
+    const rec = physicalFor(physicalData, q.id, h.s);
+    if (!rec) continue;
+    const member = { posGroup: q.roleKey };
+    let any = false;
+    for (const m of PHYSICAL_METRICS) { const v = rec[m.key]; if (v != null) { raw[m.key].push(v); member[m.key] = v; any = true; } }
+    if (any) members.push(member);
+  }
+  // Pre-sorted per metric (pctOfSorted's binary search needs this) — built
+  // once per pool here rather than per percentile lookup. An "All outfield"
+  // + "All leagues" pool can be 15,000+ members (hit live during testing),
+  // so this one-time O(n log n) sort is what keeps every later lookup
+  // O(log n) instead of the O(n) linear scan a naive port of the old
+  // same-league version used.
+  const sorted = {};
+  for (const m of PHYSICAL_METRICS) sorted[m.key] = [...raw[m.key]].sort((a, b) => a - b);
+  return { raw, sorted, members, n: members.length };
+}
+
+// Live Grade + Archetype for one player's raw record against a live pool —
+// same two-pass method (percentile each metric -> position-weighted
+// composite -> re-rank composites to 0-99) PlayerCard's league-comparison
+// recompute used before this was lifted out here, so App.js's table (Top5/
+// Top9/Custom/All-outfield benchmarks) and PlayerCard's profile share the
+// exact same math instead of two hand-written copies drifting apart. Grade
+// always uses the player's OWN position weights (GRADE_WEIGHTS[roleKey]),
+// even when the pool itself is all-outfield (item 2's spec) — only which
+// members get ranked against changes, never the weighting.
+export function liveGradeAndArchetype(pool, rawRecord, roleKey) {
+  if (!pool || !pool.members?.length || !roleKey || !rawRecord) return { grade: null, archetype: null };
+  const weights = GRADE_WEIGHTS[roleKey] || GRADE_WEIGHTS.default;
+  const compositeOf = raw => {
+    let sum = 0, totalW = 0;
+    for (const name of ATHLETIC_GRADE_METRIC_NAMES) {
+      const key = name.replace(/ /g, '_');
+      const val = raw[key];
+      if (val == null) continue;
+      const pct = pctOfSorted(pool.sorted[key], val);
+      if (pct == null) continue;
+      sum += pct * weights[name]; totalW += weights[name];
+    }
+    return totalW > 0 ? sum / totalW : null;
+  };
+  // Sorted composites cached ON the pool object, keyed by roleKey (weights
+  // depend on it) — a live benchmark's Grade is resolved once per TABLE ROW
+  // (App.js's resolvePhysBenchmark), so without this a shared pool's
+  // 15,000-member composite set would be rebuilt and re-sorted on every
+  // single row instead of once per distinct pool+position.
+  pool._compositeCache = pool._compositeCache || new Map();
+  let composites = pool._compositeCache.get(roleKey);
+  if (!composites) {
+    composites = pool.members.map(compositeOf).filter(v => v != null).sort((a, b) => a - b);
+    pool._compositeCache.set(roleKey, composites);
+  }
+  const ownComposite = compositeOf(rawRecord);
+  if (ownComposite == null || !composites.length) return { grade: null, archetype: null };
+  const grade = Math.round(pctOfSorted(composites, ownComposite) * 99 / 100);
+  const pct = key => pctOfSorted(pool.sorted[key], rawRecord[key]);
+  const avgOf = (a, b) => (a != null && b != null) ? (a + b) / 2 : null;
+  const volume = avgOf(pct('Distance_km_p90'), pct('Running_m_p90'));
+  const intensity = avgOf(pct('HSR_m_p90'), pct('High_intensity_%'));
+  const repeatability = avgOf(pct('Sprints_p90'), pct('Sprint_m_p90'));
+  const speed = pct('Top_speed_kmh');
+  const archetype = [volume, intensity, repeatability, speed].some(v => v == null) ? null : classifyArchetype(roleKey, volume, intensity, repeatability, speed);
+  return { grade, archetype };
+}
+
+// Per-metric percentile rows [[underscoredKey, pct], ...] for one raw record
+// against a live pool — same shape PlayerCard's own-pool physRadarRows uses,
+// minus the label (callers attach their own label table, e.g. PHYSICAL_METRIC_LABEL).
+export function livePercentileRows(pool, rawRecord) {
+  const keys = [], pcts = [];
+  for (const m of PHYSICAL_METRICS) {
+    const pct = pctOfSorted(pool?.sorted?.[m.key], rawRecord?.[m.key]);
+    if (pct == null) continue;
+    keys.push(m.key); pcts.push(Math.round(pct));
+  }
+  return { keys, pcts };
+}
+
+// Minimum live-pool size (item 3's "< 20 players in a position group" warning)
+// below which a Grade/percentile is still shown but flagged as thin.
+export const THIN_BENCHMARK_POOL = 20;
+
+// The 5 benchmark league-scope choices (item 3) in sidebar/profile order.
+export const BENCHMARK_MODES = [
+  { key: 'own', label: 'Own league' },
+  { key: 'top5', label: 'Top 5 Leagues' },
+  { key: 'top9', label: 'Top 9 Europe' },
+  { key: 'all', label: 'All leagues' },
+  { key: 'custom', label: 'Custom' },
+];
+
+// Single source for the comparison text everywhere a physical benchmark is
+// shown (item 1 — the bug this fixes was each surface wording this slightly
+// differently, one of them actively wrong: "vs England 1. CMs · All-leagues
+// pool" when the pool was actually all leagues). Always states the REAL
+// league scope and, when allOutfield, says so instead of a position code.
+export function benchmarkLabel({ mode, customLeagues, allOutfield, roleKey, n, ownLeague }) {
+  const nTxt = n != null ? ` (n=${n})` : '';
+  const roleTxt = roleKey ? `${roleKey}s` : 'players';
+  const scopeOf = () => {
+    if (mode === 'top5') return 'Top 5 Leagues';
+    if (mode === 'top9') return 'Top 9 Europe';
+    if (mode === 'all') return 'all leagues';
+    if (mode === 'custom') return (customLeagues && customLeagues.size) ? [...customLeagues].sort().join(', ') : 'all leagues';
+    return ownLeague || 'own league';
+  };
+  if (allOutfield) return `vs all outfield players in ${scopeOf()}${nTxt}`;
+  if (mode === 'all') return `vs all leagues' ${roleTxt}${nTxt}`;
+  if (mode === 'custom' && !(customLeagues && customLeagues.size)) return `vs all leagues' ${roleTxt}${nTxt}`;
+  return `vs ${scopeOf()} ${roleTxt}${nTxt}`;
+}
+
 // `getAvg` for PlayerCard's/manual entry's physical.json-backed data —
 // leagueAverages/leagueAveragesByPosition key each metric by its ORIGINAL
 // name (spaces, e.g. "Sprints p90"), not the JSON record's underscored
