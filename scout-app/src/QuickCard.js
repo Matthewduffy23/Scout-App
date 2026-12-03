@@ -8,7 +8,7 @@ import { useIsMobile, deliverPng } from './utils';
 // on disk. The local slugN()/photoUrl() that used to sit here disagreed with disk
 // for 2,562 players (single-token names, multi-word surnames, transliteration).
 import { photoUrl } from './photoName';
-import { physicalFor, PHYSICAL_METRICS, gradeColor, gradeWord } from './physicalConfig';
+import { physicalFor, PHYSICAL_METRICS, gradeColor, gradeWord, buildLivePool, liveGradeAndArchetype, livePercentileRows, benchmarkLabel, seasonBracket } from './physicalConfig';
 import { PHYSICAL_METRIC_LABEL } from './CustomScatter';
 import { radarRowsSvg } from './TeamReport';
 
@@ -1137,13 +1137,14 @@ export function buildQuickCardElement(player, players, manual = {}, physicalData
   // Physical bottom-tile (item 4): whichever season the card is already
   // showing (chosenSeasonKey) if physical.json has it, else the newest season
   // that does — same fallback PlayerCard.js's own physical section uses.
+  let qcPhysSeason = null;
   const qcPhysRecord = (() => {
     if (!physicalData) return null;
     const direct = physicalFor(physicalData, player.id, chosenSeasonKey);
-    if (direct) return direct;
+    if (direct) { qcPhysSeason = chosenSeasonKey; return direct; }
     for (const s of [...SEASON_ORDER].reverse()) {
       const r = physicalFor(physicalData, player.id, s);
-      if (r) return r;
+      if (r) { qcPhysSeason = s; return r; }
     }
     return null;
   })();
@@ -1153,12 +1154,30 @@ export function buildQuickCardElement(player, players, manual = {}, physicalData
   // (CustomScatter.js's PHYSICAL_METRIC_LABEL) the profile/PNG already use,
   // not a third hand-copied label set. PHYSICAL_METRICS' order already
   // matches the profile/PNG's order, so no reordering needed.
-  const qcPhysRows = qcPhysRecord ? PHYSICAL_METRICS.map(m => {
+  // "Same position / All outfield" (item 2) — own-league precomputed fields
+  // by default (own position); All-outfield has no physical.json twin, so it
+  // builds a live pool (same shared method PlayerCard/App.js use) scoped to
+  // the player's own league + season bracket, every outfield position.
+  const qcAllOutfield = !!manual.physAllOutfield;
+  let qcGrade = qcPhysRecord?.athleticGrade ?? null;
+  let qcArchetype = qcPhysRecord?.archetype ?? null;
+  let qcPhysRows = qcPhysRecord ? PHYSICAL_METRICS.map(m => {
     const pct = qcPhysRecord[m.key + '_pct'];
     if (pct == null) return null;
     const norm = m.key.replace(/_/g, ' ').toLowerCase();
     return [PHYSICAL_METRIC_LABEL[norm] || m.short, pct];
   }).filter(Boolean) : [];
+  let qcPoolLabel = null;
+  if (qcAllOutfield && qcPhysRecord && player.roleKey) {
+    const bracket = seasonBracket(qcPhysSeason);
+    const leagueSet = player.league ? new Set([player.league]) : null;
+    const pool = buildLivePool(players, physicalData, bracket, { allOutfield: true, leagueSet });
+    const { grade, archetype } = liveGradeAndArchetype(pool, qcPhysRecord, player.roleKey);
+    qcGrade = grade; qcArchetype = archetype;
+    const { keys, pcts } = livePercentileRows(pool, qcPhysRecord);
+    qcPhysRows = keys.map((k, i) => { const norm = k.replace(/_/g, ' ').toLowerCase(); return [PHYSICAL_METRIC_LABEL[norm] || k, pcts[i]]; });
+    qcPoolLabel = benchmarkLabel({ mode: 'own', allOutfield: true, roleKey: player.roleKey, n: pool.n, ownLeague: player.league });
+  }
   // club of the row shown: a picked season with no detail (cup-only) still names ITS club,
   // not the player's current one. Untruncated — needed for exact crest/map matching.
   const sdTeamFull = sd.team || (statsRow.team && statsRow.team !== 'nan' ? statsRow.team : '') || player.team;
@@ -1439,7 +1458,7 @@ export function buildQuickCardElement(player, players, manual = {}, physicalData
     <!-- Archetype name has no fixed length (up to "Recovery Defender") — never
          truncated: its own full-width line, wraps instead of ellipsis. -->
     <div style="font-size:14px;font-weight:600;color:#9aa3b8;line-height:1.3;margin-bottom:8px;">
-      ${qcPhysRecord.athleticGrade != null ? `<span style="font-weight:800;color:${gradeColor(qcPhysRecord.athleticGrade)};">Grade ${qcPhysRecord.athleticGrade}</span> · ` : ''}${qcPhysRecord.archetype || ''}
+      ${qcGrade != null ? `<span style="font-weight:800;color:${gradeColor(qcGrade)};">Grade ${qcGrade}</span> · ` : ''}${qcArchetype || ''}${qcPoolLabel ? ` <span style="font-size:11px;color:#64748b;">(${qcPoolLabel})</span>` : ''}
     </div>
     <div style="position:relative;width:100%;height:${h - 48}px;">
       ${radarRowsSvg(w, h - 48, qcPhysRows, { wrapLabels: true, radius: Math.min(h, w) / 2 - 42, labelGap: 6, fontSize: 9.5, fontWeight: 600 })}
@@ -1656,6 +1675,7 @@ export default function QuickCardModal({ player, players, onClose, styleScoreMod
   // coverage), 'replace' (physical graph takes Team Context's own panel
   // outright; Biography doesn't apply in this mode, per spec).
   const [physicalTileMode, setPhysicalTileMode] = useState('off');
+  const [physAllOutfield, setPhysAllOutfield] = useState(false); // item 2: Same position (default) vs All outfield
   const [showForecast, setShowForecast] = useState(false);
   const [useBestRoleCareer, setUseBestRoleCareer] = useState(false);
   // Was a checkbox that jumped the club block 20px right for wide badges. Same
@@ -1745,7 +1765,7 @@ export default function QuickCardModal({ player, players, onClose, styleScoreMod
       const ok = await fetch(real).then(r => r.ok).catch(() => false);
       resolvedPhotoUrl = ok ? real : PHOTO_FALLBACK;
     }
-    const el = buildQuickCardElement(player, players, { resolvedPhotoUrl, footOverride, agentOverride, nameOverride, valueOverride, heightOverride, contractOverride, teamOverride, teamPick, posLabelOverride, uploadedPhotoDataUrl, biography, halfTeamContext, showForecast, scoutStatus, showScorePills, headerColorOverride, showPitchPosition, pitchStyle, heatmapDataUrl, heatOpacity: Number(heatOpacity) / 100, useBestRoleCareer, seasonOverride, headerTextNudge, badgeNudge, escOverride, escReason, positionColors, gbeOv, styleScoreMode, showSeasonContext, physicalTileMode }, physicalData);
+    const el = buildQuickCardElement(player, players, { resolvedPhotoUrl, footOverride, agentOverride, nameOverride, valueOverride, heightOverride, contractOverride, teamOverride, teamPick, posLabelOverride, uploadedPhotoDataUrl, biography, halfTeamContext, showForecast, scoutStatus, showScorePills, headerColorOverride, showPitchPosition, pitchStyle, heatmapDataUrl, heatOpacity: Number(heatOpacity) / 100, useBestRoleCareer, seasonOverride, headerTextNudge, badgeNudge, escOverride, escReason, positionColors, gbeOv, styleScoreMode, showSeasonContext, physicalTileMode, physAllOutfield }, physicalData);
     try {
       const cardNode = el.querySelector('#qc-card-root') || el;
       const opts = {
@@ -1832,6 +1852,13 @@ export default function QuickCardModal({ player, players, onClose, styleScoreMod
               <button key={k} type="button" onClick={()=>setPhysicalTileMode(k)} style={{flex:1,padding:'5px 4px',borderRadius:5,border:`1px solid ${physicalTileMode===k?'#3b7de8':'#1e2d4a'}`,background:physicalTileMode===k?'#13284a':'transparent',color:physicalTileMode===k?'#93c5fd':'#9ca3af',fontSize:10.5,fontWeight:600,cursor:'pointer'}}>{lbl}</button>
             ))}
           </div>
+          {physicalTileMode!=='off'&&(
+            <div style={{display:'flex',gap:4,marginTop:5}}>
+              {[[false,'Same position'],[true,'All outfield']].map(([v,lbl])=>(
+                <button key={String(v)} type="button" onClick={()=>setPhysAllOutfield(v)} style={{flex:1,padding:'4px 4px',borderRadius:5,border:`1px solid ${physAllOutfield===v?'#3b7de8':'#1e2d4a'}`,background:physAllOutfield===v?'#13284a':'transparent',color:physAllOutfield===v?'#93c5fd':'#9ca3af',fontSize:10,fontWeight:600,cursor:'pointer'}}>{lbl}</button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:12,textAlign:'left'}}>

@@ -392,7 +392,7 @@ export async function exportPhysicalCard({
     <div style="width:190px;height:170px;flex-shrink:0;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;border-radius:18px;border:1px solid ${athleticGrade != null ? toRgba(gradeCol, 0.5) : '#1e2d45'};background:${athleticGrade != null ? toRgba(gradeCol, 0.12) : 'transparent'}">
       <div style="font-size:13px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#94a3b8">${esc(gradeLabel)}</div>
       <div style="font-size:76px;font-weight:900;line-height:1;color:${gradeCol}">${athleticGrade != null ? athleticGrade : '—'}</div>
-      ${gradeCohortLabel ? `<div style="font-size:16px;font-weight:700;color:${gradeCol}">${esc(gradeCohortLabel)}</div>`
+      ${gradeCohortLabel ? `<div style="font-size:15px;font-weight:700;color:${gradeCol};line-height:1.25;max-height:38px;overflow:hidden;padding:0 6px">${esc(gradeCohortLabel)}</div>`
         : athleticGrade != null ? `<div style="font-size:20px;font-weight:800;color:${gradeCol}">${esc(gradeWord(athleticGrade))}</div>` : ''}
     </div>`;
   // Position/Age/Minutes are always short (a code, a number, a number) and
@@ -671,6 +671,10 @@ export default function CustomScatter({ players = [], physicalData = null }) {
   // ── Player breakdown panel (click a dot, or pick from "Highlight a player") ──
   const [selectedPlayer, setSelectedPlayer] = useState(null); // the clicked row, or null when closed
   const [cohortScope, setCohortScope] = useState('league'); // 'league' | 'all'
+  // "Same position / All outfield" (item 2) — orthogonal to cohortScope/
+  // compareLeagues: every place below that matches selectedPlayer's own
+  // __posGroup instead counts every non-GK row when this is 'all'.
+  const [posScope, setPosScope] = useState('same'); // 'same' | 'all'
   // Multi-select "compare against other leagues" — when non-empty, overrides
   // cohortScope entirely: the breakdown pool becomes exactly these league(s)
   // (same position+season+minutes filters still apply), one flat group, not
@@ -736,7 +740,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
   const cohort = useMemo(() => {
     if (!selectedPlayer || !parsed) return null;
     let pool = parsed.items.filter(p =>
-      (!filterCols.posGroup || p.__posGroup === selectedPlayer.__posGroup) &&
+      (posScope === 'all' ? p.__posGroup !== 'GK' : (!filterCols.posGroup || p.__posGroup === selectedPlayer.__posGroup)) &&
       (!filterCols.season || p.__season === selectedPlayer.__season) &&
       (!filterCols.minutes || minMinutesNum == null || (p.__minutes != null && p.__minutes >= minMinutesNum)));
     if (compareLeagues.size) {
@@ -747,7 +751,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
     const pp = percentilePool(pool, byLeague ? (p => p.__league) : null);
     const activeItems = byLeague ? pool.filter(p => p.__league === selectedPlayer.__league) : pool;
     return { pp, size: activeItems.length, activeItems };
-  }, [selectedPlayer, parsed, filterCols, cohortScope, minMinutesNum, compareLeagues]);
+  }, [selectedPlayer, parsed, filterCols, cohortScope, minMinutesNum, compareLeagues, posScope]);
 
   // Ranking cohort for the panel/export grade — same shape as athleticRankPP
   // above, but scoped to the selected player's own Position group/Season and
@@ -756,7 +760,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
     if (!selectedPlayer || !parsed || !athleticWeightCols) return null;
     let pool = parsed.items.filter(p =>
       p.__posGroup !== 'GK' &&
-      (!filterCols.posGroup || p.__posGroup === selectedPlayer.__posGroup) &&
+      (posScope === 'all' || !filterCols.posGroup || p.__posGroup === selectedPlayer.__posGroup) &&
       (!filterCols.season || p.__season === selectedPlayer.__season) &&
       p.__minutes != null && p.__minutes >= MIN_PHYSICAL_MINUTES);
     if (compareLeagues.size) {
@@ -765,7 +769,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
     }
     const byLeague = cohortScope === 'league' && !!filterCols.league;
     return percentilePool(pool, byLeague ? (p => p.__league) : null);
-  }, [selectedPlayer, parsed, filterCols, cohortScope, athleticWeightCols, compareLeagues]);
+  }, [selectedPlayer, parsed, filterCols, cohortScope, athleticWeightCols, compareLeagues, posScope]);
 
   // Panel/export grade: same cohort as the bars/radar above (respects League/All
   // leagues). The scatter's own axis field (in buildFields) uses athleticGradePP/
@@ -783,14 +787,15 @@ export default function CustomScatter({ players = [], physicalData = null }) {
   const cohortLine = useMemo(() => {
     if (!selectedPlayer || !cohort) return '';
     const seasonWord = selectedPlayer.__season ? `, ${selectedPlayer.__season}` : '';
+    const posWord = posScope === 'all' ? 'outfield players' : (selectedPlayer.__posGroup ? `${selectedPlayer.__posGroup}s` : 'rows');
     if (compareLeagues.size) {
       const leagueWord = comparePreset === 'top5' ? 'Top 5 Leagues' : comparePreset === 'top9' ? 'Top 9 Europe' : comparePreset === 'all' ? 'All leagues' : [...compareLeagues].sort().join(', ');
-      return `vs ${cohort.size} ${leagueWord} ${selectedPlayer.__posGroup ? `${selectedPlayer.__posGroup}s` : 'rows'}${seasonWord}`;
+      return `vs ${cohort.size} ${leagueWord} ${posWord}${seasonWord}`;
     }
     const leagueWord = cohortScope === 'league' && filterCols.league ? `${leagueShort(selectedPlayer.__league)} ` : '';
     const allLeaguesNote = cohortScope === 'all' && filterCols.league ? ' (all leagues)' : '';
-    return `vs ${cohort.size} ${leagueWord}${selectedPlayer.__posGroup ? `${selectedPlayer.__posGroup}s` : 'rows'}${allLeaguesNote}${seasonWord}`;
-  }, [selectedPlayer, cohort, cohortScope, filterCols.league, compareLeagues, comparePreset]);
+    return `vs ${cohort.size} ${leagueWord}${posWord}${allLeaguesNote}${seasonWord}`;
+  }, [selectedPlayer, cohort, cohortScope, filterCols.league, compareLeagues, comparePreset, posScope]);
 
   // Radar rows for the breakdown panel: [label, percentile] — plain metric names,
   // no percentile on the wedge itself (the bars below carry the numbers). Same
@@ -828,10 +833,10 @@ export default function CustomScatter({ players = [], physicalData = null }) {
   const customLeagueAvgFn = useCallback((league, key) => {
     if (!selectedPlayer || !parsed) return null;
     const vals = parsed.items.filter(p => p.__league === league &&
-      (!filterCols.posGroup || p.__posGroup === selectedPlayer.__posGroup) &&
+      (posScope === 'all' ? p.__posGroup !== 'GK' : (!filterCols.posGroup || p.__posGroup === selectedPlayer.__posGroup)) &&
       (!filterCols.season || p.__season === selectedPlayer.__season) && p[key] != null).map(p => p[key]);
     return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
-  }, [selectedPlayer, parsed, filterCols]);
+  }, [selectedPlayer, parsed, filterCols, posScope]);
   const cohortBenchmarks = useMemo(() => {
     if (!cohort) return [];
     return buildBenchmarkOverlays(benchmarkLeagues, radarRowKeys, cohortRaw, customLeagueAvgFn);
@@ -848,11 +853,11 @@ export default function CustomScatter({ players = [], physicalData = null }) {
     const q = compareQuery.trim().toLowerCase();
     return parsed.items.filter(p =>
       p !== selectedPlayer &&
-      p.__posGroup === selectedPlayer.__posGroup &&
+      (posScope === 'all' ? p.__posGroup !== 'GK' : p.__posGroup === selectedPlayer.__posGroup) &&
       p.__season === selectedPlayer.__season &&
       (String(p.__label || '').toLowerCase().includes(q) || String(p.__team || '').toLowerCase().includes(q))
     ).slice(0, 8);
-  }, [selectedPlayer, parsed, compareQuery]);
+  }, [selectedPlayer, parsed, compareQuery, posScope]);
   const compareRadarRows = useMemo(() => {
     if (!comparePlayer || !cohort) return [];
     return breakdownFields.map(c => {
@@ -1016,6 +1021,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
   const [manualSeason, setManualSeason] = useState(ALL_SEASONS[0]);
   const [manualLeagues, setManualLeagues] = useState(() => new Set()); // empty = every league
   const [manualComparePreset, setManualComparePreset] = useState('all');
+  const [manualAllOutfield, setManualAllOutfield] = useState(false); // item 2: Same position (default) vs All outfield
   const [manualBenchmarkLeagues, setManualBenchmarkLeagues] = useState(() => new Set());
   const [manualLabel, setManualLabel] = useState('');
   const [manualVals, setManualVals] = useState({});
@@ -1034,12 +1040,12 @@ export default function CustomScatter({ players = [], physicalData = null }) {
     if (!physicalData) return [];
     const set = new Set();
     for (const q of players || []) {
-      if (q.roleKey !== manualPos) continue;
+      if (manualAllOutfield ? q.roleKey === 'GK' : q.roleKey !== manualPos) continue;
       const h = (q.sh || []).find(x => seasonBracket(x.s) === manualBracket);
       if (h && h.l && physicalFor(physicalData, q.id, h.s)) set.add(h.l);
     }
     return [...set].sort();
-  }, [players, physicalData, manualPos, manualBracket]);
+  }, [players, physicalData, manualPos, manualBracket, manualAllOutfield]);
 
   // Pool items keyed exactly like ATHLETIC_GRADE_METRIC_NAMES (space-separated) —
   // physical.json's own fields are the same name with spaces swapped for
@@ -1049,7 +1055,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
     if (!physicalData) return [];
     const items = [];
     for (const q of players || []) {
-      if (q.roleKey !== manualPos) continue;
+      if (manualAllOutfield ? q.roleKey === 'GK' : q.roleKey !== manualPos) continue;
       const h = (q.sh || []).find(x => seasonBracket(x.s) === manualBracket);
       if (!h || !h.l) continue;
       if (manualLeagues.size && !manualLeagues.has(h.l)) continue;
@@ -1060,7 +1066,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
       items.push(item);
     }
     return items;
-  }, [players, physicalData, manualPos, manualBracket, manualLeagues]);
+  }, [players, physicalData, manualPos, manualBracket, manualLeagues, manualAllOutfield]);
 
   const manualItem = useMemo(() => {
     const item = { __posGroup: manualPos, __minutes: MIN_PHYSICAL_MINUTES };
@@ -1123,7 +1129,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
         <div style="text-align:center;padding-top:20px;">
           <div style="font-size:26px;font-weight:800;color:#f3f5f7;">${label}</div>
           <div style="font-size:15px;font-weight:600;color:${gradeColor(manualResult.grade)};margin-top:4px;">Grade ${manualResult.grade ?? '—'} · ${manualResult.archetype?.name || ''}</div>
-          <div style="font-size:12px;color:#64748b;margin-top:2px;">vs ${manualResult.poolSize} ${manualPos} · ${leagueWord} · ${manualSeason} (manual entry)</div>
+          <div style="font-size:12px;color:#64748b;margin-top:2px;">vs ${manualResult.poolSize} ${manualAllOutfield ? 'outfield players' : manualPos} · ${leagueWord} · ${manualSeason} (manual entry)</div>
         </div>
         <div style="position:relative;width:${size}px;height:${size - headerH - legendH}px;">${svg}</div>
         ${legend}`;
@@ -1137,7 +1143,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
         if (dataUrl) await deliverPng(dataUrl, `physical_manual_${slug(label)}.png`);
       } finally { el.remove(); }
     } finally { setManualBusy(false); }
-  }, [manualResult, manualLabel, manualLeagues, manualComparePreset, manualPos, manualSeason, manualBenchmarks]);
+  }, [manualResult, manualLabel, manualLeagues, manualComparePreset, manualPos, manualSeason, manualBenchmarks, manualAllOutfield]);
 
   const manualToggleBtn = (
     <button style={{ ...btn, ...(manualOpen ? { borderColor:'#3b7de8', color:'#93c5fd' } : {}) }} onClick={() => setManualOpen(v => !v)}>
@@ -1161,6 +1167,8 @@ export default function CustomScatter({ players = [], physicalData = null }) {
         <button style={pillBtn(manualComparePreset === 'top5')} onClick={() => { setManualLeagues(new Set(TOP5_LEAGUES.filter(l => manualAvailableLeagues.includes(l)))); setManualComparePreset('top5'); }}>Top 5</button>
         <button style={pillBtn(manualComparePreset === 'top9')} onClick={() => { setManualLeagues(new Set(TOP9_EUROPE_LEAGUES.filter(l => manualAvailableLeagues.includes(l)))); setManualComparePreset('top9'); }}>Top 9 Europe</button>
         {manualAvailableLeagues.length > 0 && <FilterMultiSelect label="League(s)" options={manualAvailableLeagues} selected={manualLeagues} onChange={s => { setManualLeagues(s); setManualComparePreset('custom'); }} btn={btn}/>}
+        <button style={pillBtn(!manualAllOutfield)} onClick={() => setManualAllOutfield(false)}>Same position</button>
+        <button style={pillBtn(manualAllOutfield)} onClick={() => setManualAllOutfield(true)}>All outfield</button>
       </div>
       <div style={{ display:'flex', gap:6, alignItems:'center', marginBottom:10, flexWrap:'wrap' }}>
         <span style={{ fontSize:9.5, color:'#64748b' }}>Benchmark:</span>
@@ -1188,7 +1196,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
             <GradeBadge grade={manualResult.grade}/>
             <div>
               <div style={{ fontSize:13, fontWeight:700, color:'#e2e8f4' }}>{manualResult.archetype?.name || '—'}</div>
-              <div style={{ fontSize:10, color:'#64748b' }}>vs {manualResult.poolSize} {manualPos} · {manualComparePreset === 'top5' ? 'Top 5 Leagues' : manualComparePreset === 'top9' ? 'Top 9 Europe' : manualComparePreset === 'all' ? 'all leagues' : [...manualLeagues].sort().join(', ')} · {manualSeason}</div>
+              <div style={{ fontSize:10, color:'#64748b' }}>vs {manualResult.poolSize} {manualAllOutfield ? 'outfield players' : manualPos} · {manualComparePreset === 'top5' ? 'Top 5 Leagues' : manualComparePreset === 'top9' ? 'Top 9 Europe' : manualComparePreset === 'all' ? 'all leagues' : [...manualLeagues].sort().join(', ')} · {manualSeason}</div>
             </div>
           </div>
           <div style={{ display:'flex', gap:6, justifyContent:'center', marginBottom:8 }}>
@@ -1413,8 +1421,13 @@ export default function CustomScatter({ players = [], physicalData = null }) {
                 <GradeBadge grade={athleticGrade}/>
               </div>
             </div>
+            <div style={{ display:'flex', gap:6, margin:'12px 0 0', alignItems:'center' }}>
+              <span style={{ fontSize:10, color:'#64748b' }}>Position scope</span>
+              <button style={pillBtn(posScope === 'same')} onClick={() => setPosScope('same')}>Same position</button>
+              <button style={pillBtn(posScope === 'all')} onClick={() => setPosScope('all')}>All outfield</button>
+            </div>
             {filterCols.league && (
-              <div style={{ display:'flex', gap:6, margin:'12px 0 0', alignItems:'center', flexWrap:'wrap' }}>
+              <div style={{ display:'flex', gap:6, margin:'8px 0 0', alignItems:'center', flexWrap:'wrap' }}>
                 <button style={{ ...pillBtn(cohortScope === 'league' && !compareLeagues.size), opacity: compareLeagues.size ? 0.5 : 1 }} onClick={() => { setCohortScope('league'); setCompareLeagues(new Set()); setComparePreset('own'); }}>League</button>
                 <button style={{ ...pillBtn(cohortScope === 'all' && !compareLeagues.size), opacity: compareLeagues.size ? 0.5 : 1 }} onClick={() => { setCohortScope('all'); setCompareLeagues(new Set()); setComparePreset('own'); }}>All leagues</button>
                 <button style={pillBtn(comparePreset === 'top5')} onClick={() => { setCompareLeagues(new Set(TOP5_LEAGUES.filter(l => availableLeagues.includes(l)))); setComparePreset('top5'); }}>Top 5 Leagues</button>

@@ -35,7 +35,7 @@ import { Photo, Crest, useIsMobile, deliverPng, photoUrl } from './utils';
 import ScoutingCardModal from './ScoutingCardModal';
 import QuickCardModal from './QuickCard';
 import PlayerPagerModal from './PlayerPager';
-import { PHYSICAL_METRICS, physicalFor, physicalValue, physicalGrade, physicalArchetype, gradeWord, TOP5_LEAGUES, TOP9_EUROPE_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn, GRADE_WEIGHTS, ATHLETIC_GRADE_METRIC_NAMES, classifyArchetype, seasonBracket } from './physicalConfig';
+import { PHYSICAL_METRICS, physicalFor, physicalValue, physicalGrade, physicalArchetype, gradeWord, TOP5_LEAGUES, TOP9_EUROPE_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn, seasonBracket, buildLivePool, liveGradeAndArchetype, livePercentileRows, benchmarkLabel, THIN_BENCHMARK_POOL } from './physicalConfig';
 import { radarColor } from './TeamReport';
 import { teamCrest, leagueLogo } from './cardAssets';
 // Same physical-card layout/labels/export Custom Scatter uses — one
@@ -999,7 +999,7 @@ function CareerTab({ player, players }) {
 }
 
 
-export default function PlayerCard({player,players,onClose,onOpenPlayer=null,rawMode:rawModeProp=false,styleScoreMode='career',seasonRankFor=null,rankMinMins=500,physicalData=null,physPoolMode='own'}) {
+export default function PlayerCard({player,players,onClose,onOpenPlayer=null,rawMode:rawModeProp=false,styleScoreMode='career',seasonRankFor=null,rankMinMins=500,physicalData=null,physPoolMode='own',physBenchmarkMode=null,physBenchmarkLeagues=null,physAllOutfield=false}) {
   const isMobile=useIsMobile();
   // Duplicates build_players.py's SEASON_ORDER (backend source of truth) — keep in sync
   // each season transition, same as the lists in PlayerScoutingCard.js/QuickCard.js.
@@ -1139,144 +1139,99 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   // text ("vs Top 5 Leagues" reads better than listing all 5) — the preset
   // buttons and the multi-select both just write compareLeagues; a custom
   // multi-select pick always sets this back to 'custom'.
-  const [compareLeagues,setCompareLeagues]=useState(()=>new Set());
-  const [comparePreset,setComparePreset]=useState('own');
+  // Initial comparison preset/leagues/position-scope (item 1/3): the profile
+  // OPENS matching the sidebar's current benchmark (physBenchmarkMode/
+  // physAllOutfield, App.js) instead of a hardcoded Own-league default —
+  // falls back to the older physPoolMode ('own'/'all') prop for callers that
+  // don't pass the new ones (ClubTool.js/LeagueProfile.js/tests). After
+  // mount this is purely local state, same override pattern every preset
+  // button already had — clicking "Own league" always means the player's
+  // own league, regardless of what the sidebar is set to.
+  const initialBenchmarkMode=physBenchmarkMode||physPoolMode||'own';
+  const [compareLeagues,setCompareLeagues]=useState(()=>{
+    if(initialBenchmarkMode==='top5') return new Set(TOP5_LEAGUES.filter(l=>physCompareOptions.includes(l)));
+    if(initialBenchmarkMode==='top9') return new Set(TOP9_EUROPE_LEAGUES.filter(l=>physCompareOptions.includes(l)));
+    if(initialBenchmarkMode==='all') return new Set(physCompareOptions);
+    if(initialBenchmarkMode==='custom') return physBenchmarkLeagues&&physBenchmarkLeagues.size?new Set([...physBenchmarkLeagues].filter(l=>physCompareOptions.includes(l))):new Set(physCompareOptions);
+    return new Set();
+  });
+  const [comparePreset,setComparePreset]=useState(()=>initialBenchmarkMode==='own'?'own':initialBenchmarkMode);
+  // "Same position / All outfield" (item 2) — local switch, same override
+  // pattern: defaults from the sidebar's own switch, changeable per-profile.
+  const [allOutfield,setAllOutfield]=useState(!!physAllOutfield);
   // Benchmark overlay leagues (item 4) — independent of compareLeagues: which
   // comparison pool the player is shown against vs which other leagues' own
   // averages get drawn as reference lines on top of it.
   const [benchmarkLeagues,setBenchmarkLeagues]=useState(()=>new Set());
-  // Own-league radar rows — physical.json's own precomputed percentiles,
-  // same [label, pct] shape Custom Scatter's cards use (PHYSICAL_METRIC_LABEL
-  // keyed by lowercased "metric name"; physical.json's keys are the same name
-  // with spaces swapped for underscores, so the conversion back is exact).
-  // `keys` is the parallel underscored-key list (same filtering, same order)
-  // — benchmark overlays need it to read the right leagueAverages field per
-  // row without re-deriving it from the label.
-  // Grade/Archetype shown always reflect the Pool switch (Own league/All
-  // leagues, set in App.js's sidebar) — independent of a live league
-  // comparison (compareLeagues/physComparison), which only changes which
-  // bars/radar percentiles are shown, never the Grade/Archetype source.
-  const physGrade=React.useMemo(()=>physicalGrade(physRecord,physPoolMode),[physRecord,physPoolMode]);
-  const physArch=React.useMemo(()=>physicalArchetype(physRecord,physPoolMode),[physRecord,physPoolMode]);
+  // Own-league, same-position radar rows — physical.json's own precomputed
+  // percentiles (the ONLY precomputed twin left read directly here; All
+  // leagues/Top5/Top9/Custom/All-outfield all go through the live pool below
+  // now, so a single shared method computes every non-own-league-same-
+  // position benchmark, instead of a second hand-written copy per preset).
+  const physGrade=React.useMemo(()=>physicalGrade(physRecord,'own'),[physRecord]);
+  const physArch=React.useMemo(()=>physicalArchetype(physRecord,'own'),[physRecord]);
   const physRadarRows=React.useMemo(()=>{
     if(!physRecord) return {rows:[],keys:[]};
     const rows=[],keys=[];
     for(const m of PHYSICAL_METRICS){
-      const v=physicalValue(physRecord,m.key,'pct',physPoolMode);
+      const v=physicalValue(physRecord,m.key,'pct','own');
       if(v==null) continue;
       const norm=m.key.replace(/_/g,' ').toLowerCase();
       rows.push([PHYSICAL_METRIC_LABEL[norm]||m.key,v]); keys.push(m.key);
     }
     return {rows,keys};
-  },[physRecord,physPoolMode]);
-  // Raw-value pool for whatever's currently active (own league by default,
-  // else compareLeagues) — always built (not just when comparing) so benchmark
-  // lines below have something to rank a league average against even in the
-  // default own-league view.
+  },[physRecord]);
+  // Live raw-value pool for whatever's currently active (own league by
+  // default, else compareLeagues; same-position unless `allOutfield`) —
+  // always built (not just when comparing) so benchmark lines below have
+  // something to rank a league average against even in the default view.
+  // Shared builder (physicalConfig.js) — the same one App.js's sidebar/table
+  // uses for Top5/Top9/Custom/All-outfield benchmarks, so a player's figures
+  // here and in the table never drift apart from two copies of this math.
   const physPool=React.useMemo(()=>{
     if(!physRecord||!player.roleKey) return null;
     const targetBracket=seasonBracket(physRecord.season);
-    const leagues=compareLeagues.size?compareLeagues:(player.league?new Set([player.league]):null);
-    if(!leagues) return null;
-    const raw={};
-    for(const m of PHYSICAL_METRICS) raw[m.key]=[];
-    let n=0;
-    const members=[]; // per-candidate raw metric maps — item 6's live Grade/archetype recompute needs each member's own values, not just the pooled arrays benchmarks use.
-    for(const q of players||[]){
-      if(q.roleKey!==player.roleKey) continue;
-      // Bracket-matched (item 8) — see physCompareOptions above.
-      const h=(q.sh||[]).find(x=>seasonBracket(x.s)===targetBracket);
-      if(!h||!leagues.has(h.l)) continue;
-      const rec=physicalFor(physicalData,q.id,h.s);
-      if(!rec) continue;
-      n++;
-      const member={};
-      for(const m of PHYSICAL_METRICS){ const v=rec[m.key]; if(v!=null){ raw[m.key].push(v); member[m.key]=v; } }
-      members.push(member);
-    }
-    return {raw,n,members};
-  },[physRecord,compareLeagues,players,player.roleKey,player.league,physicalData]);
-  // "The graph/PNG says which pool is used" (item 5) — appended to whichever
-  // label physComparison ends up with, live or not, so it's never dropped on
-  // just one of the two surfaces.
-  // poolSuffix (Own/All-leagues pool, physPoolMode) only ever affects the
-  // own-league figures (physGrade/physArch/physRadarRows above all read
-  // physPoolMode directly) — a live comparison (top5/all preset/custom)
-  // builds its percentiles fresh from physPool's own raw members regardless
-  // of physPoolMode, so appending it there was never accurate. Dropped from
-  // every live-comparison label; kept only on the own-league one.
-  const poolSuffix=physPoolMode==='all'?' · All-leagues pool':'';
-  const roleCode=player.roleKey?`${player.roleKey}s`:'';
+    const leagueSet=compareLeagues.size?compareLeagues:(player.league?new Set([player.league]):null);
+    if(!leagueSet&&!allOutfield) return null;
+    return buildLivePool(players,physicalData,targetBracket,{roleKey:player.roleKey,allOutfield,leagueSet});
+  },[physRecord,compareLeagues,players,player.roleKey,player.league,physicalData,allOutfield]);
+  // isLive: anything other than the plain own-league/same-position default
+  // needs the live pool above (All-outfield has no precomputed twin even for
+  // "Own league", so it's live too) — the ONLY case that still reads
+  // physical.json's own precomputed athleticGrade/archetype/_pct fields
+  // directly is compareLeagues empty AND allOutfield off.
   const physComparison=React.useMemo(()=>{
     if(!physRecord) return null;
-    if(!compareLeagues.size){
-      return {rows:physRadarRows.rows, keys:physRadarRows.keys, label:(player.league?`vs ${player.league}${roleCode?' '+roleCode:''}`:'')+poolSuffix||null, isLive:false};
+    const isLive=compareLeagues.size>0||allOutfield;
+    if(!isLive){
+      return {rows:physRadarRows.rows, keys:physRadarRows.keys,
+        label:benchmarkLabel({mode:'own',allOutfield:false,roleKey:player.roleKey,n:null,ownLeague:player.league}), isLive:false};
     }
-    const pctOf=(key,val)=>{
-      const arr=physPool&&physPool.raw[key];
-      if(!arr||!arr.length||val==null) return null;
-      return Math.round(arr.filter(v=>v<=val).length/arr.length*100);
-    };
-    const rows=[],keys=[];
-    for(const m of PHYSICAL_METRICS){
-      const pct=pctOf(m.key,physRecord[m.key]);
-      if(pct==null) continue;
-      const norm=m.key.replace(/_/g,' ').toLowerCase();
-      rows.push([PHYSICAL_METRIC_LABEL[norm]||m.key,pct]); keys.push(m.key);
-    }
-    const rc=roleCode?' '+roleCode:'';
-    const label=comparePreset==='top5'?`vs Top 5 Leagues${rc} (n=${physPool?.n??0})`
-      :comparePreset==='top9'?`vs Top 9 Europe${rc} (n=${physPool?.n??0})`
-      :comparePreset==='all'?`vs All leagues${rc} (n=${physPool?.n??0})`
-      :`vs ${[...compareLeagues].sort().join(', ')}${rc} (n=${physPool?.n??0})`;
-    return {rows, keys, label, isLive:true};
-  },[physRecord,physRadarRows,compareLeagues,comparePreset,physPool,poolSuffix,roleCode,player.league]);
-  // Live Grade/Archetype recompute (item 6, league-style-v1): when comparing
-  // against another league/preset, Grade and archetype now recalculate vs
-  // THAT pool (same position group only) — same two-pass method
-  // (percentile->weighted composite->re-rank) physCompositeOf/teamPhysicalRanks
-  // use elsewhere, just built from physPool's own members instead of a
-  // PercentilePool instance. Own league (compareLeagues empty) keeps the
-  // pipeline's own precomputed Grade/Archetype — unchanged, per spec.
+    const {keys,pcts}=livePercentileRows(physPool,physRecord);
+    const rows=keys.map((k,i)=>{
+      const norm=k.replace(/_/g,' ').toLowerCase();
+      return [PHYSICAL_METRIC_LABEL[norm]||k,pcts[i]];
+    });
+    const label=benchmarkLabel({mode:comparePreset,customLeagues:compareLeagues,allOutfield,roleKey:player.roleKey,n:physPool?.n??0,ownLeague:player.league});
+    return {rows,keys,label,isLive:true};
+  },[physRecord,physRadarRows,compareLeagues,comparePreset,physPool,allOutfield,player.roleKey,player.league]);
+  // Live Grade/Archetype recompute: when comparing against another league/
+  // preset or All-outfield, Grade and archetype recalculate vs THAT pool —
+  // same two-pass method (percentile each metric -> position-weighted
+  // composite -> re-rank) as the own-league precomputed figures, now a
+  // single shared function (physicalConfig.js's liveGradeAndArchetype) so
+  // this always numerically agrees with build_physical.py's own cohort when
+  // the pool is actually the same players (e.g. Own league vs Custom = the
+  // player's own league) — see pctOfSorted's average-rank fix in physicalConfig.js.
   const liveGradeArchetype=React.useMemo(()=>{
-    if(!physComparison?.isLive||!physPool||!physPool.members?.length||!player.roleKey||!physRecord) return null;
-    const weights=GRADE_WEIGHTS[player.roleKey]||GRADE_WEIGHTS.default;
-    const metricKeyFor=name=>name.replace(/ /g,'_');
-    const pctRank=(arr,val)=>(!arr||!arr.length||val==null)?null:arr.filter(v=>v<=val).length/arr.length*100;
-    const compositeOf=raw=>{
-      let sum=0,totalW=0;
-      for(const name of ATHLETIC_GRADE_METRIC_NAMES){
-        const key=metricKeyFor(name);
-        const val=raw[key];
-        if(val==null) continue;
-        const pct=pctRank(physPool.raw[key],val);
-        if(pct==null) continue;
-        sum+=pct*weights[name]; totalW+=weights[name];
-      }
-      return totalW>0?sum/totalW:null;
-    };
-    const composites=physPool.members.map(compositeOf).filter(v=>v!=null);
-    const ownComposite=compositeOf(physRecord);
-    if(ownComposite==null||!composites.length) return null;
-    const grade=Math.round(pctRank(composites,ownComposite)*99/100);
-    const pct=key=>pctRank(physPool.raw[key],physRecord[key]);
-    const avgOf=(a,b)=>(a!=null&&b!=null)?(a+b)/2:null;
-    const volume=avgOf(pct('Distance_km_p90'),pct('Running_m_p90'));
-    const intensity=avgOf(pct('HSR_m_p90'),pct('High_intensity_%'));
-    const repeatability=avgOf(pct('Sprints_p90'),pct('Sprint_m_p90'));
-    const speed=pct('Top_speed_kmh');
-    const archetype=[volume,intensity,repeatability,speed].some(v=>v==null)?null:classifyArchetype(player.roleKey,volume,intensity,repeatability,speed);
-    return {grade,archetype};
+    if(!physComparison?.isLive||!player.roleKey||!physRecord) return null;
+    return liveGradeAndArchetype(physPool,physRecord,player.roleKey);
   },[physComparison,physPool,physRecord,player.roleKey]);
-  // Label shown right next to the recalculated Grade — "vs England 1. CFs",
-  // roleKey's own short code (CF/CB/FB/CM/ATT), not ROLE_KEY_LABELS' full
-  // name, matching the spec's own example literally.
-  const liveGradeLabel=React.useMemo(()=>{
-    if(!physComparison?.isLive||!liveGradeArchetype) return null;
-    const roleCode=player.roleKey?`${player.roleKey}s`:'';
-    const poolLabel=comparePreset==='top5'?'Top 5 Leagues':comparePreset==='top9'?'Top 9 Europe':comparePreset==='all'?'All leagues':[...compareLeagues].sort().join(', ');
-    return `vs ${poolLabel} ${roleCode}`;
-  },[physComparison,liveGradeArchetype,comparePreset,compareLeagues,player.roleKey]);
+  const physPoolThin=physComparison?.isLive&&physPool&&physPool.n<THIN_BENCHMARK_POOL;
+  // Label shown right next to the recalculated Grade when live — same text
+  // physComparison.label uses (single source, item 1), so the badge and the
+  // comparison line under the bars never say two different things.
+  const gradeCohortLabel=physComparison?.isLive?physComparison.label:null;
   const displayGrade=liveGradeArchetype?liveGradeArchetype.grade:physGrade;
   const displayArch=liveGradeArchetype?liveGradeArchetype.archetype:physArch;
   // Benchmark overlay rows (item 4) — each selected benchmark league's own
@@ -1303,12 +1258,12 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
       await exportPhysicalCard({
         label:player.name,team:player.team,league:player.league,season:physRecord.season,
         position:player.position||ROLE_KEY_LABELS[player.roleKey]||null,age:player.age,minutes:physRecord.minutes,
-        athleticGrade:displayGrade,archetypeName:displayArch,gradeCohortLabel:liveGradeLabel,radarRows:physComparison.rows,
+        athleticGrade:displayGrade,archetypeName:displayArch,gradeCohortLabel,radarRows:physComparison.rows,
         cohortLine:physComparison.label,hasPer90Note:physHasPer90Note,benchmarks:physBenchmarks,
         headerPhotoUrl:physHeaderPhotoUrl,headerCrestUrl:physHeaderCrestUrl,headerLeagueLogoUrl:physHeaderLeagueLogoUrl,
       });
     }finally{ setPhysExportBusy(false); }
-  },[physRecord,physComparison,physBenchmarks,displayGrade,displayArch,liveGradeLabel,physHasPer90Note,physHeaderPhotoUrl,physHeaderCrestUrl,physHeaderLeagueLogoUrl,player]);
+  },[physRecord,physComparison,physBenchmarks,displayGrade,displayArch,gradeCohortLabel,physHasPer90Note,physHeaderPhotoUrl,physHeaderCrestUrl,physHeaderLeagueLogoUrl,player]);
   const strengths=sd.strengths||player.latestStrengths||[];
   const weaknesses=sd.weaknesses||player.latestWeaknesses||[];
   const styles=sd.styles||player.latestStyles||[];
@@ -1608,6 +1563,12 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                     <button onClick={()=>{setCompareLeagues(new Set(physCompareOptions));setComparePreset('all');}} style={{background:'transparent',border:`1px solid ${comparePreset==='all'?'#3b7de8':'#1e2d45'}`,color:comparePreset==='all'?'#93c5fd':'#64748b',borderRadius:6,padding:'3px 8px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>All leagues</button>
                     <button onClick={()=>setPhysCompareOpen(v=>!v)} style={{background:'transparent',border:`1px solid ${comparePreset==='custom'?'#3b7de8':'#1e2d45'}`,color:comparePreset==='custom'?'#93c5fd':'#64748b',borderRadius:6,padding:'3px 8px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>Custom ▾</button>
                     <button onClick={()=>setPhysBenchmarkOpen(v=>!v)} style={{background:'transparent',border:`1px solid ${benchmarkLeagues.size?'#f472b6':'#1e2d45'}`,color:benchmarkLeagues.size?'#f9a8d4':'#64748b',borderRadius:6,padding:'3px 8px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>Benchmark ▾</button>
+                    {/* Same position / All outfield (item 2) — independent of the
+                        league-scope presets above; combines with any of them. */}
+                    <div style={{display:'flex',border:'1px solid #1e2d45',borderRadius:6,overflow:'hidden'}}>
+                      <button onClick={()=>setAllOutfield(false)} style={{background:!allOutfield?'#0e2040':'transparent',color:!allOutfield?'#60a5fa':'#64748b',border:'none',padding:'3px 7px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>Same position</button>
+                      <button onClick={()=>setAllOutfield(true)} style={{background:allOutfield?'#0e2040':'transparent',color:allOutfield?'#60a5fa':'#64748b',border:'none',padding:'3px 7px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>All outfield</button>
+                    </div>
                     <button onClick={exportPhysicalPng} disabled={physExportBusy} style={{background:'#0e2040',border:'1px solid #3b7de8',color:'#93c5fd',borderRadius:6,padding:'3px 9px',fontSize:10,fontWeight:700,cursor:'pointer',opacity:physExportBusy?0.6:1,whiteSpace:'nowrap'}}>{physExportBusy?'Exporting…':'⬇ PNG'}</button>
                     {physCompareOpen&&(
                       <div style={{position:'absolute',right:0,top:26,background:'#0d1220',border:'1px solid #1e2d45',borderRadius:8,padding:8,zIndex:30,minWidth:170,maxHeight:220,overflowY:'auto',boxShadow:'0 4px 20px rgba(0,0,0,.5)'}}>
@@ -1640,19 +1601,27 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                     )}
                   </div>
                 </div>
+                {/* Item 4: the grade badge's comparison text no longer pushes its
+                    own height around between modes — fixed height, text inside
+                    capped to 2 short lines at a fixed size — so the archetype
+                    block next to it (vertically centered on the badge) lines up
+                    the same whether showing "Elite"/nothing (own-league default)
+                    or a 2-line "vs Top 5 Leagues CMs (n=612)" (a live benchmark). */}
                 <div style={{display:'flex',gap:12,alignItems:'center',marginBottom:6,flexWrap:'wrap'}}>
-                  <div style={{width:72,flexShrink:0,boxSizing:'border-box',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:1,textAlign:'center',padding:'7px 4px',borderRadius:10,border:`1px solid ${displayGrade!=null?radarColor(displayGrade):'#1e2d45'}`,background:'rgba(255,255,255,0.03)'}}>
+                  <div style={{width:76,height:72,flexShrink:0,boxSizing:'border-box',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:1,textAlign:'center',padding:'7px 4px',borderRadius:10,border:`1px solid ${displayGrade!=null?radarColor(displayGrade):'#1e2d45'}`,background:'rgba(255,255,255,0.03)'}}>
                     <div style={{fontSize:8,fontWeight:700,letterSpacing:'0.06em',textTransform:'uppercase',color:'#94a3b8'}}>Grade</div>
                     <div style={{fontSize:22,fontWeight:900,lineHeight:1,color:displayGrade!=null?radarColor(displayGrade):'#475569'}}>{displayGrade??'—'}</div>
-                    {liveGradeLabel?<div style={{fontSize:8,fontWeight:700,color:radarColor(displayGrade)}}>{liveGradeLabel}</div>
-                      :displayGrade!=null&&<div style={{fontSize:8,fontWeight:700,color:radarColor(displayGrade)}}>{gradeWord(displayGrade)}</div>}
+                    <div style={{fontSize:7.5,fontWeight:700,color:radarColor(displayGrade),lineHeight:1.15,maxHeight:18,overflow:'hidden',display:'flex',alignItems:'center'}}>
+                      {gradeCohortLabel?gradeCohortLabel:displayGrade!=null?gradeWord(displayGrade):''}
+                    </div>
                   </div>
-                  <div style={{flex:1,minWidth:120}}>
+                  <div style={{flex:1,minWidth:120,alignSelf:'center'}}>
                     <div style={{fontSize:8,fontWeight:700,letterSpacing:'0.06em',textTransform:'uppercase',color:'#64748b',marginBottom:2}}>Running archetype</div>
                     <div style={{fontSize:14,fontWeight:800,color:'#e2e8f4',lineHeight:1.2}}>{displayArch}</div>
                     <div style={{fontSize:9,color:'#64748b',marginTop:1}}>{physRecord.minutes} minutes</div>
                   </div>
                 </div>
+                {physPoolThin&&<div style={{fontSize:9,color:'#fb923c',marginBottom:4}}>⚠ Only {physPool.n} players in this benchmark — Grade/percentiles may be unstable</div>}
                 <div style={{fontSize:9,color:physComparison.isLive?'#60a5fa':'#475569',marginBottom:6}}>{physComparison.label}</div>
                 <div style={{display:'flex',flexDirection:'column',gap:3}}>
                   {physComparison.rows.map(([label,pct],i)=><PctBar key={label} label={label} pct={pct} benchmarks={physBenchmarks.map(bm=>({color:bm.color,pct:bm.values[i]}))}/>)}
@@ -1667,7 +1636,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                   </div>
                 )}
                 {physHasPer90Note&&<div style={{marginTop:4,fontSize:8.5,color:'#475569'}}>Per 90 minutes, except Top speed and High intensity %</div>}
-                <div style={{marginTop:6,fontSize:9,color:'#334155'}}>Physical data: Sofascore. {physComparison.isLive?`Grade/Archetype currently ${physComparison.label}.`:'Grade/Archetype vs own position, league and season.'}</div>
+                <div style={{marginTop:6,fontSize:9,color:'#334155'}}>Physical data: Sofascore. Grade/Archetype {physComparison.label}.</div>
               </div>
             )}
 
