@@ -1048,6 +1048,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   const [showQuickCard,setShowQuickCard]=useState(false);
   const [showNextMoveSheet,setShowNextMoveSheet]=useState(false);
   const [showPlayerPager,setShowPlayerPager]=useState(false);
+  const [showExportMenu,setShowExportMenu]=useState(false);
   const rawMode = rawModeProp || rawModeLocal; // external prop takes precedence
   // sd must resolve the SAME season+league entry the user actually selected via
   // the tabs — seasonsDetail[season] alone only ever holds one club per season
@@ -1337,23 +1338,28 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
               {player.onLoan&&<Tag label='On Loan' bg='#160f30' color='#a78bfa'/>}
             </div>
           </div>
-          <div style={{display:'flex',gap:6,flexShrink:0,alignItems:'center',width:isMobile?'100%':'auto'}}>
-            <button onClick={()=>openOnePager(player)} style={{background:'#0e2040',border:'1px solid #3b7de8',color:'#93c5fd',borderRadius:6,padding:'0 10px',height:isMobile?36:28,flex:isMobile?1:'0 0 auto',justifyContent:'center',display:'flex',alignItems:'center',gap:5,fontSize:11,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>
-              <span style={{fontSize:13}}>⬇</span> PDF Report
-            </button>
-            <button onClick={()=>setShowScoutingCard(true)} style={{background:'#3a0e2a',border:'1px solid #ff66c4',color:'#ff8fd4',borderRadius:6,padding:'0 10px',height:isMobile?36:28,flex:isMobile?1:'0 0 auto',justifyContent:'center',display:'flex',alignItems:'center',gap:5,fontSize:11,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>
-              <span style={{fontSize:13}}>🖼</span> Scouting Card
-            </button>
-            <button onClick={()=>setShowQuickCard(true)} style={{background:'#0e2a1c',border:'1px solid #22c55e',color:'#86efac',borderRadius:6,padding:'0 10px',height:isMobile?36:28,flex:isMobile?1:'0 0 auto',justifyContent:'center',display:'flex',alignItems:'center',gap:5,fontSize:11,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>
-              <span style={{fontSize:13}}>⚡</span> Quick Card
-            </button>
-            <button onClick={()=>setShowNextMoveSheet(true)} style={{background:'#1a1033',border:'1px solid #8b5cf6',color:'#c4b5fd',borderRadius:6,padding:'0 10px',height:isMobile?36:28,flex:isMobile?1:'0 0 auto',justifyContent:'center',display:'flex',alignItems:'center',gap:5,fontSize:11,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>
-              <span style={{fontSize:13}}>📈</span> Next Move Sheet
-            </button>
-            <button onClick={()=>setShowPlayerPager(true)} style={{background:'#101a33',border:'1px solid #3b7de8',color:'#93c5fd',borderRadius:6,padding:'0 10px',height:isMobile?36:28,flex:isMobile?1:'0 0 auto',justifyContent:'center',display:'flex',alignItems:'center',gap:5,fontSize:11,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>
-              <span style={{fontSize:13}}>📄</span> Pager
+          <div style={{display:'flex',gap:6,flexShrink:0,alignItems:'center',width:isMobile?'100%':'auto',position:'relative'}}>
+            <button onClick={()=>setShowExportMenu(v=>!v)} style={{background:'#0e2040',border:'1px solid #3b7de8',color:'#93c5fd',borderRadius:6,padding:'0 12px',height:isMobile?36:28,flex:isMobile?1:'0 0 auto',justifyContent:'center',display:'flex',alignItems:'center',gap:5,fontSize:11,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>
+              Export <span style={{fontSize:9}}>▾</span>
             </button>
             <button onClick={onClose} style={{background:'none',border:'1px solid #1e2d45',color:'#94a3b8',borderRadius:6,width:isMobile?36:28,height:isMobile?36:28,flexShrink:0,display:'flex',alignItems:'center',justifyContent:'center',fontSize:16,cursor:'pointer'}}>×</button>
+            {showExportMenu&&(<>
+              <div onClick={()=>setShowExportMenu(false)} style={{position:'fixed',inset:0,zIndex:299}}/>
+              <div style={{position:'absolute',top:isMobile?38:32,right:isMobile?36:28,zIndex:300,background:'#0c1424',border:'1px solid #1e2d45',borderRadius:8,padding:6,minWidth:170,boxShadow:'0 8px 28px rgba(0,0,0,.5)',display:'flex',flexDirection:'column',gap:2}}>
+                {[
+                  {icon:'⬇',label:'PDF Report',color:'#93c5fd',action:()=>openOnePager(player)},
+                  {icon:'🖼',label:'Scouting Card',color:'#ff8fd4',action:()=>setShowScoutingCard(true)},
+                  {icon:'⚡',label:'Quick Card',color:'#86efac',action:()=>setShowQuickCard(true)},
+                  {icon:'📈',label:'Next Move Sheet',color:'#c4b5fd',action:()=>setShowNextMoveSheet(true)},
+                  {icon:'📄',label:'Pager',color:'#93c5fd',action:()=>setShowPlayerPager(true)},
+                ].map(it=>(
+                  <button key={it.label} onClick={()=>{it.action();setShowExportMenu(false);}} style={{background:'none',border:'none',color:it.color,borderRadius:5,padding:'7px 10px',display:'flex',alignItems:'center',gap:8,fontSize:12,fontWeight:700,cursor:'pointer',textAlign:'left',whiteSpace:'nowrap'}}
+                    onMouseEnter={e=>e.currentTarget.style.background='#131c2e'} onMouseLeave={e=>e.currentTarget.style.background='none'}>
+                    <span style={{fontSize:13,width:16,textAlign:'center'}}>{it.icon}</span> {it.label}
+                  </button>
+                ))}
+              </div>
+            </>)}
           </div>
         </div>
 
