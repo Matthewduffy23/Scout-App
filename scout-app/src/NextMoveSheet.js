@@ -112,24 +112,6 @@ function pickSameLevel(rows, cutoffs, n = 6) {
     .sort((a, b) => a.dist - b.dist).slice(0, n);
 }
 
-// ─── Skill Translation formula ─────────────────────────────────────────────
-// translated = score - K * (LS(target) - LS(own)), K derived from the app's
-// own SCORE_TIERS/LEAGUE_STRENGTHS calibration (English-pyramid tier gaps:
-// PL->Championship is 8 score points over a 21 LEAGUE_STRENGTHS point gap,
-// Championship->League One is 5 over 15, League One->League Two is 4 over
-// 10 — all ~0.35-0.4; 0.375 (3/8) is the round number in that band). One
-// constant, no per-player/per-role adjustment — satisfies "own league
-// unchanged, stronger league lower, weaker league higher" by construction
-// (own league has the same LS lookup as itself, so delta=0).
-export const TRANSLATE_K = 0.375;
-export function translateScore(score, ownLeagueDot, targetLeagueDot) {
-  if (score == null) return null;
-  const ownLs = LEAGUE_STRENGTHS[ownLeagueDot] ?? 50;
-  const tgtLs = LEAGUE_STRENGTHS[targetLeagueDot] ?? 50;
-  const adj = -TRANSLATE_K * (tgtLs - ownLs);
-  return Math.max(1, Math.min(99, Math.round((score + adj) * 10) / 10));
-}
-
 // Current-season (app's standard 900 min) score pool for one league+position.
 function leagueScorePool(players, leagueDot, roleKey) {
   const pts = [];
@@ -415,12 +397,11 @@ function MiniScatter({ points, subject, yLabel, yDomainPad = 5, yLines = [], yFm
 }
 function SkillTranslationSection({ box, player, players, translationLeagues, setTranslationLeagues, allLeagueOptionsDot }) {
   return (
-    <SectionFrame title="Skill Translation" subtitle="Estimate, adjusted by league strength — same blanket rule for every player, no individual adjustments." style={box}>
+    <SectionFrame title="Skill Translation" subtitle="Career scores are league-adjusted, so directly comparable." style={box}>
       <LeaguePickerRow leagues={translationLeagues} setLeagues={setTranslationLeagues} allLeagueOptions={allLeagueOptionsDot} />
       <div style={{ display: 'flex', gap: 10, flex: 1, minHeight: 0 }}>
         {translationLeagues.map((lg, i) => {
           const pool = leagueScorePool(players, lg, player.roleKey).filter(p => p.id !== player.id);
-          const translated = translateScore(player.careerScore, player.league, lg);
           const avg = pool.length ? pool.reduce((a, b) => a + b.score, 0) / pool.length : null;
           const tierLines = SCORE_TIERS.map(t => t.min).filter(m => pool.some(p => Math.abs(p.score - m) < 20));
           return (
@@ -429,13 +410,13 @@ function SkillTranslationSection({ box, player, players, translationLeagues, set
               <div style={{ flex: 1, minHeight: 0 }}>
                 <MiniScatter
                   points={pool.map(p => ({ id: p.id, age: p.age, y: p.score }))}
-                  subject={{ age: Number(player.age), y: translated }}
+                  subject={{ age: Number(player.age), y: player.careerScore }}
                   yLabel="Score" yLines={avg != null ? [avg, ...tierLines.slice(0, 2)] : tierLines.slice(0, 2)}
                   colorOf={tierLineColor}
                 />
               </div>
               <div style={{ textAlign: 'center', fontSize: 9.5, color: TEXT_FAINT }}>
-                {round1(player.careerScore)} → <span style={{ color: '#fff', fontWeight: 800 }}>{translated}</span> ({pool.length} players)
+                Career score <span style={{ color: '#fff', fontWeight: 800 }}>{round1(player.careerScore)}</span> ({pool.length} players)
               </div>
             </div>
           );
