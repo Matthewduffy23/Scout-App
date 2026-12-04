@@ -34,6 +34,7 @@ import PlayerSimilarCalc from './PlayerSimilarCalc';
 import { Photo, Crest, useIsMobile, deliverPng, photoUrl } from './utils';
 import ScoutingCardModal from './ScoutingCardModal';
 import QuickCardModal from './QuickCard';
+import NextMoveSheetModal from './NextMoveSheet';
 import PlayerPagerModal from './PlayerPager';
 import { PHYSICAL_METRICS, physicalFor, physicalValue, physicalGrade, physicalArchetype, gradeWord, TOP5_LEAGUES, TOP9_EUROPE_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn, seasonBracket, buildLivePool, liveGradeAndArchetype, livePercentileRows, benchmarkLabel, THIN_BENCHMARK_POOL } from './physicalConfig';
 import { radarColor } from './TeamReport';
@@ -1045,6 +1046,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   const [rawModeLocal,setRawModeLocal]=useState(false);
   const [showScoutingCard,setShowScoutingCard]=useState(false);
   const [showQuickCard,setShowQuickCard]=useState(false);
+  const [showNextMoveSheet,setShowNextMoveSheet]=useState(false);
   const [showPlayerPager,setShowPlayerPager]=useState(false);
   const rawMode = rawModeProp || rawModeLocal; // external prop takes precedence
   // sd must resolve the SAME season+league entry the user actually selected via
@@ -1344,6 +1346,9 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
             </button>
             <button onClick={()=>setShowQuickCard(true)} style={{background:'#0e2a1c',border:'1px solid #22c55e',color:'#86efac',borderRadius:6,padding:'0 10px',height:isMobile?36:28,flex:isMobile?1:'0 0 auto',justifyContent:'center',display:'flex',alignItems:'center',gap:5,fontSize:11,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>
               <span style={{fontSize:13}}>⚡</span> Quick Card
+            </button>
+            <button onClick={()=>setShowNextMoveSheet(true)} style={{background:'#1a1033',border:'1px solid #8b5cf6',color:'#c4b5fd',borderRadius:6,padding:'0 10px',height:isMobile?36:28,flex:isMobile?1:'0 0 auto',justifyContent:'center',display:'flex',alignItems:'center',gap:5,fontSize:11,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>
+              <span style={{fontSize:13}}>📈</span> Next Move Sheet
             </button>
             <button onClick={()=>setShowPlayerPager(true)} style={{background:'#101a33',border:'1px solid #3b7de8',color:'#93c5fd',borderRadius:6,padding:'0 10px',height:isMobile?36:28,flex:isMobile?1:'0 0 auto',justifyContent:'center',display:'flex',alignItems:'center',gap:5,fontSize:11,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>
               <span style={{fontSize:13}}>📄</span> Pager
@@ -1821,6 +1826,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
       </div>
       {showScoutingCard&&<ScoutingCardModal player={player} players={players} onClose={()=>setShowScoutingCard(false)}/>}
       {showQuickCard&&<QuickCardModal player={player} players={players} onClose={()=>setShowQuickCard(false)} styleScoreMode={styleScoreMode} physicalData={physicalData}/>}
+      {showNextMoveSheet&&<NextMoveSheetModal player={player} players={players} onClose={()=>setShowNextMoveSheet(false)} physicalData={physicalData}/>}
       {showPlayerPager&&<PlayerPagerModal player={player} players={players} onClose={()=>setShowPlayerPager(false)}/>}
     </div>
   );
