@@ -16,7 +16,7 @@
 // SIM_FEATURES/SIM_WEIGHTS/METRIC_TO_LABEL tables from playerSimilarity.js.
 import React, { useEffect, useMemo, useState, useRef } from 'react';
 import {
-  LEAGUE_STRENGTHS, scoreBandColor, SCORE_TIERS, latestSeasonDetail,
+  LEAGUE_STRENGTHS, scoreBandColor, latestSeasonDetail,
   seasonBucketMatch, CURRENT_SEASON,
 } from './constants';
 import { useIsMobile, deliverPng } from './utils';
@@ -29,7 +29,7 @@ import { computeClubFit } from './clubFit';
 import { SIM_FEATURES, SIM_WEIGHTS, METRIC_TO_LABEL } from './playerSimilarity';
 import {
   PHYSICAL_METRICS, GRADE_WEIGHTS, ATHLETIC_GRADE_METRIC_NAMES, pctOfSorted, physicalFor,
-  gradeWord, gradeColor, MIN_PHYSICAL_MINUTES,
+  MIN_PHYSICAL_MINUTES,
 } from './physicalConfig';
 
 // ─── Theme ──────────────────────────────────────────────────────────────────
@@ -76,7 +76,6 @@ const BLANK_PX = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1
 const toBareLeague = (dot) => String(dot || '').trim().replace(/^Saudi Arabia(?=\s\d)/, 'Saudi').replace(/\.$/, '');
 const toDotLeague = (bare) => String(bare || '').trim().replace(/^Saudi(?=\s\d)/, 'Saudi Arabia') + '.';
 const countryOf = (league) => String(league || '').replace(/\s+\d+\.?\s*$/, '').trim();
-const ordinal = (n) => { const v = n % 100; return n + (['th', 'st', 'nd', 'rd'][(v - 20) % 10] || ['th', 'st', 'nd', 'rd'][v] || 'th'); };
 
 // Season label order (duplicated from constants.js's own ALL_SEASONS/SEASON_ORDER
 // lists — same season-transition gotcha flagged everywhere else that keeps a
@@ -97,6 +96,22 @@ function bandOf(diff, cutoffs) {
   if (a <= cutoffs.similar) return 'similar';
   if (a <= cutoffs.higher) return diff > 0 ? 'higher' : 'lower';
   return diff > 0 ? 'muchHigher' : 'muchLower';
+}
+
+// ─── Quartile colouring (Skill/Physical Translation dots) ─────────────────
+const QUARTILE_COLORS = { red: '#ef4444', orange: '#fb923c', yellow: '#eab308', green: '#16a34a' };
+function quartilesOf(values) {
+  const s = values.filter(Number.isFinite).sort((a, b) => a - b);
+  if (!s.length) return null;
+  const q = (p) => { const idx = (s.length - 1) * p, lo = Math.floor(idx), hi = Math.ceil(idx); return lo === hi ? s[lo] : s[lo] + (s[hi] - s[lo]) * (idx - lo); };
+  return { q1: q(0.25), median: q(0.5), q3: q(0.75) };
+}
+function quartileColor(v, q) {
+  if (v == null || !q) return '#94a3b8';
+  if (v < q.q1) return QUARTILE_COLORS.red;
+  if (v < q.median) return QUARTILE_COLORS.orange;
+  if (v < q.q3) return QUARTILE_COLORS.yellow;
+  return QUARTILE_COLORS.green;
 }
 
 function round1(v) { return v == null ? null : Math.round(v * 10) / 10; }
@@ -178,12 +193,12 @@ function pickSameLevel(rows, cutoffs, n = 8) {
   return r.slice(0, n);
 }
 
-// Current-season (app's standard 900 min) score pool for one league+position.
-function leagueScorePool(players, leagueDot, roleKey) {
+// Current-season score pool for one league+position, minMinutes threshold.
+function leagueScorePool(players, leagueDot, roleKey, minMinutes = 900) {
   const pts = [];
   for (const p of (players || [])) {
     if (p.roleKey !== roleKey) continue;
-    const rows = (p.seasonsDetailAll || []).filter(sd => sd.league === leagueDot && Number(sd.minutes) >= 900
+    const rows = (p.seasonsDetailAll || []).filter(sd => sd.league === leagueDot && Number(sd.minutes) >= minMinutes
       && sd.score != null && seasonBucketMatch(String(sd.season), CURRENT_SEASON));
     if (!rows.length) continue;
     const sd = rows.reduce((a, b) => (Number(b.minutes) > Number(a.minutes) ? b : a));
@@ -419,7 +434,7 @@ function NextMoveChart({ width: W, height: H, rows, cutoffs, pivotLeague, highli
         );
       })}
       <circle cx={x(0)} cy={y(0)} r={7} fill={t.ringColor} stroke={t.panelBg} strokeWidth={2.5} />
-      <text x={x(0) + 12} y={y(0) - 10} fontSize={FS_AXIS + 1} fontWeight={700} fill={t.text} fontFamily="Montserrat">{pivotLeague} (you)</text>
+      <text x={x(0) + 12} y={y(0) - 10} fontSize={FS_AXIS + 1} fontWeight={700} fill={t.text} fontFamily="Montserrat">{pivotLeague}</text>
     </svg>
   );
 }
@@ -492,92 +507,66 @@ function NextMoveSection({ box, data, pivotDot, includePhysical, setIncludePhysi
 
 // ─── Shared mini-chart for Skill & Physical Translation ────────────────────
 // Real px axes (x = age 16-40, ticks every 4; y = whatever domain/ticks the
-// caller passes — shared across all 3 panels for Skill, fixed 0-100 for
-// Physical). Pool members render as 16px club badges by default, or as
-// score/grade-coloured dots when markerMode === 'dots'. The subject is
-// always his own photo in a bold ring (never a dot, never a value label on
-// it — the number lives in the caption line below instead) plus a small
-// name tag.
-function TranslationChart({ width: W, height: H, points, subject, yDomain, yTicks, yAxisLabel, markerMode, colorOf, medianValue, tierLines = [], tierLabels = [], t }) {
-  const ML = 48, MT = 10, MR = 10, MB = 26;
+// caller passes — shared across both Skill and Physical panels). Every pool
+// member is a plain dot coloured by where it falls in this column's own
+// quartile split (red below Q1, orange Q1→median, yellow median→Q3, green
+// above Q3); three dashed lines mark those same cutoffs, unlabelled. The
+// subject is the same dot colour with a bold ring — no photo, no name, no
+// value on the marker itself.
+function TranslationChart({ width: W, height: H, points, subject, yDomain, yTicks, yAxisLabel, quartiles, t }) {
+  const ML = 48, MT = 10, MR = 10, MB = 36;
   const plotW = Math.max(10, W - ML - MR), plotH = Math.max(10, H - MT - MB);
   const xTicks = [16, 20, 24, 28, 32, 36, 40];
   const x = scaleLinear([16, 40], [ML, ML + plotW]);
   const [yMin, yMax] = yDomain;
   const y = scaleLinear([yMax, yMin], [MT, MT + plotH]);
   const ageOf = (p) => clamp(p.age, 16, 40);
+  const colorFor = (v) => quartileColor(v, quartiles);
+  const qLines = quartiles ? [quartiles.q1, quartiles.median, quartiles.q3] : [];
   return (
-    <div style={{ position: 'relative', width: W, height: H }}>
-      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ position: 'absolute', inset: 0 }}>
-        {yTicks.map(v => <line key={'gy' + v} x1={ML} y1={y(v)} x2={ML + plotW} y2={y(v)} stroke={t.gridLine} strokeWidth={1} />)}
-        {xTicks.map(v => <line key={'gx' + v} x1={x(v)} y1={MT} x2={x(v)} y2={MT + plotH} stroke={t.gridLine} strokeWidth={1} />)}
-        <line x1={ML} y1={MT} x2={ML} y2={MT + plotH} stroke={t.axisLine} strokeWidth={1.2} />
-        <line x1={ML} y1={MT + plotH} x2={ML + plotW} y2={MT + plotH} stroke={t.axisLine} strokeWidth={1.2} />
-        {xTicks.map(v => <text key={'xt' + v} x={x(v)} y={MT + plotH + 14} textAnchor="middle" fontSize={FS_AXIS} fill={t.textFaint} fontFamily="Montserrat">{v}</text>)}
-        {yTicks.map(v => <text key={'yt' + v} x={ML - 6} y={y(v) + 3} textAnchor="end" fontSize={FS_AXIS} fill={t.textFaint} fontFamily="Montserrat">{v}</text>)}
-        <text x={ML + plotW / 2} y={H - 2} textAnchor="middle" fontSize={FS_AXIS} fill={t.textDim} fontFamily="Montserrat">Age</text>
-        <text transform={`translate(11 ${MT + plotH / 2}) rotate(-90)`} textAnchor="middle" fontSize={FS_AXIS} fill={t.textDim} fontFamily="Montserrat">{yAxisLabel}</text>
-        {tierLines.map((v, i) => <line key={'tl' + i} x1={ML} y1={y(v)} x2={ML + plotW} y2={y(v)} stroke={t.textFaint} strokeWidth={1} strokeDasharray="2,3" />)}
-        {medianValue != null && <line x1={ML} y1={y(medianValue)} x2={ML + plotW} y2={y(medianValue)} stroke={t.axisLine} strokeWidth={1.3} strokeDasharray="5,3" />}
-        {tierLines.map((v, i) => <text key={'tlt' + i} x={ML + plotW - 2} y={y(v) - 3} textAnchor="end" fontSize={FS_AXIS - 1.5} fontWeight={600} fill={t.textFaint} fontFamily="Montserrat">{tierLabels[i]} {Math.round(v)}</text>)}
-        {medianValue != null && <text x={ML + plotW - 2} y={y(medianValue) - 3} textAnchor="end" fontSize={FS_AXIS - 1} fontWeight={700} fill={t.textDim} fontFamily="Montserrat">Median {Math.round(medianValue)}</text>}
-        {markerMode !== 'badges' && points.map((p, i) => <circle key={p.id || i} cx={x(ageOf(p))} cy={y(p.y)} r={3.6} fill={colorOf ? colorOf(p.y) : '#60a5fa'} opacity={0.85} />)}
-      </svg>
-      {markerMode === 'badges' && points.map((p, i) => (
-        <img key={p.id || i} src={p.teamFotmobId ? `${CREST_BASE}${p.teamFotmobId}.png` : BLANK_PX} alt=""
-          style={{ position: 'absolute', left: x(ageOf(p)) - 8, top: y(p.y) - 8, width: 16, height: 16, objectFit: 'contain', opacity: 0.92 }}
-          onError={e => { e.currentTarget.src = BLANK_PX; e.currentTarget.style.opacity = 0; }} />
-      ))}
-      {subject && <SubjectMarker x={x(ageOf(subject))} y={y(subject.y)} name={subject.name} team={subject.team} t={t} />}
-    </div>
-  );
-}
-// Subject = his own photo in a bold ring (black on Light, white on Dark —
-// t.ringColor) + a small name tag, never a dot and never a value on the
-// marker itself (the number lives in the caption line under the chart).
-function SubjectMarker({ x, y, name, team, t }) {
-  return (
-    <>
-      <div style={{ position: 'absolute', left: x - 13, top: y - 13 }}><Photo name={name} team={team} size={26} ring={t.ringColor} /></div>
-      <div style={{ position: 'absolute', left: x + 16, top: y - 8, fontSize: FS_AXIS, fontWeight: 700, color: t.text, whiteSpace: 'nowrap' }}>{name}</div>
-    </>
+    <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ display: 'block', overflow: 'visible' }}>
+      {yTicks.map(v => <line key={'gy' + v} x1={ML} y1={y(v)} x2={ML + plotW} y2={y(v)} stroke={t.gridLine} strokeWidth={1} />)}
+      {xTicks.map(v => <line key={'gx' + v} x1={x(v)} y1={MT} x2={x(v)} y2={MT + plotH} stroke={t.gridLine} strokeWidth={1} />)}
+      <line x1={ML} y1={MT} x2={ML} y2={MT + plotH} stroke={t.axisLine} strokeWidth={1.2} />
+      <line x1={ML} y1={MT + plotH} x2={ML + plotW} y2={MT + plotH} stroke={t.axisLine} strokeWidth={1.2} />
+      {xTicks.map(v => <text key={'xt' + v} x={x(v)} y={MT + plotH + 13} textAnchor="middle" fontSize={FS_AXIS} fill={t.textFaint} fontFamily="Montserrat">{v}</text>)}
+      {yTicks.map(v => <text key={'yt' + v} x={ML - 6} y={y(v) + 3} textAnchor="end" fontSize={FS_AXIS} fill={t.textFaint} fontFamily="Montserrat">{v}</text>)}
+      <text x={ML + plotW / 2} y={H - 5} textAnchor="middle" fontSize={FS_AXIS} fill={t.textDim} fontFamily="Montserrat">Age</text>
+      <text transform={`translate(11 ${MT + plotH / 2}) rotate(-90)`} textAnchor="middle" fontSize={FS_AXIS} fill={t.textDim} fontFamily="Montserrat">{yAxisLabel}</text>
+      {qLines.map((v, i) => v != null && <line key={'ql' + i} x1={ML} y1={y(v)} x2={ML + plotW} y2={y(v)} stroke={t.axisLine} strokeWidth={1.2} strokeDasharray="5,3" />)}
+      {points.map((p, i) => <circle key={p.id || i} cx={x(ageOf(p))} cy={y(p.y)} r={3.6} fill={colorFor(p.y)} opacity={0.85} />)}
+      {subject && <circle cx={x(ageOf(subject))} cy={y(subject.y)} r={7} fill={colorFor(subject.y)} stroke={t.ringColor} strokeWidth={2.5} />}
+    </svg>
   );
 }
 
 // ─── SECTION 2: Skill Translation ──────────────────────────────────────────
+const SKILL_MIN_MINUTES = 400;
 function SkillTranslationSection({ box, player, players, translationLeagues, t }) {
   const { w: innerW, h: innerH } = innerBox(box);
   const gap = 16, colW = (innerW - gap * 2) / 3;
-  const headingH = 20, captionH = 16;
-  const chartH = innerH - headingH - captionH - 6;
+  const headingH = 20;
+  const chartH = innerH - headingH - 4;
 
-  const pools = useMemo(() => translationLeagues.map(lg => leagueScorePool(players, lg, player.roleKey).filter(p => p.id !== player.id)), [translationLeagues, players, player.roleKey, player.id]);
+  const pools = useMemo(() => translationLeagues.map(lg => leagueScorePool(players, lg, player.roleKey, SKILL_MIN_MINUTES).filter(p => p.id !== player.id)), [translationLeagues, players, player.roleKey, player.id]);
   const allScores = [player.careerScore, ...pools.flat().map(p => p.score)].filter(Number.isFinite);
   const rawMin = Math.min(...allScores), rawMax = Math.max(...allScores);
   const yMin = Math.floor((rawMin - 3) / 5) * 5, yMax = Math.ceil((rawMax + 3) / 5) * 5;
   const yTicks = []; for (let v = yMin; v <= yMax; v += 5) yTicks.push(v);
-  const nearestTiers = [...SCORE_TIERS].sort((a, b) => Math.abs(a.min - player.careerScore) - Math.abs(b.min - player.careerScore)).slice(0, 2).sort((a, b) => b.min - a.min);
-  const tierLines = nearestTiers.map(tt => tt.min), tierLabels = nearestTiers.map(tt => tt.short || tt.label);
 
   return (
-    <SectionFrame title="Skill Translation" subtitle="Career scores are league-adjusted, so directly comparable." style={box} t={t}>
+    <SectionFrame title="Skill Translation" subtitle="Dashed lines: league quartiles and average · colours by quartile." style={box} t={t}>
       <div style={{ position: 'absolute', inset: 0, display: 'flex', gap }}>
         {translationLeagues.map((lg, i) => {
           const pool = pools[i];
-          const avg = pool.length ? pool.reduce((a, b) => a + b.score, 0) / pool.length : null;
-          const rank = 1 + pool.filter(p => p.score > player.careerScore).length;
-          const total = pool.length + 1;
+          const quartiles = quartilesOf(pool.map(p => p.score));
           return (
             <div key={lg} style={{ width: colW, display: 'flex', flexDirection: 'column' }}>
               <div style={{ height: headingH, fontSize: FS_LIST, fontWeight: 700, color: t.text, textAlign: 'center' }}>{lg.replace(/\.$/, '')}</div>
               <div style={{ height: chartH }}>
-                <TranslationChart width={colW} height={chartH} points={pool.map(p => ({ id: p.id, age: p.age, y: p.score, teamFotmobId: p.teamFotmobId }))}
-                  subject={{ age: Number(player.age), y: player.careerScore, name: player.name, team: player.team }}
-                  yDomain={[yMin, yMax]} yTicks={yTicks} yAxisLabel="Career score" markerMode={markerModeOf(t)} colorOf={scoreBandColor}
-                  medianValue={avg} tierLines={tierLines} tierLabels={tierLabels} t={t} />
-              </div>
-              <div style={{ height: captionH, textAlign: 'center', fontSize: FS_AXIS, color: t.textDim, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {lg.replace(/\.$/, '')} · Career {round1(player.careerScore)} · {ordinal(rank)} of {total}{avg != null ? ` · Median ${Math.round(avg)}` : ''}
+                <TranslationChart width={colW} height={chartH} points={pool.map(p => ({ id: p.id, age: p.age, y: p.score }))}
+                  subject={{ age: Number(player.age), y: player.careerScore }}
+                  yDomain={[yMin, yMax]} yTicks={yTicks} yAxisLabel="Career score" quartiles={quartiles} t={t} />
               </div>
             </div>
           );
@@ -602,11 +591,11 @@ function PhysicalTranslationSection({ box, player, players, physicalData, transl
   const subj = subjectPhysicalRecord(player, physicalData);
   const { w: innerW, h: innerH } = innerBox(box);
   const gap = 16, colW = (innerW - gap * 2) / 3;
-  const headingH = 20, captionH = 16;
-  const chartH = innerH - headingH - captionH - 6;
+  const headingH = 20;
+  const chartH = innerH - headingH - 4;
   const yTicks = [0, 25, 50, 75, 100];
   return (
-    <SectionFrame title="Physical Translation" subtitle="Athletic Grade benchmarked against each league's own players (outsider rule, 0-99)." style={box} t={t}>
+    <SectionFrame title="Physical Translation" subtitle="Dashed lines: league quartiles and average · colours by quartile." style={box} t={t}>
       <div style={{ position: 'absolute', inset: 0, display: 'flex', gap }}>
         {translationLeagues.map(lg => {
           const { members, sorted } = leaguePhysicalPool(players, physicalData, lg, player.roleKey);
@@ -623,9 +612,9 @@ function PhysicalTranslationSection({ box, player, players, physicalData, transl
           const dots = members.map(m => {
             const c = compositeOf(sorted, player.roleKey, m, true);
             if (c == null) return null;
-            return { id: m.id, age: m.age, teamFotmobId: m.teamFotmobId, y: Math.round(pctOfSorted(sortedComposites, c, true) * 99 / 100) };
+            return { id: m.id, age: m.age, y: Math.round(pctOfSorted(sortedComposites, c, true) * 99 / 100) };
           }).filter(Boolean);
-          const avg = dots.length ? dots.reduce((a, b) => a + b.y, 0) / dots.length : null;
+          const quartiles = quartilesOf(dots.map(d => d.y));
           const isMember = player.league === lg;
           const subjComposite = subj ? compositeOf(sorted, player.roleKey, subj.rec, isMember) : null;
           const subjGrade = subjComposite != null ? Math.round(pctOfSorted(sortedComposites, subjComposite, isMember) * 99 / 100) : null;
@@ -634,12 +623,8 @@ function PhysicalTranslationSection({ box, player, players, physicalData, transl
               <div style={{ height: headingH, fontSize: FS_LIST, fontWeight: 700, color: t.text, textAlign: 'center' }}>{lg.replace(/\.$/, '')}</div>
               <div style={{ height: chartH }}>
                 <TranslationChart width={colW} height={chartH} points={dots}
-                  subject={subjGrade != null ? { age: Number(player.age), y: subjGrade, name: player.name, team: player.team } : null}
-                  yDomain={[0, 100]} yTicks={yTicks} yAxisLabel="Athletic Grade" markerMode={markerModeOf(t)} colorOf={gradeColor}
-                  medianValue={avg} t={t} />
-              </div>
-              <div style={{ height: captionH, textAlign: 'center', fontSize: FS_AXIS, color: t.textDim, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {subjGrade != null ? `Grade ${subjGrade} · ${gradeWord(subjGrade)} · vs ${members.length} ${player.roleKey}s` : 'No grade available'}
+                  subject={subjGrade != null ? { age: Number(player.age), y: subjGrade } : null}
+                  yDomain={[0, 100]} yTicks={yTicks} yAxisLabel="Athletic Grade" quartiles={quartiles} t={t} />
               </div>
             </div>
           );
@@ -648,11 +633,6 @@ function PhysicalTranslationSection({ box, player, players, physicalData, transl
     </SectionFrame>
   );
 }
-// markerMode lives on the theme object only as a convenient way to thread a
-// single piece of screen-only state (the Badges/Dots switch, picked in the
-// config panel) down to every TranslationChart without adding it to every
-// section's own prop list — it never affects which theme colours are used.
-function markerModeOf(t) { return t.markerMode || 'badges'; }
 
 // ─── SECTION 4: Similar Players ─────────────────────────────────────────────
 const SIM_ROW_H = 40, SIM_HEADER_H = 22;
@@ -668,10 +648,10 @@ function SimilarTableHeader({ t }) {
     </div>
   );
 }
-function SimilarPlayerRow({ p, t }) {
+function SimilarPlayerRow({ p, rowH = SIM_ROW_H, photoSize = 28, t }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: SIM_ROW_H, borderBottom: `1px solid ${t.panelBorder}` }}>
-      <Photo name={p.name} team={p.team} size={28} />
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: rowH, borderBottom: `1px solid ${t.panelBorder}` }}>
+      <Photo name={p.name} team={p.team} size={photoSize} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: FS_LIST, fontWeight: 600, color: t.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</div>
         <div style={{ fontSize: FS_AXIS - 1, color: t.textFaint, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.team} · {toBareLeague(p.league)} · {p.age}y</div>
@@ -682,26 +662,38 @@ function SimilarPlayerRow({ p, t }) {
     </div>
   );
 }
-function SimilarPlayersSection({ box, player, players, stepUpDotLeagues, t }) {
+const SIM_SHOW_OPTIONS = [3, 5, 8, 10];
+function SimilarPlayersSection({ box, player, players, stepUpDotLeagues, showN, setShowN, t }) {
   const ownLeagueSet = useMemo(() => new Set([player.league]), [player.league]);
   const stepUpSet = useMemo(() => new Set(stepUpDotLeagues), [stepUpDotLeagues]);
   const ukSet = useMemo(() => new Set(UK_LEAGUES), []);
   const { w: innerW, h: innerH } = innerBox(box);
-  const rowCap = fitRows(innerH, SIM_HEADER_H + 22, SIM_ROW_H, 20);
+  const rowH = clamp(Math.floor((innerH - (SIM_HEADER_H + 22)) / showN), 22, 46);
+  const photoSize = clamp(rowH - 12, 18, 30);
   const gap = 16, colW = (innerW - gap * 2) / 3;
   const cols = [
-    { title: `In ${toBareLeague(player.league)}`, rows: getSimilarForSheet(player, players, ownLeagueSet, rowCap) },
-    { title: 'One step up', rows: stepUpDotLeagues.length ? getSimilarForSheet(player, players, stepUpSet, rowCap) : [] },
-    { title: 'UK', rows: getSimilarForSheet(player, players, ukSet, rowCap) },
+    { title: `In ${toBareLeague(player.league)}`, rows: getSimilarForSheet(player, players, ownLeagueSet, showN) },
+    { title: 'One step up', rows: stepUpDotLeagues.length ? getSimilarForSheet(player, players, stepUpSet, showN) : [] },
+    { title: 'UK', rows: getSimilarForSheet(player, players, ukSet, showN) },
   ];
+  const titleRight = (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+      <span style={{ fontSize: FS_AXIS - 1, color: t.textFaint, marginRight: 2 }}>Show</span>
+      {SIM_SHOW_OPTIONS.map(n => (
+        <button key={n} onClick={() => setShowN(n)}
+          style={{ fontSize: FS_AXIS - 1, padding: '3px 9px', borderRadius: 5, cursor: 'pointer',
+            border: `1px solid ${showN === n ? '#3b7de8' : t.panelBorder}`, background: showN === n ? (t.mode === 'light' ? '#e9f0fe' : '#0e2040') : 'none', color: showN === n ? '#3b7de8' : t.textFaint, fontWeight: 700 }}>{n}</button>
+      ))}
+    </div>
+  );
   return (
-    <SectionFrame title="Similar Players" subtitle="Reuses the profile's own similarity calculation — percentile + z-score distance, league-strength adjusted." style={box} t={t}>
+    <SectionFrame title="Similar Players" titleRight={titleRight} subtitle="Reuses the profile's own similarity calculation — percentile + z-score distance, league-strength adjusted." style={box} t={t}>
       <div style={{ position: 'absolute', inset: 0, display: 'flex', gap }}>
         {cols.map(col => (
           <div key={col.title} style={{ width: colW, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
             <div style={{ fontSize: FS_LIST, fontWeight: 700, color: t.text, marginBottom: 6 }}>{col.title}</div>
             <SimilarTableHeader t={t} />
-            {col.rows.length ? col.rows.map(p => <SimilarPlayerRow key={p.id} p={p} t={t} />) : <div style={{ fontSize: FS_AXIS + 1, color: t.textFaint, padding: '10px 2px' }}>No matches found</div>}
+            {col.rows.length ? col.rows.map(p => <SimilarPlayerRow key={p.id} p={p} rowH={rowH} photoSize={photoSize} t={t} />) : <div style={{ fontSize: FS_AXIS + 1, color: t.textFaint, padding: '10px 2px' }}>No matches found</div>}
           </div>
         ))}
       </div>
@@ -732,85 +724,47 @@ function ClubFitRow({ team, note, fitPct, t }) {
     </div>
   );
 }
-// Unique {team, league, fotmobId} clubs derivable from the roster already in
-// memory — Manual mode's search list (no separate teams.json fetch needed).
-function useClubOptions(players) {
+// team|league → fotmobId lookup off the roster already in memory, so Club
+// Fit's crests (computeClubFit itself returns no fotmobId) use the exact
+// same crest source as every other section.
+function useClubCrestMap(players) {
   return useMemo(() => {
     const m = new Map();
     for (const p of (players || [])) {
       if (!p.team) continue;
       const k = `${p.team}|${p.league}`;
-      if (!m.has(k)) m.set(k, { team: p.team, league: p.league, fotmobId: p.teamFotmobId });
+      if (!m.has(k)) m.set(k, p.teamFotmobId);
     }
-    return [...m.values()].sort((a, b) => a.team.localeCompare(b.team));
+    return m;
   }, [players]);
 }
-function ManualClubPicker({ clubOptions, picks, setPicks, t }) {
-  const [q, setQ] = useState('');
-  const matches = q.length >= 2 ? clubOptions.filter(c => c.team.toLowerCase().includes(q.toLowerCase())).slice(0, 8) : [];
-  return (
-    <div style={{ marginBottom: 6, position: 'relative' }}>
-      <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search club…"
-        style={{ width: '100%', boxSizing: 'border-box', background: t.rowAlt, border: `1px solid ${t.panelBorder}`, borderRadius: 5, color: t.text, padding: '4px 7px', fontSize: FS_AXIS }} />
-      {matches.length > 0 && (
-        <div style={{ position: 'absolute', zIndex: 20, top: 26, left: 0, right: 0, background: t.panelBg, border: `1px solid ${t.panelBorder}`, borderRadius: 6, maxHeight: 160, overflowY: 'auto' }}>
-          {matches.map(c => (
-            <div key={`${c.team}|${c.league}`} onClick={() => { setPicks(p => p.length < 5 ? [...p, { ...c, note: '' }] : p); setQ(''); }}
-              style={{ padding: '5px 8px', fontSize: FS_AXIS, color: t.text, cursor: 'pointer' }}>{c.team} <span style={{ color: t.textFaint }}>· {toBareLeague(c.league)}</span></div>
-          ))}
-        </div>
-      )}
-      {picks.map((p, i) => (
-        <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 4 }}>
-          <div style={{ flex: 1, fontSize: FS_AXIS - 1, color: t.textDim, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{i + 1}. {p.team}</div>
-          <input value={p.note} onChange={e => setPicks(ps => ps.map((x, j) => j === i ? { ...x, note: e.target.value } : x))} placeholder="note (optional)"
-            style={{ width: 90, background: t.rowAlt, border: `1px solid ${t.panelBorder}`, borderRadius: 4, color: t.textDim, fontSize: FS_AXIS - 1, padding: '2px 5px' }} />
-          <button onClick={() => setPicks(ps => ps.filter((_, j) => j !== i))} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: FS_AXIS + 1 }}>×</button>
-        </div>
-      ))}
-    </div>
-  );
-}
-function ClubFitSection({ box, player, players, stepUpDotLeagues, sameLevelDotLeagues, clubFitMode, setClubFitMode, manualPicks, setManualPicks, t }) {
-  const clubOptions = useClubOptions(players);
+const CLUB_FIT_N = 5;
+function ClubFitSection({ box, player, players, stepUpDotLeagues, sameLevelDotLeagues, t }) {
+  const crestMap = useClubCrestMap(players);
   const { w: innerW, h: innerH } = innerBox(box);
-  const rowCap = fitRows(innerH, SIM_HEADER_H + (clubFitMode === 'manual' ? 54 : 22), SIM_ROW_H, 20);
   const gap = 16, colW = (innerW - gap * 2) / 3;
   const dataFit = useMemo(() => {
-    if (clubFitMode !== 'data') return { uk: [], stepup: [], samelevel: [] };
     const all = computeClubFit(player, players || [], { ukOnly: false, topN: 80 }) || [];
     const ukSet = new Set(UK_LEAGUES), stepSet = new Set(stepUpDotLeagues), sameSet = new Set(sameLevelDotLeagues);
     return {
-      uk: all.filter(c => ukSet.has(c.league)).slice(0, rowCap),
-      stepup: all.filter(c => stepSet.has(c.league)).slice(0, rowCap),
-      samelevel: all.filter(c => sameSet.has(c.league)).slice(0, rowCap),
+      uk: all.filter(c => ukSet.has(c.league)).slice(0, CLUB_FIT_N),
+      stepup: all.filter(c => stepSet.has(c.league)).slice(0, CLUB_FIT_N),
+      samelevel: all.filter(c => sameSet.has(c.league)).slice(0, CLUB_FIT_N),
     };
-  }, [clubFitMode, player, players, stepUpDotLeagues, sameLevelDotLeagues, rowCap]);
+  }, [player, players, stepUpDotLeagues, sameLevelDotLeagues]);
   const cols = [
-    { key: 'uk', title: 'UK', dataRows: dataFit.uk },
-    { key: 'stepup', title: 'Step up', dataRows: dataFit.stepup },
-    { key: 'samelevel', title: 'Same level', dataRows: dataFit.samelevel },
+    { key: 'uk', title: 'UK', rows: dataFit.uk },
+    { key: 'stepup', title: 'Step up', rows: dataFit.stepup },
+    { key: 'samelevel', title: 'Same level', rows: dataFit.samelevel },
   ];
-  const titleRight = (
-    <div style={{ display: 'flex', gap: 6 }}>
-      {['data', 'manual'].map(m => (
-        <button key={m} onClick={() => setClubFitMode(m)}
-          style={{ fontSize: FS_AXIS - 1, padding: '3px 10px', borderRadius: 5, cursor: 'pointer', textTransform: 'capitalize',
-            border: `1px solid ${clubFitMode === m ? '#3b7de8' : t.panelBorder}`, background: clubFitMode === m ? (t.mode === 'light' ? '#e9f0fe' : '#0e2040') : 'none', color: clubFitMode === m ? '#3b7de8' : t.textFaint }}>{m}</button>
-      ))}
-    </div>
-  );
   return (
-    <SectionFrame title="Club Fit" titleRight={titleRight} subtitle="Data mode reuses the app's own Club Fit scoring; Manual lets you hand-pick clubs per column." style={box} t={t}>
+    <SectionFrame title="Club Fit" subtitle="Reuses the app's own Club Fit scoring — best-fitting clubs by league scope." style={box} t={t}>
       <div style={{ position: 'absolute', inset: 0, display: 'flex', gap }}>
         {cols.map(col => (
           <div key={col.key} style={{ width: colW, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
             <div style={{ fontSize: FS_LIST, fontWeight: 700, color: t.text, marginBottom: 6 }}>{col.title}</div>
-            {clubFitMode === 'manual' && <ManualClubPicker clubOptions={clubOptions} picks={manualPicks[col.key]} setPicks={fn => setManualPicks(mp => ({ ...mp, [col.key]: typeof fn === 'function' ? fn(mp[col.key]) : fn }))} t={t} />}
             <ClubTableHeader t={t} />
-            {clubFitMode === 'data'
-              ? (col.dataRows.length ? col.dataRows.map(c => <ClubFitRow key={c.team + c.league} team={{ team: c.team, league: c.league }} fitPct={c.finalFit} t={t} />) : <div style={{ fontSize: FS_AXIS + 1, color: t.textFaint, padding: '10px 2px' }}>No qualifying clubs found</div>)
-              : (manualPicks[col.key].length ? manualPicks[col.key].map((c, i) => <ClubFitRow key={i} team={c} note={c.note} t={t} />) : <div style={{ fontSize: FS_AXIS + 1, color: t.textFaint, padding: '10px 2px' }}>Search and add clubs above</div>)}
+            {col.rows.length ? col.rows.map(c => <ClubFitRow key={c.team + c.league} team={{ team: c.team, league: c.league, fotmobId: crestMap.get(`${c.team}|${c.league}`) }} fitPct={c.finalFit} t={t} />) : <div style={{ fontSize: FS_AXIS + 1, color: t.textFaint, padding: '10px 2px' }}>No qualifying clubs found</div>}
           </div>
         ))}
       </div>
@@ -926,8 +880,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
   const cutoffs = data?.meta?.levelBandCutoffs;
 
   const [themeMode, setThemeMode] = useState('light');
-  const [markerMode, setMarkerMode] = useState('badges'); // 'badges' | 'dots' — screen-only control, rides along on the theme object
-  const t = useMemo(() => ({ ...THEMES[themeMode], markerMode }), [themeMode, markerMode]);
+  const t = useMemo(() => ({ ...THEMES[themeMode] }), [themeMode]);
 
   const [includePhysical, setIncludePhysical] = useState(false);
   const nmRows = useMemo(() => data ? computeNextMoveRows(data, pivotBare, includePhysical) : [], [data, pivotBare, includePhysical]);
@@ -951,8 +904,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
   const boxes = layoutBoxes(orderedSelected.length);
   const needsLeaguePicker = orderedSelected.some(s => s.needsLeagues);
 
-  const [clubFitMode, setClubFitMode] = useState('data');
-  const [manualPicks, setManualPicks] = useState({ uk: [], stepup: [], samelevel: [] });
+  const [simShowN, setSimShowN] = useState(5);
   const [footerText, setFooterText] = useState('');
   const [downloading, setDownloading] = useState(false);
 
@@ -997,8 +949,8 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
       case 'nextmove': return { box, data, pivotDot: player.league, includePhysical, setIncludePhysical, rows: nmRows, stepUp, sameLevel, t };
       case 'skill': return { box, player, players, translationLeagues: translationLeagues || [player.league, player.league, player.league], t };
       case 'physical': return { box, player, players, physicalData, translationLeagues: translationLeagues || [], t };
-      case 'similar': return { box, player, players, stepUpDotLeagues, t };
-      case 'clubfit': return { box, player, players, stepUpDotLeagues, sameLevelDotLeagues, clubFitMode, setClubFitMode, manualPicks, setManualPicks, t };
+      case 'similar': return { box, player, players, stepUpDotLeagues, showN: simShowN, setShowN: setSimShowN, t };
+      case 'clubfit': return { box, player, players, stepUpDotLeagues, sameLevelDotLeagues, t };
       default: return { box, t };
     }
   };
@@ -1048,13 +1000,6 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
                     style={{ background: '#0d1220', border: `1px solid ${cfgBorder}`, borderRadius: 5, color: cfgText, padding: '5px 7px', fontSize: 11.5 }}>
                     {allLeagueOptionsDot.map(o => <option key={o} value={o}>{o}</option>)}
                   </select>
-                ))}
-              </div>
-              <div style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '.04em' }}>Points</div>
-              <div style={{ display: 'flex', gap: 6 }}>
-                {['badges', 'dots'].map(m => (
-                  <button key={m} onClick={() => setMarkerMode(m)} style={{ flex: 1, textTransform: 'capitalize', fontSize: 11.5, padding: '6px 0', borderRadius: 6, cursor: 'pointer',
-                    border: `1px solid ${markerMode === m ? '#3b7de8' : cfgBorder}`, background: markerMode === m ? '#0e2040' : 'none', color: markerMode === m ? '#93c5fd' : cfgFaint, fontWeight: 700 }}>{m}</button>
                 ))}
               </div>
             </div>
