@@ -429,6 +429,51 @@ export function computeClubFit(player, pool, opts = {}) {
 }
 
 /**
+ * Per-feature strengths/weaknesses of `player` against ONE specific club's
+ * current squad (same position group) — the Next Move Sheet's Club Fit
+ * Spotlight cards use this for their "fit strengths/weaknesses" bullets.
+ * Reuses computeClubFit's own feature list/weights and percentile source (the
+ * `g` groups already on each season), so a bullet here is always consistent
+ * with the fit % shown next to it — just one club's slice instead of the
+ * whole-pool aggregate.
+ *
+ * @returns {Array<{label, diff}>} sorted strongest-first (diff = target pct -
+ *   that club's own average pct for the feature, in percentile points,
+ *   -100..100); [] if the club has no qualifying same-position players.
+ */
+export function clubFitBreakdown(player, pool, teamName, leagueName) {
+  if (!player || !Array.isArray(pool) || !pool.length) return [];
+  const group = simGroup(player.position || player.roleKey || '');
+  const [featList] = featuresFor(group);
+
+  const tgtPeak = peakSeason(player);
+  const tgtMetrics = metricsFromSeason(tgtPeak || latestSeason(player));
+  const avail = featList.filter(f => tgtMetrics[careerLabel(f)] != null);
+  if (!avail.length) return [];
+  const labels = avail.map(careerLabel);
+  const tgtPct = labels.map(l => (Number(tgtMetrics[l][0]) || 50) / 100);
+
+  const nTeam = normTeam(teamName), nLeague = normLeague(leagueName);
+  const sums = new Array(labels.length).fill(0), counts = new Array(labels.length).fill(0);
+  for (const c of pool) {
+    if (!c || c.id === player.id) continue;
+    if (normTeam(c.team) !== nTeam || normLeague(c.league) !== nLeague) continue;
+    if (simGroup(c.position || c.roleKey || '') !== group) continue;
+    const sd = latestSeason(c);
+    if (!sd) continue;
+    const m = metricsFromSeason(sd);
+    labels.forEach((l, i) => { if (m[l] != null) { sums[i] += (Number(m[l][0]) || 50) / 100; counts[i]++; } });
+  }
+  const out = [];
+  labels.forEach((l, i) => {
+    if (counts[i] < 1) return;
+    const clubAvgPct = sums[i] / counts[i];
+    out.push({ label: l, diff: Math.round((tgtPct[i] - clubAvgPct) * 100) });
+  });
+  return out.sort((a, b) => b.diff - a.diff);
+}
+
+/**
  * Rank individual players by similarity, rather than aggregating them to clubs.
  *
  * Everything up to the per-candidate adjSim in computeClubFit is exactly what
