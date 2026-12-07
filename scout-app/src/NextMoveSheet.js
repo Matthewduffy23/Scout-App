@@ -383,6 +383,17 @@ function clubDepth(players, team, leagueDot, roleKey, excludeId) {
   }
   return out.sort((a, b) => b.minutes - a.minutes);
 }
+// Same depth-row shape as clubDepth's own rows, for a player manually added
+// from anywhere in the database (not necessarily on this club's roster, and
+// possibly with no minutes at all — a new signing). Minutes read off their
+// own current-season row wherever they actually played, not this club;
+// bestScore falls back to '—' same as clubDepth whenever careerScore is
+// missing, so neither field can crash the card on a thin/new player.
+function depthRowForPlayer(p) {
+  const rows = (p.seasonsDetailAll || []).filter(sd => seasonBucketMatch(String(sd.season), CURRENT_SEASON));
+  const sd = rows.length ? rows.reduce((a, b) => (Number(b.minutes) > Number(a.minutes) ? b : a)) : null;
+  return { id: p.id, name: p.name, minutes: sd ? (Number(sd.minutes) || 0) : 0, bestScore: p.careerScore != null ? Math.round(p.careerScore) : null };
+}
 
 // ─── Physical Translation: live-pool benchmark engine ──────────────────────
 // compositeOf duplicates physicalConfig.js's private compositeOf (inside
@@ -1683,8 +1694,10 @@ function SpotlightClubEditor({
   const depthIds = edit.depthIds ?? base.depthAll.slice(0, depthCount).map(p => p.id);
   const styleOverrideRaw = edit.styleTagOverride || '';
   const styleOptions = Object.keys(CLUB_STYLE_COLORS);
-  const q = depthQuery.trim().toLowerCase();
-  const depthCandidates = q.length ? base.depthAll.filter(p => !depthIds.includes(p.id) && p.name.toLowerCase().includes(q)).slice(0, 8) : [];
+  // Searches every player in the database (any club, any minutes — a new
+  // signing has none yet), not just this club's current roster, so an
+  // off-roster or thin-minutes player can still be added to the depth list.
+  const depthCandidates = usePlayerSearchChoices(players, depthQuery, roleKey, depthIds);
 
   return (
     <div style={{ marginBottom: 14, paddingBottom: 14, borderBottom: index < 3 ? `1px solid ${cfgBorder}` : 'none' }}>
@@ -1735,7 +1748,7 @@ function SpotlightClubEditor({
         <>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 6, maxHeight: 130, overflowY: 'auto' }}>
             {depthIds.map((id, i) => {
-              const p = base.depthAll.find(x => x.id === id);
+              const p = base.depthAll.find(x => x.id === id) || (players || []).find(x => x.id === id);
               if (!p) return null;
               return (
                 <div key={id} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
@@ -1748,12 +1761,14 @@ function SpotlightClubEditor({
             })}
             {!depthIds.length && <div style={{ fontSize: 10.5, color: cfgFaint, fontStyle: 'italic' }}>None selected.</div>}
           </div>
-          <input style={qcInputStyle} value={depthQuery} onChange={e => setDepthQuery(e.target.value)} placeholder="Add a player from this squad…" />
+          <input style={qcInputStyle} value={depthQuery} onChange={e => setDepthQuery(e.target.value)} placeholder="Add any player (any club, any minutes)…" />
           {depthCandidates.length > 0 && (
-            <div style={{ border: `1px solid ${cfgBorder}`, borderRadius: 6, marginTop: 4, maxHeight: 130, overflowY: 'auto', background: '#0e1e38' }}>
+            <div style={{ border: `1px solid ${cfgBorder}`, borderRadius: 6, marginTop: 4, maxHeight: 150, overflowY: 'auto', background: '#0e1e38' }}>
               {depthCandidates.map(p => (
                 <div key={p.id} onClick={() => { onToggleDepth(p.id); setDepthQuery(''); }}
-                  style={{ padding: '6px 9px', fontSize: FS_LABEL, color: '#e2e8f4', cursor: 'pointer', borderBottom: '1px solid #13233d' }}>{p.name}</div>
+                  style={{ padding: '6px 9px', fontSize: FS_LABEL, color: '#e2e8f4', cursor: 'pointer', borderBottom: '1px solid #13233d' }}>
+                  {p.name}<span style={{ color: '#64748b' }}> · {p.team} · {toBareLeague(p.league)} · {ROLE_GROUP_LABELS[p.roleKey] || p.roleKey}</span>
+                </div>
               ))}
             </div>
           )}
@@ -1953,7 +1968,12 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
     const bulletsAll = edit.bullets || defaultSpotlightBullets(base.breakdownAll, player.roleKey, base.autoStyle);
     const depthCount = edit.depthCount ?? 3;
     const depthIds = edit.depthIds ?? base.depthAll.slice(0, depthCount).map(p => p.id);
-    const depthList = depthIds.map(id => base.depthAll.find(p => p.id === id)).filter(Boolean).slice(0, depthCount);
+    const depthList = depthIds.map(id => {
+      const onRoster = base.depthAll.find(p => p.id === id);
+      if (onRoster) return onRoster;
+      const full = (players || []).find(p => p.id === id);
+      return full ? depthRowForPlayer(full) : null;
+    }).filter(Boolean).slice(0, depthCount);
     return {
       key: base.key, club: base.club, lvlDiff: base.lvlDiff, crestMap,
       styleTag: resolveStyleTag(base.autoStyle, edit),
@@ -1965,7 +1985,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
       grade: edit.gradeOverride || fitGrade(base.club.finalFit) || null,
       gradeIsOverride: !!edit.gradeOverride,
     };
-  }), [spotlightBase, spotlightEdits, spotlightNotes, crestMap, player.roleKey]);
+  }), [spotlightBase, spotlightEdits, spotlightNotes, crestMap, player.roleKey, players]);
 
   // Mutators the sidebar editor calls — each reads the live default (via
   // spotlightBase) the first time a club is touched, then only ever edits
