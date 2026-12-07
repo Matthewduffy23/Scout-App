@@ -403,15 +403,16 @@ function compositeOf(sorted, roleKey, raw, isMember) {
   }
   return totalW > 0 ? sum / totalW : null;
 }
-// Current-season, 350+ min, outfield physical pool for one league+position.
-function leaguePhysicalPool(players, physicalData, leagueDot, roleKey) {
+// 350+ min, outfield physical pool for one league+position, for the given
+// season bracket (the Physical Translation season selector).
+function leaguePhysicalPool(players, physicalData, leagueDot, roleKey, season) {
   const raw = {}; for (const m of PHYSICAL_METRICS) raw[m.key] = [];
   const members = [];
   if (roleKey === 'GK') return { members, sorted: raw };
   for (const p of (players || [])) {
     if (p.roleKey !== roleKey) continue;
     const rows = (p.seasonsDetailAll || []).filter(sd => sd.league === leagueDot && Number(sd.minutes) >= MIN_PHYSICAL_MINUTES
-      && seasonBucketMatch(String(sd.season), CURRENT_SEASON));
+      && seasonBucketMatch(String(sd.season), season));
     if (!rows.length) continue;
     const sd = rows.reduce((a, b) => (Number(b.minutes) > Number(a.minutes) ? b : a));
     const rec = physicalFor(physicalData, p.id, sd.season);
@@ -424,12 +425,16 @@ function leaguePhysicalPool(players, physicalData, leagueDot, roleKey) {
   const sorted = {}; for (const m of PHYSICAL_METRICS) sorted[m.key] = [...raw[m.key]].sort((a, b) => a - b);
   return { members, sorted };
 }
-function subjectPhysicalRecord(player, physicalData) {
-  for (const s of [...SEASON_ORDER].reverse()) { const r = physicalFor(physicalData, player.id, s); if (r) return { rec: r, season: s }; }
+// `bucket` restricts the lookup to one season bracket (the Physical
+// Translation season selector's '2026-27'/'2025-26' choices) — tries the
+// bucket's own literal label first, then its calendar-year twin
+// (seasonBracket's convention: '2025-26' and calendar '2025' are the same
+// real period). Omit `bucket` to fall back to the newest season with any
+// physical record at all.
+function subjectPhysicalRecord(player, physicalData, bucket) {
+  const candidates = bucket ? [bucket, bucket.slice(0, 4)] : [...SEASON_ORDER].reverse();
+  for (const s of candidates) { const r = physicalFor(physicalData, player.id, s); if (r) return { rec: r, season: s }; }
   return null;
-}
-function hasAnyPhysicalData(player, physicalData) {
-  return !!subjectPhysicalRecord(player, physicalData);
 }
 
 // ─── Similar Players (port of PlayerCard.js's getSimilar — see file header) ─
@@ -768,18 +773,19 @@ function SkillTranslationSection({ box, player, players, translationLeagues, sho
 }
 
 // ─── SECTION 3: Physical Translation ───────────────────────────────────────
-function PhysicalTranslationSection({ box, player, players, physicalData, translationLeagues, showLegend, t }) {
-  const noPhys = player.roleKey === 'GK' || !hasAnyPhysicalData(player, physicalData);
+function PhysicalTranslationSection({ box, player, players, physicalData, translationLeagues, showLegend, season = CURRENT_SEASON, t }) {
+  const subj = player.roleKey === 'GK' ? null : subjectPhysicalRecord(player, physicalData, season);
+  const noPhys = player.roleKey === 'GK' || !subj;
+  const subtitlePrefix = `Athletic Grade · ${season}`;
   if (noPhys) {
     return (
-      <SectionFrame title="Physical Translation" subtitle="Athletic Grade benchmarked against each league's own players (outsider rule, 0-99)." style={box} t={t}>
+      <SectionFrame title="Physical Translation" subtitle={`${subtitlePrefix} · benchmarked against each league's own players (outsider rule, 0-99).`} style={box} t={t}>
         <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: t.textFaint, fontSize: FS_LIST }}>
-          {player.roleKey === 'GK' ? 'No physical benchmark for goalkeepers.' : 'No physical data for this player.'}
+          {player.roleKey === 'GK' ? 'No physical benchmark for goalkeepers.' : `No physical data for ${season}.`}
         </div>
       </SectionFrame>
     );
   }
-  const subj = subjectPhysicalRecord(player, physicalData);
   const legendH = showLegend ? TRANS_LEGEND_H : 0;
   const { w: innerW, h: innerH } = innerBox(box, legendH);
   const gap = 16, colW = (innerW - gap * 2) / 3;
@@ -787,11 +793,11 @@ function PhysicalTranslationSection({ box, player, players, physicalData, transl
   const chartH = innerH - headingH - 4;
   const yTicks = [0, 25, 50, 75, 100];
   return (
-    <SectionFrame title="Physical Translation" subtitle="Dashed lines: league quartiles and average." style={box} t={t}>
+    <SectionFrame title="Physical Translation" subtitle={`${subtitlePrefix} · Dashed lines: league quartiles and average.`} style={box} t={t}>
       {showLegend && <div style={{ position: 'absolute', top: 0, left: 0 }}><QuartileLegend t={t} /></div>}
       <div style={{ position: 'absolute', top: legendH, left: 0, width: innerW, height: innerH, display: 'flex', gap }}>
         {translationLeagues.map(lg => {
-          const { members, sorted } = leaguePhysicalPool(players, physicalData, lg, player.roleKey);
+          const { members, sorted } = leaguePhysicalPool(players, physicalData, lg, player.roleKey, season);
           if (members.length < 5) {
             return (
               <div key={lg} style={{ width: colW, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
@@ -1897,6 +1903,9 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
 
   // Skill/Physical Translation quartile-dot colour key — default on.
   const [showLegend, setShowLegend] = useState(true);
+  // Physical Translation season bracket — switches both the player's own
+  // physical record and the three target leagues' pools together.
+  const [physSeason, setPhysSeason] = useState(CURRENT_SEASON);
 
   // Club Fit config
   const [clubFitMode, setClubFitMode] = useState('columns'); // 'columns' | 'spotlight'
@@ -2050,7 +2059,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
     switch (key) {
       case 'nextmove': return { box, data, pivotDot: player.league, rows: nmRowsFiltered, stepUp, sameLevel, t };
       case 'skill': return { box, player, players, translationLeagues: translationLeagues || [player.league, player.league, player.league], showLegend, t };
-      case 'physical': return { box, player, players, physicalData, translationLeagues: translationLeagues || [], showLegend, t };
+      case 'physical': return { box, player, players, physicalData, translationLeagues: translationLeagues || [], showLegend, season: physSeason, t };
       case 'similar': return { box, player, players, stepUpDotLeagues, sameLevelDotLeagues, columns: simColumns, perCol: simPerCol, manualByCol: simManual, t };
       case 'clubfit': return clubFitMode === 'spotlight'
         ? { box, clubsInfo: spotlightClubInfo, roleLabel: ROLE_GROUP_LABELS[player.roleKey] || player.roleKey, showMode: clubFitShowMode, t }
@@ -2182,6 +2191,19 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
                 <input type="checkbox" checked={showLegend} onChange={e => setShowLegend(e.target.checked)} />
                 <span style={{ fontSize: FS_LABEL, color: cfgText }}>Show quartile legend (Skill/Physical)</span>
               </label>
+            </div>
+          )}
+
+          {selected.includes('physical') && (
+            <div style={{ marginBottom: 16 }}>
+              <div style={sectionLabel}>Physical Translation season</div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {['2026-27', '2025-26'].map(s => (
+                  <button key={s} type="button" onClick={() => setPhysSeason(s)}
+                    style={{ flex: 1, fontSize: FS_LABEL, padding: '6px 0', borderRadius: 6, cursor: 'pointer',
+                      border: `1px solid ${physSeason === s ? '#3b7de8' : cfgBorder}`, background: physSeason === s ? '#0e2040' : 'none', color: physSeason === s ? '#93c5fd' : cfgFaint, fontWeight: 700 }}>{s}</button>
+                ))}
+              </div>
             </div>
           )}
 
