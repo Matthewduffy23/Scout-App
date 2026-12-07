@@ -437,9 +437,18 @@ export function computeClubFit(player, pool, opts = {}) {
  * with the fit % shown next to it — just one club's slice instead of the
  * whole-pool aggregate.
  *
- * @returns {Array<{label, diff}>} sorted strongest-first (diff = target pct -
- *   that club's own average pct for the feature, in percentile points,
- *   -100..100); [] if the club has no qualifying same-position players.
+ * Also returns the raw numbers behind that percentile gap — the target's own
+ * per-90 value, the club's CURRENT squad average at that position (minutes-
+ * weighted, so a bit-part player can't skew it as much as a regular starter),
+ * and whether the target's raw value beats every one of those squad members
+ * outright — so a caller can write a sentence with real numbers ("0.52 vs
+ * 0.41 xG p90") instead of just a percentile-point gap.
+ *
+ * @returns {Array<{label, diff, tgtRaw, clubRaw, isTop}>} sorted strongest-
+ *   first (diff = target pct - that club's own average pct for the feature,
+ *   in percentile points, -100..100); clubRaw is null if no squad member has
+ *   minutes data for that metric; [] if the club has no qualifying
+ *   same-position players.
  */
 export function clubFitBreakdown(player, pool, teamName, leagueName) {
   if (!player || !Array.isArray(pool) || !pool.length) return [];
@@ -452,23 +461,41 @@ export function clubFitBreakdown(player, pool, teamName, leagueName) {
   if (!avail.length) return [];
   const labels = avail.map(careerLabel);
   const tgtPct = labels.map(l => (Number(tgtMetrics[l][0]) || 50) / 100);
+  const tgtRaw = labels.map(l => Number(tgtMetrics[l][1]) || 0);
 
   const nTeam = normTeam(teamName), nLeague = normLeague(leagueName);
   const sums = new Array(labels.length).fill(0), counts = new Array(labels.length).fill(0);
+  const wsums = new Array(labels.length).fill(0), wtotals = new Array(labels.length).fill(0);
+  const rawMax = new Array(labels.length).fill(-Infinity);
   for (const c of pool) {
     if (!c || c.id === player.id) continue;
     if (normTeam(c.team) !== nTeam || normLeague(c.league) !== nLeague) continue;
     if (simGroup(c.position || c.roleKey || '') !== group) continue;
     const sd = latestSeason(c);
     if (!sd) continue;
+    const mins = Math.max(Number(sd.minutes) || 0, 1);
     const m = metricsFromSeason(sd);
-    labels.forEach((l, i) => { if (m[l] != null) { sums[i] += (Number(m[l][0]) || 50) / 100; counts[i]++; } });
+    labels.forEach((l, i) => {
+      if (m[l] == null) return;
+      const pct = (Number(m[l][0]) || 50) / 100;
+      const raw = Number(m[l][1]) || 0;
+      sums[i] += pct; counts[i]++;
+      wsums[i] += raw * mins; wtotals[i] += mins;
+      if (raw > rawMax[i]) rawMax[i] = raw;
+    });
   }
   const out = [];
   labels.forEach((l, i) => {
     if (counts[i] < 1) return;
     const clubAvgPct = sums[i] / counts[i];
-    out.push({ label: l, diff: Math.round((tgtPct[i] - clubAvgPct) * 100) });
+    const clubRaw = wtotals[i] > 0 ? wsums[i] / wtotals[i] : null;
+    out.push({
+      label: l,
+      diff: Math.round((tgtPct[i] - clubAvgPct) * 100),
+      tgtRaw: tgtRaw[i],
+      clubRaw,
+      isTop: tgtRaw[i] > rawMax[i],
+    });
   });
   return out.sort((a, b) => b.diff - a.diff);
 }

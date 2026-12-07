@@ -156,6 +156,23 @@ function QuartileLegend({ t }) {
   );
 }
 
+// ─── Fit grade (A-E) ────────────────────────────────────────────────────────
+// Thresholds calibrated against real computeClubFit output across several
+// players/roles/levels (a Championship CF's top-300 pool ran ~51-80, a
+// World Class CF's ~40-69, a World Class CB's ~49-82 — the % is only
+// meaningful relative to one player's own pool, so there's no fixed number
+// that's "the best possible fit" for everyone). These bands extend the
+// 70/50 green/orange/grey split every other fit % display in this file
+// already uses (ClubFitRow, SpotlightCard's own fitPct colour) into five
+// tiers rather than inventing a new scale.
+const GRADE_THRESHOLDS = [[75, 'A'], [65, 'B'], [50, 'C'], [35, 'D']];
+const GRADE_COLORS = { A: '#16a34a', B: '#4ade80', C: '#eab308', D: '#fb923c', E: '#ef4444' };
+function fitGrade(pct) {
+  if (pct == null) return null;
+  for (const [min, g] of GRADE_THRESHOLDS) if (pct >= min) return g;
+  return 'E';
+}
+
 function round1(v) { return v == null ? null : Math.round(v * 10) / 10; }
 function cmToFeet(cm) { const t = Math.round(Number(cm) / 2.54); const f = Math.floor(t / 12); const i = t % 12; return `${f}'${i}"`; }
 // Offscreen-canvas text measurement — used by Similar Players to decide
@@ -167,6 +184,31 @@ function textWidth(text, font) {
   const ctx = _measureCanvas.getContext('2d');
   ctx.font = font;
   return ctx.measureText(String(text || '')).width;
+}
+// Greedy word-wrap line count at a given font/width — the same algorithm a
+// browser's own text wrapping follows, so this is an exact count rather than
+// a width-budget guess.
+function wrapLineCount(text, font, maxWidth) {
+  const words = String(text || '').split(' ').filter(Boolean);
+  if (!words.length) return 1;
+  const spaceW = textWidth(' ', font);
+  let lines = 1, lineW = -1;
+  for (const w of words) {
+    const ww = textWidth(w, font);
+    if (lineW < 0) { lineW = ww; continue; }
+    if (lineW + spaceW + ww <= maxWidth) lineW += spaceW + ww;
+    else { lines++; lineW = ww; }
+  }
+  return lines;
+}
+// Shrinks a font size (down to minFs) until `text` would actually wrap
+// within `lines` lines at availW — used by SpotlightCard so a long fit-note
+// sentence shrinks to fit a narrow 4-up column instead of being cut off
+// mid-sentence.
+function fitTextFontSize(text, availW, maxFs, minFs = 10, lines = 2) {
+  let fs = maxFs;
+  while (fs > minFs && wrapLineCount(text, `400 ${fs}px Montserrat`, availW) > lines) fs -= 1;
+  return fs;
 }
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const scaleLinear = ([d0, d1], [r0, r1]) => (v) => d1 === d0 ? (r0 + r1) / 2 : r0 + (v - d0) / (d1 - d0) * (r1 - r0);
@@ -804,19 +846,27 @@ function SimilarTableHeader({ t }) {
 // a small club crest sitting before the name (not a separate trailing
 // column) — no name is ever truncated. See SimilarPlayersSection's
 // auto-reduce-to-2-columns logic, which widens the column first if a name
-// wouldn't fit at the requested column count.
-function SimilarPlayerRow({ p, rowH = SIM_ROW_H, photoSize = 28, t }) {
+// wouldn't fit at the requested column count. Every size here scales off
+// rowH (same approach as ClubFitRow) so a 3-per-column board reads as big
+// rows and an 8-10-per-column board stays compact, with no unused gap at
+// the panel's bottom either way.
+function SimilarPlayerRow({ p, rowH = SIM_ROW_H, t }) {
+  const photoSize = clamp(Math.round(rowH * 0.6), 20, 64);
+  const crestSize = clamp(Math.round(rowH * 0.32), 14, 30);
+  const nameFs = clamp(Math.round(rowH * 0.27), 13, 22);
+  const metaFs = clamp(Math.round(rowH * 0.19), 11, 15);
+  const numFs = clamp(Math.round(rowH * 0.24), 13, 19);
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: rowH, borderBottom: `1px solid ${t.panelBorder}` }}>
       <Photo name={p.name} team={p.team} size={photoSize} />
-      <Crest id={p.teamFotmobId} size={16} />
+      <Crest id={p.teamFotmobId} size={crestSize} />
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: FS_LIST, fontWeight: 600, color: t.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</div>
-        <div style={{ fontSize: FS_LABEL, color: t.textFaint, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.team} · {toBareLeague(p.league)} · {p.age}y</div>
+        <div style={{ fontSize: nameFs, fontWeight: 600, color: t.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</div>
+        <div style={{ fontSize: metaFs, color: t.textFaint, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.team} · {toBareLeague(p.league)} · {p.age}y</div>
       </div>
-      <div style={{ width: 44, textAlign: 'right', fontSize: FS_LIST, fontWeight: 700, color: scoreBandColor(p.careerScore) }}>{p.careerScore != null ? Math.round(p.careerScore) : '—'}</div>
+      <div style={{ width: 44, textAlign: 'right', fontSize: numFs, fontWeight: 700, color: scoreBandColor(p.careerScore) }}>{p.careerScore != null ? Math.round(p.careerScore) : '—'}</div>
       <div style={{ width: 8, flexShrink: 0 }} />
-      <div style={{ width: 58, textAlign: 'right', fontSize: FS_LIST, fontWeight: 700, color: p._sim >= 70 ? '#16a34a' : p._sim >= 50 ? '#ea580c' : t.textFaint }}>{p._sim}%</div>
+      <div style={{ width: 58, textAlign: 'right', fontSize: numFs, fontWeight: 700, color: p._sim == null ? t.textFaint : p._sim >= 70 ? '#16a34a' : p._sim >= 50 ? '#ea580c' : t.textFaint }}>{p._sim != null ? `${p._sim}%` : '—'}</div>
     </div>
   );
 }
@@ -827,27 +877,107 @@ const SIM_COLUMN_DEFS = [
   { key: 'samelevel', label: () => 'Same level' },
   { key: 'uk', label: () => 'UK' },
 ];
+// manualIds: ordered player ids the user searched for and added to THIS
+// column — pinned first (in that order), then auto matches fill the rest,
+// skipping any id already manually pinned. manualSimById looks up each
+// manual pick's real match% from a full-pool ranking computed once at the
+// section level (see SimilarPlayersSection's fullRanked) — null (shown as
+// "—") if the pick doesn't clear SIM_MIN_MATCHED against this player at all.
 function simColumnRows(key, ctx) {
-  const { player, players, stepUpDotLeagues, sameLevelDotLeagues, perCol } = ctx;
+  const { player, players, stepUpDotLeagues, sameLevelDotLeagues, perCol, manualIds = [], manualSimById } = ctx;
   let leagueSet = null;
   if (key === 'own') leagueSet = new Set([player.league]);
   else if (key === 'stepup') leagueSet = stepUpDotLeagues.length ? new Set(stepUpDotLeagues) : null;
   else if (key === 'samelevel') leagueSet = sameLevelDotLeagues.length ? new Set(sameLevelDotLeagues) : null;
   else if (key === 'uk') leagueSet = new Set(UK_LEAGUES);
-  let rows = leagueSet ? getSimilarForSheet(player, players, leagueSet, perCol) : [];
+  const manualSet = new Set(manualIds);
+  const autoN = perCol + manualIds.length;
+  let autoRows = leagueSet ? getSimilarForSheet(player, players, leagueSet, autoN) : [];
   let widened = false;
-  if (!rows.length) { rows = getSimilarForSheet(player, players, null, perCol); widened = true; }
+  if (!autoRows.length) { autoRows = getSimilarForSheet(player, players, null, autoN); widened = true; }
+  autoRows = autoRows.filter(r => !manualSet.has(r.id));
+  const manualPlayers = manualIds.map(id => players.find(p => p.id === id)).filter(Boolean)
+    .map(p => ({ ...p, _sim: manualSimById ? (manualSimById.get(p.id) ?? null) : null, _manual: true }));
+  const rows = [...manualPlayers, ...autoRows].slice(0, perCol);
   return { rows, widened };
 }
-function SimilarPlayersSection({ box, player, players, stepUpDotLeagues, sameLevelDotLeagues, columns, perCol, t }) {
+// Diacritic-folded player search over the full roster, restricted to the
+// target's own roleKey (Similar Players compares like-for-like) — same
+// fold/debounce-free pattern as useClubSearch above.
+function usePlayerSearchChoices(players, query, roleKey, excludeIds) {
+  return useMemo(() => {
+    const fold = (s) => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    const q = fold((query || '').trim());
+    if (q.length < 2) return [];
+    const out = [];
+    for (const p of (players || [])) {
+      if (!p || p.roleKey !== roleKey || excludeIds.includes(p.id)) continue;
+      if (!fold(p.name).includes(q)) continue;
+      out.push(p);
+      if (out.length >= 30) break;
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  }, [players, query, roleKey, excludeIds]);
+}
+// Per-column manual-add editor: search any player in the database, reorder
+// (↑↓) or remove the ones already added — mirrors LeagueListEditor's own
+// add/remove/reorder pattern so it looks and behaves the same way.
+function SimPlayerListEditor({ label, playerIds, players, roleKey, onAdd, onRemove, onMove, cfgText, cfgFaint, cfgBorder }) {
+  const [query, setQuery] = useState('');
+  const choices = usePlayerSearchChoices(players, query, roleKey, playerIds);
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <div style={{ fontSize: 10.5, fontWeight: 700, color: cfgFaint, marginBottom: 5, textTransform: 'uppercase', letterSpacing: '.04em' }}>{label} — manual adds</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 6 }}>
+        {playerIds.map((id, i) => {
+          const p = players.find(x => x.id === id);
+          if (!p) return null;
+          return (
+            <div key={id} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+              <span style={{ flex: 1, minWidth: 0, fontSize: FS_LABEL, color: cfgText, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
+              <button type="button" disabled={i === 0} onClick={() => onMove(id, -1)} style={{ ...tinyBtn(cfgBorder, cfgFaint), opacity: i === 0 ? 0.35 : 1 }}>↑</button>
+              <button type="button" disabled={i === playerIds.length - 1} onClick={() => onMove(id, 1)} style={{ ...tinyBtn(cfgBorder, cfgFaint), opacity: i === playerIds.length - 1 ? 0.35 : 1 }}>↓</button>
+              <button type="button" onClick={() => onRemove(id)} style={tinyBtn(cfgBorder, '#f87171')}>✕</button>
+            </div>
+          );
+        })}
+        {!playerIds.length && <div style={{ fontSize: 10.5, color: cfgFaint, fontStyle: 'italic' }}>None added.</div>}
+      </div>
+      <input style={qcInputStyle} value={query} onChange={e => setQuery(e.target.value)} placeholder="Search any player…" />
+      {choices.length > 0 && (
+        <div style={{ border: `1px solid ${cfgBorder}`, borderRadius: 6, marginTop: 4, maxHeight: 150, overflowY: 'auto', background: '#0e1e38' }}>
+          {choices.map(p => (
+            <div key={p.id} onClick={() => { onAdd(p.id); setQuery(''); }}
+              style={{ padding: '6px 9px', fontSize: FS_LABEL, color: '#e2e8f4', cursor: 'pointer', borderBottom: '1px solid #13233d' }}>
+              {p.name}<span style={{ color: '#64748b' }}> — {p.team}, {toBareLeague(p.league)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+function SimilarPlayersSection({ box, player, players, stepUpDotLeagues, sameLevelDotLeagues, columns, perCol, manualByCol, t }) {
   const requested = columns.length ? columns : ['own'];
   const { w: innerW, h: innerH } = innerBox(box);
-  const rowH = clamp(Math.floor((innerH - (SIM_HEADER_H + 30)) / perCol), 34, 48);
-  const photoSize = clamp(rowH - 14, 20, 32);
+  // No upper clamp — rows fill whatever height the panel gives them (same
+  // "available height / count" rule ClubFitColumnsSection's rowH uses), so
+  // a 3-per-column board reads as big rows with no empty gap at the bottom.
+  const rowH = Math.max(28, (innerH - (SIM_HEADER_H + 24)) / perCol);
   const gap = 16;
+
+  // Full-pool ranking, computed once and only when at least one column has
+  // a manual pick — used purely to look up a manual pick's real match%
+  // (getSimilarForSheet's own topN would otherwise cut them off before they
+  // ever got ranked).
+  const anyManual = Object.values(manualByCol || {}).some(ids => ids && ids.length);
+  const fullRanked = useMemo(() => anyManual ? getSimilarForSheet(player, players, null, players.length || 1) : [], [anyManual, player, players]);
+  const manualSimById = useMemo(() => new Map(fullRanked.map(r => [r.id, r._sim])), [fullRanked]);
+
   const buildCols = (keys) => keys.map(key => {
     const def = SIM_COLUMN_DEFS.find(d => d.key === key);
-    const { rows, widened } = simColumnRows(key, { player, players, stepUpDotLeagues, sameLevelDotLeagues, perCol });
+    const manualIds = (manualByCol && manualByCol[key]) || [];
+    const { rows, widened } = simColumnRows(key, { player, players, stepUpDotLeagues, sameLevelDotLeagues, perCol, manualIds, manualSimById });
     return { key, title: def.label(player), rows, widened };
   });
 
@@ -856,9 +986,11 @@ function SimilarPlayersSection({ box, player, players, stepUpDotLeagues, sameLev
   // the name text than the longest name on the sheet actually needs, fall
   // back to 2 (wider) columns instead of truncating.
   if (n > 2) {
+    const photoSize = clamp(Math.round(rowH * 0.6), 20, 64);
+    const nameFs = clamp(Math.round(rowH * 0.27), 13, 22);
     const rowChrome = photoSize + 16 /* crest */ + 44 /* score */ + 58 /* match */ + 8 /* spacer */ + 40 /* flex gaps */;
     const nameBudget = colW - rowChrome;
-    const font = `600 ${FS_LIST}px Montserrat`;
+    const font = `600 ${nameFs}px Montserrat`;
     const longestName = Math.max(0, ...cols.flatMap(c => c.rows.map(p => textWidth(p.name, font))));
     if (longestName > nameBudget) {
       activeCols = activeCols.slice(0, 2);
@@ -875,7 +1007,7 @@ function SimilarPlayersSection({ box, player, players, stepUpDotLeagues, sameLev
             <div style={{ fontSize: FS_LIST, fontWeight: 700, color: t.text, marginBottom: col.widened ? 2 : 6 }}>{col.title}</div>
             {col.widened && <div style={{ fontSize: FS_AXIS, color: t.textFaint, fontStyle: 'italic', marginBottom: 4 }}>widened — no match in scope</div>}
             <SimilarTableHeader t={t} />
-            {col.rows.map(p => <SimilarPlayerRow key={p.id} p={p} rowH={rowH} photoSize={photoSize} t={t} />)}
+            {col.rows.map(p => <SimilarPlayerRow key={p.id} p={p} rowH={rowH} t={t} />)}
           </div>
         ))}
       </div>
@@ -903,7 +1035,7 @@ function ClubTableHeader({ t }) {
 // scales off rowH rather than a fixed constant. No league text column (it
 // used to truncate club names to make room) — just a flag, freeing the name
 // to wrap onto a second line instead of ellipsis-ing.
-function ClubFitRow({ team, fitPct, rowH = SIM_ROW_H, colW, t }) {
+function ClubFitRow({ team, fitPct, showMode = 'grade', rowH = SIM_ROW_H, colW, t }) {
   const crestSize = clamp(Math.round(rowH * 0.5), 18, 64);
   const flagW = clamp(Math.round(rowH * 0.26), 16, 38);
   const fitFs = clamp(Math.round(rowH * 0.22), 14, 34);
@@ -927,7 +1059,11 @@ function ClubFitRow({ team, fitPct, rowH = SIM_ROW_H, colW, t }) {
       <div style={{ width: 26, flexShrink: 0, display: 'flex', justifyContent: 'center' }}><Crest id={team.fotmobId} size={crestSize} /></div>
       <div style={{ flex: 1, minWidth: 0, maxHeight: Math.min(rowH, nameLineH * 2), fontSize: nameFs, lineHeight: `${nameLineH}px`, fontWeight: 600, color: t.text, whiteSpace: 'normal', overflowWrap: 'break-word', overflow: 'hidden' }}>{team.team}</div>
       <div style={{ width: 26, flexShrink: 0, display: 'flex', justifyContent: 'center' }}><Flag league={team.league} w={flagW} h={Math.round(flagW * 0.64)} /></div>
-      <div style={{ width: 54, flexShrink: 0, textAlign: 'right', fontSize: fitFs, fontWeight: 700, color: fitPct == null ? t.textFaint : fitPct >= 70 ? '#16a34a' : fitPct >= 50 ? '#ea580c' : t.textFaint }}>{fitPct != null ? `${Math.round(fitPct)}%` : '—'}</div>
+      {showMode === 'grade' ? (
+        <div style={{ width: 54, flexShrink: 0, textAlign: 'right', fontSize: fitFs, fontWeight: 800, color: fitGrade(fitPct) ? GRADE_COLORS[fitGrade(fitPct)] : t.textFaint }}>{fitGrade(fitPct) || '—'}</div>
+      ) : (
+        <div style={{ width: 54, flexShrink: 0, textAlign: 'right', fontSize: fitFs, fontWeight: 700, color: fitPct == null ? t.textFaint : fitPct >= 70 ? '#16a34a' : fitPct >= 50 ? '#ea580c' : t.textFaint }}>{fitPct != null ? `${Math.round(fitPct)}%` : '—'}</div>
+      )}
     </div>
   );
 }
@@ -966,7 +1102,7 @@ function cfColumnRows(key, ctx) {
   if (!rows.length) { rows = clubFitAll.slice(0, perCol); widened = true; }
   return { rows, widened };
 }
-function ClubFitColumnsSection({ box, clubFitAll, stepUpDotLeagues, sameLevelDotLeagues, perCol, columns, myPicks, crestMap, t }) {
+function ClubFitColumnsSection({ box, clubFitAll, stepUpDotLeagues, sameLevelDotLeagues, perCol, columns, myPicks, crestMap, showMode, t }) {
   const effective = columns.filter(k => k !== 'mypicks' || (myPicks && myPicks.length)).length
     ? columns.filter(k => k !== 'mypicks' || (myPicks && myPicks.length))
     : ['uk'];
@@ -997,7 +1133,7 @@ function ClubFitColumnsSection({ box, clubFitAll, stepUpDotLeagues, sameLevelDot
               {col.widened ? 'widened — showing overall best fits' : ''}
             </div>
             <ClubTableHeader t={t} />
-            {col.rows.map(c => <ClubFitRow key={c.team + c.league} rowH={rowH} colW={colW} team={{ team: c.team, league: c.league, fotmobId: crestMap.get(`${c.team}|${c.league}`) }} fitPct={c.finalFit} t={t} />)}
+            {col.rows.map(c => <ClubFitRow key={c.team + c.league} rowH={rowH} colW={colW} team={{ team: c.team, league: c.league, fotmobId: crestMap.get(`${c.team}|${c.league}`) }} fitPct={c.finalFit} showMode={showMode} t={t} />)}
           </div>
         ))}
       </div>
@@ -1012,33 +1148,79 @@ function ClubFitColumnsSection({ box, clubFitAll, stepUpDotLeagues, sameLevelDot
 // name; BULLET/NOTE are tall enough for 2 lines of wrapped text so neither
 // ever needs an ellipsis.
 const SPOT_ROW1_H = 64, SPOT_ROW2_H = 26, SPOT_DIVIDER_H = 9, SPOT_DEPTH_HEAD_H = 18,
-  SPOT_DEPTH_ROW_H = 19, SPOT_BULLETS_HEAD_H = 18, SPOT_BULLET_H = 32, SPOT_NOTE_H = 40, SPOT_GAP = 7;
+  SPOT_DEPTH_ROW_H = 19, SPOT_BULLETS_HEAD_H = 18, SPOT_BULLET_H = 44, SPOT_NOTE_H = 40, SPOT_GAP = 7,
+  SPOT_GAP_LG = 18; // extra breathing room specifically between the depth block and Fit notes
 // Depth is grouped by roleKey (the same coarse group clubDepth/computeClubFit
 // use), not the exact raw position token — POSITION_LABELS is keyed by the
 // raw token (RB/LCB/DMF/...) and doesn't cover every roleKey value, so this
 // is its own small map rather than a lookup that would come back undefined
 // for FB/CM/ATT/ST.
-const ROLE_GROUP_LABELS = { GK: 'Goalkeeper', CB: 'Centre Back', FB: 'Full Back', CM: 'Central Midfield', ATT: 'Winger / AM', ST: 'Striker' };
+const ROLE_GROUP_LABELS = { GK: 'Goalkeeper', CB: 'Centre Back', FB: 'Full Back', CM: 'Central Midfield', ATT: 'Winger / AM', CF: 'Striker' };
 // Plural, short form for fit-note sentences ("...their current CFs") — kept
 // separate from ROLE_GROUP_LABELS since that one needs the singular full name.
-const ROLE_GROUP_PLURAL = { GK: 'GKs', CB: 'CBs', FB: 'FBs', CM: 'CMs', ATT: 'wingers/AMs', ST: 'CFs' };
-// Plain-English fit-note sentence — short enough to read in one line most of
-// the time, but never relies on it (see SpotlightCard's 2-line bullet slots):
-// no raw percentile-point ("pp") jargon, no magnitude intensifier, no filler
-// word — e.g. "Pass % · above their CFs", "xA · below their CFs".
-function fitBulletText(label, diff, roleKey) {
-  const dir = diff > 0 ? 'above' : diff < 0 ? 'below' : 'in line with';
-  const who = ROLE_GROUP_PLURAL[roleKey] || 'their squad';
-  return `${label} · ${dir} their ${who}`;
+const ROLE_GROUP_PLURAL = { GK: 'GKs', CB: 'CBs', FB: 'FBs', CM: 'CMs', ATT: 'wingers/AMs', CF: 'CFs' };
+// Style tag -> career-label substrings that matter most for how that club
+// plays, so a Spotlight card's auto fit notes lean on the stats that
+// actually define its style rather than picking by raw percentile gap
+// alone ("prefer metrics that matter for that club's style tag").
+const STYLE_METRIC_HINTS = {
+  'Possession-Pressing Based': ['Pass', 'Progressive', 'PAdj Interceptions'],
+  'Possession Based': ['Pass', 'Progressive Pass', 'Passes to F3rd', 'Smart Pass'],
+  'Vertical Possession Approach': ['Progressive', 'Forward Pass', 'Passes to F3rd'],
+  'Pressing': ['PAdj Interceptions', 'Defensive Duel', 'Accelerations'],
+  'Long Ball Style': ['Aerial', 'Long Pass'],
+  'Effective-Structured': ['Pass %', 'Defensive Duel'],
+  'Low Block': ['Defensive Duel', 'Aerial', 'Shots Blocked'],
+};
+function styleMatches(label, styleTag) {
+  const hints = STYLE_METRIC_HINTS[styleTag];
+  return !!hints && hints.some(h => label.includes(h));
 }
-// Default fit-note bullets (2 strongest + 1 weakest, same selection the
-// un-editable version used) — the starting point a sidebar edit then
-// overrides. roleKey only affects the sentence's plural noun.
-function defaultSpotlightBullets(breakdownAll, roleKey) {
-  const strengths = breakdownAll.filter(d => d.diff > 0).slice(0, 2);
-  const weak = breakdownAll.filter(d => d.diff < 0).slice(-1);
+// Real-number formatting for a career-label metric: percentage labels
+// (already 0-100) round to a whole number with a trailing "%"; everything
+// else is a per-90 count/rate, 2dp under 3 (xG/xA-scale) else 1dp.
+function fmtMetricValue(raw, label) {
+  if (raw == null) return '—';
+  if (/%$/.test(label)) return `${Math.round(raw)}%`;
+  return Math.abs(raw) < 3 ? raw.toFixed(2) : raw.toFixed(1);
+}
+const metricWord = (label) => String(label).replace(/,?\s*%$/, '').trim();
+// Proper scouting-statement fit note with real numbers, e.g. "Would be
+// their top CF for xG (0.52 vs 0.41 p90)", "Less involved in Passes than
+// their CFs (14 vs 22 p90)" — see clubFitBreakdown's tgtRaw/clubRaw/isTop.
+function fitNoteSentence(d, roleKey) {
+  const who = ROLE_GROUP_PLURAL[roleKey] || 'squad';
+  const roleSing = ROLE_GROUP_LABELS[roleKey] || 'player';
+  const suffix = /%$/.test(d.label) ? '' : ' p90';
+  const tgtStr = fmtMetricValue(d.tgtRaw, d.label);
+  const clubStr = fmtMetricValue(d.clubRaw, d.label);
+  const word = metricWord(d.label);
+  const cmp = d.clubRaw != null ? ` (${tgtStr} vs ${clubStr}${suffix})` : ` (${tgtStr}${suffix})`;
+  if (d.kind === 'up') {
+    if (d.isTop) return `Top ${roleSing} for ${word}${cmp}`;
+    return `Stronger in ${word} than their ${who}${cmp}`;
+  }
+  return `Less involved in ${word} than their ${who}${cmp}`;
+}
+// Default fit-note bullets: 2 strongest + 1 weakest, with a style-tag-aware
+// re-sort first (metrics matching the club's style tag are preferred among
+// otherwise-comparable candidates) — the starting point a sidebar edit then
+// overrides. Only bullets with a club-squad raw average get generated (no
+// number to quote otherwise).
+function defaultSpotlightBullets(breakdownAll, roleKey, styleTag) {
+  const withNums = breakdownAll.filter(d => d.clubRaw != null);
+  const pickPreferred = (pool, n) => {
+    if (!styleTag) return pool.slice(0, n);
+    const styled = pool.filter(d => styleMatches(d.label, styleTag));
+    const rest = pool.filter(d => !styleMatches(d.label, styleTag));
+    return [...styled, ...rest].slice(0, n);
+  };
+  const strengthsPool = withNums.filter(d => d.diff > 0); // diff-desc already
+  const weakPool = [...withNums.filter(d => d.diff < 0)].sort((a, b) => a.diff - b.diff); // most-negative first
+  const strengths = pickPreferred(strengthsPool, 2);
+  const weak = pickPreferred(weakPool, 1);
   const picked = [...strengths.map(d => ({ ...d, kind: 'up' })), ...weak.map(d => ({ ...d, kind: 'down' }))].slice(0, 4);
-  return picked.map((d, i) => ({ id: `auto-${i}-${d.label}`, text: fitBulletText(d.label, d.diff, roleKey), kind: d.kind, checked: true, custom: false }));
+  return picked.map((d, i) => ({ id: `auto-${i}-${d.label}`, text: fitNoteSentence(d, roleKey), kind: d.kind, checked: true, custom: false }));
 }
 // Style tag to actually show: a sidebar override wins outright; otherwise the
 // team_hq label, auto-hidden when it's literally "No Defined Style" (nothing
@@ -1067,12 +1249,13 @@ function levelChip(diff, t) {
 // that many slots, filling with blank space past its own last real row, so
 // every block sits at the same y as its neighbours regardless of how much
 // data THIS club actually has.
-function SpotlightCard({ club, crestMap, roleLabel, lvlDiff, styleTag, depthList, depthHidden, noDepthCandidates, bullets, noBulletCandidates, note, hasDepthBlock, depthRows, bulletRows, width, height, t }) {
+function SpotlightCard({ club, crestMap, roleLabel, lvlDiff, styleTag, depthList, depthHidden, noDepthCandidates, bullets, noBulletCandidates, note, hasDepthBlock, depthRows, bulletRows, spreadEvenly, grade, showMode, width, height, t }) {
   const fitPct = club.finalFit;
   const styleColors = (styleTag && !styleTag.hidden && styleTag.text) ? (CLUB_STYLE_COLORS[styleTag.text] || { bg: t.rowAlt, color: t.textDim }) : null;
+  const pctColor = fitPct == null ? t.textFaint : fitPct >= 70 ? '#16a34a' : fitPct >= 50 ? '#ea580c' : t.textFaint;
 
   return (
-    <div style={{ width, height, boxSizing: 'border-box', background: t.rowAlt, border: `1px solid ${t.panelBorder}`, borderRadius: 10, padding: 14, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+    <div style={{ width, height, boxSizing: 'border-box', background: t.rowAlt, border: `1px solid ${t.panelBorder}`, borderRadius: 10, padding: 14, overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: spreadEvenly ? 'space-between' : 'flex-start' }}>
       <div style={{ height: SPOT_ROW1_H, marginBottom: SPOT_GAP, display: 'flex', alignItems: 'center', gap: 10 }}>
         <Crest id={crestMap.get(`${club.team}|${club.league}`)} size={42} />
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -1083,9 +1266,13 @@ function SpotlightCard({ club, crestMap, roleLabel, lvlDiff, styleTag, depthList
             <span style={{ fontSize: FS_LABEL, color: t.textFaint, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{toBareLeague(club.league)}</span>
           </div>
         </div>
-        <div style={{ fontSize: 22, fontWeight: 800, color: fitPct == null ? t.textFaint : fitPct >= 70 ? '#16a34a' : fitPct >= 50 ? '#ea580c' : t.textFaint, flexShrink: 0 }}>
-          {fitPct != null ? `${Math.round(fitPct)}%` : '—'}
-        </div>
+        {showMode === 'grade' ? (
+          grade
+            ? <div style={{ fontSize: 26, fontWeight: 800, color: GRADE_COLORS[grade], flexShrink: 0 }}>{grade}</div>
+            : <div style={{ fontSize: 12, fontWeight: 700, color: t.textFaint, flexShrink: 0, textAlign: 'right', maxWidth: 70, lineHeight: '14px' }}>Pick a grade</div>
+        ) : (
+          <div style={{ fontSize: 22, fontWeight: 800, color: pctColor, flexShrink: 0 }}>{fitPct != null ? `${Math.round(fitPct)}%` : '—'}</div>
+        )}
       </div>
       <div style={{ height: SPOT_ROW2_H, marginBottom: SPOT_GAP, display: 'flex', alignItems: 'center', gap: 6 }}>
         {styleColors && <span style={{ fontSize: FS_LABEL, fontWeight: 600, background: styleColors.bg, color: styleColors.color, borderRadius: 10, padding: '2px 9px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flexShrink: 1 }}>{styleTag.text}</span>}
@@ -1113,32 +1300,47 @@ function SpotlightCard({ club, crestMap, roleLabel, lvlDiff, styleTag, depthList
           })}
         </>
       )}
-      <div style={{ height: SPOT_BULLETS_HEAD_H, marginTop: SPOT_GAP, fontSize: FS_LABEL, fontWeight: 700, color: t.text, textTransform: 'uppercase', letterSpacing: '.03em' }}>
+      <div style={{ height: SPOT_BULLETS_HEAD_H, marginTop: hasDepthBlock ? SPOT_GAP_LG : SPOT_GAP, fontSize: FS_LABEL, fontWeight: 700, color: t.text, textTransform: 'uppercase', letterSpacing: '.03em' }}>
         Fit notes
       </div>
       {Array.from({ length: bulletRows }).map((_, i) => {
         const b = bullets[i];
-        if (b) return (
-          <div key={b.id || i} style={{ height: SPOT_BULLET_H, display: 'flex', alignItems: 'flex-start', gap: 6, boxSizing: 'border-box', paddingTop: 2 }}>
-            <span style={{ color: b.kind === 'up' ? '#16a34a' : '#ef4444', fontSize: FS_AXIS, flexShrink: 0, lineHeight: '15px' }}>{b.kind === 'up' ? '▲' : '▼'}</span>
-            {/* Wraps up to 2 lines, plain overflow:hidden past that — never an ellipsis. */}
-            <span style={{ flex: 1, minWidth: 0, fontSize: FS_LABEL, color: t.text, lineHeight: '15px', maxHeight: 30, whiteSpace: 'normal', overflowWrap: 'break-word', overflow: 'hidden' }}>{b.text}</span>
-          </div>
-        );
+        if (b) {
+          // Real-number fit notes run longer than the old percentile-only
+          // text, and a 4-up board's columns are much narrower than a 1-up
+          // one — shrink the font (never below 11px) rather than cut the
+          // sentence off mid-number.
+          const bulletTextW = Math.max(40, width - 14 * 2 - 22);
+          const bFs = fitTextFontSize(b.text, bulletTextW, FS_LABEL, 10, 3);
+          const bLineH = Math.round(bFs * 1.18);
+          return (
+            <div key={b.id || i} style={{ height: SPOT_BULLET_H, display: 'flex', alignItems: 'flex-start', gap: 6, boxSizing: 'border-box', paddingTop: 2 }}>
+              <span style={{ color: b.kind === 'up' ? '#16a34a' : '#ef4444', fontSize: FS_AXIS, flexShrink: 0, lineHeight: `${bLineH}px` }}>{b.kind === 'up' ? '▲' : '▼'}</span>
+              {/* Wraps up to 3 lines, plain overflow:hidden past that — never an ellipsis. */}
+              <span style={{ flex: 1, minWidth: 0, fontSize: bFs, color: t.text, lineHeight: `${bLineH}px`, maxHeight: bLineH * 3, whiteSpace: 'normal', overflowWrap: 'break-word', overflow: 'hidden' }}>{b.text}</span>
+            </div>
+          );
+        }
         if (i === 0 && noBulletCandidates) return (
           <div key={i} style={{ height: SPOT_BULLET_H, display: 'flex', alignItems: 'center', fontSize: FS_AXIS, color: t.textFaint, fontStyle: 'italic' }}>Not enough squad data for a comparison.</div>
         );
         return <div key={i} style={{ height: SPOT_BULLET_H }} />;
       })}
       {/* A note is screen-only until someone writes one — never a sidebar-hint
-          placeholder baked into the PNG. Wraps up to 2 lines, never an ellipsis. */}
-      <div style={{ height: SPOT_NOTE_H, marginTop: SPOT_GAP, boxSizing: 'border-box', borderTop: note ? `1px dashed ${t.panelBorder}` : 'none', paddingTop: note ? 6 : 0 }}>
-        {note && <span style={{ fontSize: FS_LABEL, color: t.text, lineHeight: '15px', maxHeight: 30, display: 'block', whiteSpace: 'normal', overflowWrap: 'break-word', overflow: 'hidden' }}>{note}</span>}
-      </div>
+          placeholder baked into the PNG. Wraps up to 2 lines, never an ellipsis.
+          Skipped entirely (not even an empty reserved slot) when spreadEvenly —
+          the section decided no card in this set has a note, so the card's own
+          flex justify-content:space-between already spreads the real blocks
+          down the card instead of leaving this slot's height dead at the bottom. */}
+      {!spreadEvenly && (
+        <div style={{ height: SPOT_NOTE_H, marginTop: SPOT_GAP, boxSizing: 'border-box', borderTop: note ? `1px dashed ${t.panelBorder}` : 'none', paddingTop: note ? 6 : 0 }}>
+          {note && <span style={{ fontSize: FS_LABEL, color: t.text, lineHeight: '15px', maxHeight: 30, display: 'block', whiteSpace: 'normal', overflowWrap: 'break-word', overflow: 'hidden' }}>{note}</span>}
+        </div>
+      )}
     </div>
   );
 }
-function ClubFitSpotlightSection({ box, clubsInfo, roleLabel, t }) {
+function ClubFitSpotlightSection({ box, clubsInfo, roleLabel, showMode, t }) {
   const { w: innerW, h: innerH } = innerBox(box);
   const gap = 16;
   const n = Math.max(clubsInfo.length, 1);
@@ -1146,13 +1348,19 @@ function ClubFitSpotlightSection({ box, clubsInfo, roleLabel, t }) {
 
   // Shared block sizing — computed ONCE from the section's own height, then
   // applied identically to every card (see SpotlightCard), which is what
-  // makes the 3 cards line up row for row instead of each card sizing its
-  // own blocks off its own content.
+  // makes the cards line up row for row instead of each card sizing its own
+  // blocks off its own content. If NONE of the cards have a note, the NOTE
+  // block is skipped entirely (not just left blank) and its height is freed
+  // up for SpotlightCard's own justify-content:space-between to spread the
+  // real blocks evenly down the card instead of leaving it all as dead space
+  // at the bottom — safe to do section-wide only when it's true for every
+  // card, so alignment across cards is never broken.
   const rawMaxDepth = clubsInfo.length ? Math.max(0, ...clubsInfo.map(c => c.depthHidden ? 0 : c.depthList.length)) : 0;
   const rawMaxBullets = clubsInfo.length ? Math.max(0, ...clubsInfo.map(c => c.bullets.length)) : 0;
   const hasDepthBlock = rawMaxDepth > 0;
+  const spreadEvenly = clubsInfo.length > 0 && clubsInfo.every(c => !c.note);
   const fixedNonList = SPOT_ROW1_H + SPOT_GAP + SPOT_ROW2_H + SPOT_GAP + SPOT_DIVIDER_H + SPOT_GAP
-    + (hasDepthBlock ? SPOT_DEPTH_HEAD_H + SPOT_GAP : 0) + SPOT_BULLETS_HEAD_H + SPOT_GAP + SPOT_NOTE_H;
+    + (hasDepthBlock ? SPOT_DEPTH_HEAD_H + SPOT_GAP_LG : 0) + SPOT_BULLETS_HEAD_H + SPOT_GAP + (spreadEvenly ? 0 : SPOT_NOTE_H);
   const remaining = Math.max(0, innerH - fixedNonList);
   const depthRows = hasDepthBlock ? clamp(Math.min(rawMaxDepth, Math.floor((remaining * 0.55) / SPOT_DEPTH_ROW_H)), 1, 4) : 0;
   const bulletBudget = remaining - (hasDepthBlock ? depthRows * SPOT_DEPTH_ROW_H : 0);
@@ -1168,12 +1376,13 @@ function ClubFitSpotlightSection({ box, clubsInfo, roleLabel, t }) {
               depthList={info.depthList} depthHidden={info.depthHidden} noDepthCandidates={info.noDepthCandidates}
               bullets={info.bullets} noBulletCandidates={info.noBulletCandidates}
               note={info.note} hasDepthBlock={hasDepthBlock} depthRows={depthRows} bulletRows={bulletRows}
+              spreadEvenly={spreadEvenly} grade={info.grade} showMode={showMode}
               width={colW} height={innerH} t={t} />
           ))}
         </div>
       ) : (
         <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: t.textFaint, fontSize: FS_LIST }}>
-          Pick up to 3 clubs in the sidebar.
+          Pick up to 4 clubs in the sidebar.
         </div>
       )}
     </SectionFrame>
@@ -1187,7 +1396,7 @@ const CORNER_TAG_H = 24;
 // "·" separator used throughout the header meta lines — a plain span so it
 // inherits whatever size/colour the surrounding flex row already set.
 function Dot({ color }) { return <span style={{ color, flexShrink: 0 }}>·</span>; }
-function SheetHeaderFull({ player, t }) {
+function SheetHeaderFull({ player, hideScore, t }) {
   const { sd, sdLeague, statsRow } = useMemo(() => quickCardSeason(player, {}), [player]);
   const teamFull = sd.team || (statsRow.team && statsRow.team !== 'nan' ? statsRow.team : '') || player.team;
   // Crest must follow the season's own club, not always the player's CURRENT
@@ -1225,7 +1434,7 @@ function SheetHeaderFull({ player, t }) {
       <div style={{ position: 'absolute', left: TEXT_LEFT, top: 134, display: 'flex', alignItems: 'baseline', gap: 9 }}>
         <span style={{ fontSize: 19, fontWeight: 700, color: t.text }}>{statsRow.mins ? statsRow.mins.toLocaleString() : '—'}</span>
         <span style={{ fontSize: FS_AXIS, color: t.textFaint, textTransform: 'uppercase' }}>mins</span>
-        {player.careerScore != null && (
+        {!hideScore && player.careerScore != null && (
           <span style={{ marginLeft: 8, fontSize: FS_LIST, fontWeight: 800, padding: '4px 11px', borderRadius: 6, background: scoreBandColor(player.careerScore), color: '#07090f' }}>{Math.round(player.careerScore)}</span>
         )}
       </div>
@@ -1455,13 +1664,13 @@ function LeagueListEditor({ label, leagues, poolRows, count, setCount, onAdd, on
 function SpotlightClubEditor({
   index, base, info, edit, roleKey, players, note, onNoteChange, onPickChange,
   onToggleBullet, onFlipBullet, onEditBulletText, onRemoveBullet, onAddBullet,
-  onToggleDepth, onMoveDepth, onSetDepthCount, onSetDepthHidden, onSetStyleOverride, onSetStyleHidden,
+  onToggleDepth, onMoveDepth, onSetDepthCount, onSetDepthHidden, onSetStyleOverride, onSetStyleHidden, onSetGradeOverride,
   cfgText, cfgFaint, cfgBorder,
 }) {
   const [bulletDraft, setBulletDraft] = useState('');
   const [depthQuery, setDepthQuery] = useState('');
 
-  const bulletsList = edit.bullets || defaultSpotlightBullets(base.breakdownAll, roleKey);
+  const bulletsList = edit.bullets || defaultSpotlightBullets(base.breakdownAll, roleKey, base.autoStyle);
   const checkedCount = bulletsList.filter(b => b.checked).length;
   const depthCount = edit.depthCount ?? 3;
   const depthHidden = !!edit.depthHidden;
@@ -1472,11 +1681,26 @@ function SpotlightClubEditor({
   const depthCandidates = q.length ? base.depthAll.filter(p => !depthIds.includes(p.id) && p.name.toLowerCase().includes(q)).slice(0, 8) : [];
 
   return (
-    <div style={{ marginBottom: 14, paddingBottom: 14, borderBottom: index < 2 ? `1px solid ${cfgBorder}` : 'none' }}>
+    <div style={{ marginBottom: 14, paddingBottom: 14, borderBottom: index < 3 ? `1px solid ${cfgBorder}` : 'none' }}>
       <label style={qcLabelStyle}>Club {index + 1}</label>
       <ClubPickerInput players={players} value={{ team: base.club.team, league: base.club.league }} onChange={onPickChange} />
 
-      <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+      <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
+        <span style={{ fontSize: 10.5, fontWeight: 700, color: cfgFaint, textTransform: 'uppercase', letterSpacing: '.04em' }}>
+          Fit grade {!info.gradeIsOverride && info.grade ? <span style={{ color: cfgFaint, fontWeight: 500, textTransform: 'none' }}>(auto {info.grade})</span> : null}
+        </span>
+      </div>
+      <div style={{ display: 'flex', gap: 5, marginBottom: 12 }}>
+        <button type="button" onClick={() => onSetGradeOverride(null)} style={{ flex: 1.4, fontSize: 10.5, padding: '5px 0', borderRadius: 5, cursor: 'pointer',
+          border: `1px solid ${!edit.gradeOverride ? '#3b7de8' : cfgBorder}`, background: !edit.gradeOverride ? '#0e2040' : 'none', color: !edit.gradeOverride ? '#93c5fd' : cfgFaint, fontWeight: 700 }}>Auto</button>
+        {['A', 'B', 'C', 'D', 'E'].map(g => (
+          <button key={g} type="button" onClick={() => onSetGradeOverride(g)} style={{ flex: 1, fontSize: 10.5, padding: '5px 0', borderRadius: 5, cursor: 'pointer',
+            border: `1px solid ${edit.gradeOverride === g ? GRADE_COLORS[g] : cfgBorder}`, background: edit.gradeOverride === g ? `${GRADE_COLORS[g]}22` : 'none',
+            color: edit.gradeOverride === g ? GRADE_COLORS[g] : cfgFaint, fontWeight: 700 }}>{g}</button>
+        ))}
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
         <span style={{ fontSize: 10.5, fontWeight: 700, color: cfgFaint, textTransform: 'uppercase', letterSpacing: '.04em' }}>Style tag</span>
         <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
           <input type="checkbox" checked={!info.styleTag.hidden} onChange={e => onSetStyleHidden(!e.target.checked)} />
@@ -1571,9 +1795,24 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
   const pivotBare = toBareLeague(player.league);
   const cutoffs = data?.meta?.levelBandCutoffs;
 
+  // Every textWidth()-based layout measurement in this file (Similar
+  // Players' 2-column fallback, ClubFitRow's long-word shrink, SpotlightCard's
+  // fit-note font-shrink) assumes the canvas it measures against is already
+  // using Montserrat — true only once ensureMontserratEmbedded() resolves.
+  // Previously that only ran at download time, so the FIRST render (the one
+  // that decides font sizes baked into this render pass) measured against
+  // whatever fallback font the browser had on hand, then never recomputed
+  // once Montserrat actually loaded — the live Montserrat glyphs are wider,
+  // so a size chosen against the fallback metrics could still overflow.
+  // Loading it on mount and forcing one re-render once ready fixes every one
+  // of those measurements, not just this component's own.
+  const [, setFontsReady] = useState(false);
+  useEffect(() => { ensureMontserratEmbedded().then(() => setFontsReady(true)); }, []);
+
   const [themeMode, setThemeMode] = useState('dark');
   const t = useMemo(() => ({ ...THEMES[themeMode] }), [themeMode]);
   const [headerMode, setHeaderMode] = useState('full');
+  const [hideScorePill, setHideScorePill] = useState(false);
 
   const [includePhysical, setIncludePhysical] = useState(false);
   const nmRows = useMemo(() => data ? computeNextMoveRows(data, pivotBare, includePhysical) : [], [data, pivotBare, includePhysical]);
@@ -1641,12 +1880,27 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
   // Similar Players config
   const [simColumns, setSimColumns] = useState(['own', 'stepup', 'uk']);
   const [simPerCol, setSimPerCol] = useState(5);
+  // Per-column manual adds: { [colKey]: [playerId, ...] }, in display order —
+  // pinned ahead of that column's auto matches (see simColumnRows).
+  const [simManual, setSimManual] = useState({});
+  const simManualAdd = (col, id) => setSimManual(m => (m[col] || []).includes(id) ? m : { ...m, [col]: [...(m[col] || []), id] });
+  const simManualRemove = (col, id) => setSimManual(m => ({ ...m, [col]: (m[col] || []).filter(x => x !== id) }));
+  const simManualMove = (col, id, dir) => setSimManual(m => {
+    const arr = [...(m[col] || [])];
+    const i = arr.indexOf(id);
+    if (i < 0) return m;
+    const j = i + dir;
+    if (j < 0 || j >= arr.length) return m;
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+    return { ...m, [col]: arr };
+  });
 
   // Skill/Physical Translation quartile-dot colour key — default on.
   const [showLegend, setShowLegend] = useState(true);
 
   // Club Fit config
   const [clubFitMode, setClubFitMode] = useState('columns'); // 'columns' | 'spotlight'
+  const [clubFitShowMode, setClubFitShowMode] = useState('grade'); // 'grade' | 'pct' — both Columns and Spotlight
   const [clubFitColumns, setClubFitColumns] = useState(['uk', 'stepup', 'samelevel']);
   const [clubFitPerCol, setClubFitPerCol] = useState(5);
   const [clubFitMyPicks, setClubFitMyPicks] = useState([]);
@@ -1663,9 +1917,9 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
   const clubFitAll = useMemo(() => computeClubFit(player, players || [], { ukOnly: false, topN: 300 }), [player, players]);
   useEffect(() => {
     if (spotlightPicks || !clubFitAll.length) return;
-    setSpotlightPicks(clubFitAll.slice(0, 3).map(c => ({ team: c.team, league: c.league })));
+    setSpotlightPicks(clubFitAll.slice(0, 4).map(c => ({ team: c.team, league: c.league })));
   }, [clubFitAll, spotlightPicks]);
-  const setSpotlightPick = (i, val) => setSpotlightPicks(ps => { const next = [...(ps || [null, null, null])]; next[i] = val; return next.filter(Boolean); });
+  const setSpotlightPick = (i, val) => setSpotlightPicks(ps => { const next = [...(ps || [null, null, null, null])]; next[i] = val; return next.filter(Boolean); });
 
   // One resolved info object per Spotlight pick: the raw data (breakdown,
   // depth roster, team-style label, level gap) plus every edit already
@@ -1687,7 +1941,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
 
   const spotlightClubInfo = useMemo(() => spotlightBase.map(base => {
     const edit = spotlightEdits[base.key] || {};
-    const bulletsAll = edit.bullets || defaultSpotlightBullets(base.breakdownAll, player.roleKey);
+    const bulletsAll = edit.bullets || defaultSpotlightBullets(base.breakdownAll, player.roleKey, base.autoStyle);
     const depthCount = edit.depthCount ?? 3;
     const depthIds = edit.depthIds ?? base.depthAll.slice(0, depthCount).map(p => p.id);
     const depthList = depthIds.map(id => base.depthAll.find(p => p.id === id)).filter(Boolean).slice(0, depthCount);
@@ -1699,6 +1953,8 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
       depthList, depthHidden: !!edit.depthHidden,
       noDepthCandidates: base.depthAll.length === 0,
       note: spotlightNotes[base.key] || '',
+      grade: edit.gradeOverride || fitGrade(base.club.finalFit) || null,
+      gradeIsOverride: !!edit.gradeOverride,
     };
   }), [spotlightBase, spotlightEdits, spotlightNotes, crestMap, player.roleKey]);
 
@@ -1709,7 +1965,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
   const mutateBullets = (key, updater) => setSpotlightEdits(prev => {
     const base = spotlightBaseByKey.get(key);
     const cur = prev[key] || {};
-    const list = cur.bullets || defaultSpotlightBullets(base?.breakdownAll || [], player.roleKey);
+    const list = cur.bullets || defaultSpotlightBullets(base?.breakdownAll || [], player.roleKey, base?.autoStyle);
     return { ...prev, [key]: { ...cur, bullets: updater(list) } };
   });
   const toggleBulletChecked = (key, id) => mutateBullets(key, list => list.map(b => b.id === id ? { ...b, checked: !b.checked } : b));
@@ -1745,6 +2001,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
   const setDepthHidden = (key, hidden) => mergeClubEdit(key, { depthHidden: hidden });
   const setStyleTagOverride = (key, text) => mergeClubEdit(key, { styleTagOverride: text });
   const setStyleTagHidden = (key, hidden) => mergeClubEdit(key, { styleTagHidden: hidden });
+  const setGradeOverride = (key, grade) => mergeClubEdit(key, { gradeOverride: grade || null });
 
   const [footerText, setFooterText] = useState('');
   const [downloading, setDownloading] = useState(false);
@@ -1794,10 +2051,10 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
       case 'nextmove': return { box, data, pivotDot: player.league, rows: nmRowsFiltered, stepUp, sameLevel, t };
       case 'skill': return { box, player, players, translationLeagues: translationLeagues || [player.league, player.league, player.league], showLegend, t };
       case 'physical': return { box, player, players, physicalData, translationLeagues: translationLeagues || [], showLegend, t };
-      case 'similar': return { box, player, players, stepUpDotLeagues, sameLevelDotLeagues, columns: simColumns, perCol: simPerCol, t };
+      case 'similar': return { box, player, players, stepUpDotLeagues, sameLevelDotLeagues, columns: simColumns, perCol: simPerCol, manualByCol: simManual, t };
       case 'clubfit': return clubFitMode === 'spotlight'
-        ? { box, clubsInfo: spotlightClubInfo, roleLabel: ROLE_GROUP_LABELS[player.roleKey] || player.roleKey, t }
-        : { box, clubFitAll, stepUpDotLeagues, sameLevelDotLeagues, perCol: clubFitPerCol, columns: clubFitColumns, myPicks: clubFitMyPicks, crestMap, t };
+        ? { box, clubsInfo: spotlightClubInfo, roleLabel: ROLE_GROUP_LABELS[player.roleKey] || player.roleKey, showMode: clubFitShowMode, t }
+        : { box, clubFitAll, stepUpDotLeagues, sameLevelDotLeagues, perCol: clubFitPerCol, columns: clubFitColumns, myPicks: clubFitMyPicks, crestMap, showMode: clubFitShowMode, t };
       default: return { box, t };
     }
   };
@@ -1826,12 +2083,18 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
           </div>
 
           <div style={sectionLabel}>Header</div>
-          <div style={{ display: 'flex', gap: 6, marginBottom: 16 }}>
+          <div style={{ display: 'flex', gap: 6, marginBottom: headerMode === 'full' ? 8 : 16 }}>
             {['full', 'slim', 'none'].map(m => (
               <button key={m} onClick={() => setHeaderMode(m)} style={{ flex: 1, textTransform: 'capitalize', fontSize: FS_LABEL, padding: '6px 0', borderRadius: 6, cursor: 'pointer',
                 border: `1px solid ${headerMode === m ? '#3b7de8' : cfgBorder}`, background: headerMode === m ? '#0e2040' : 'none', color: headerMode === m ? '#93c5fd' : cfgFaint, fontWeight: 700 }}>{m}</button>
             ))}
           </div>
+          {headerMode === 'full' && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer', marginBottom: 16 }}>
+              <input type="checkbox" checked={hideScorePill} onChange={e => setHideScorePill(e.target.checked)} />
+              <span style={{ fontSize: FS_LABEL, color: cfgText }}>Hide score pill</span>
+            </label>
+          )}
 
           <div style={sectionLabel}>Sections (pick up to 3)</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 16 }}>
@@ -1928,16 +2191,32 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
               <ColumnAndCountPicker defs={SIM_COLUMN_DEFS.map(d => ({ key: d.key, label: d.key === 'own' ? `In ${pivotBare}` : d.label() }))}
                 columns={simColumns} setColumns={setSimColumns} perCol={simPerCol} setPerCol={setSimPerCol}
                 countOptions={SIM_SHOW_OPTIONS} cfgText={cfgText} cfgFaint={cfgFaint} cfgBorder={cfgBorder} />
+              {simColumns.map(key => {
+                const def = SIM_COLUMN_DEFS.find(d => d.key === key);
+                return (
+                  <SimPlayerListEditor key={key} label={key === 'own' ? `In ${pivotBare}` : def.label()}
+                    playerIds={simManual[key] || []} players={players} roleKey={player.roleKey}
+                    onAdd={id => simManualAdd(key, id)} onRemove={id => simManualRemove(key, id)} onMove={(id, dir) => simManualMove(key, id, dir)}
+                    cfgText={cfgText} cfgFaint={cfgFaint} cfgBorder={cfgBorder} />
+                );
+              })}
             </div>
           )}
 
           {selected.includes('clubfit') && (
             <div style={{ marginBottom: 16, border: `1px solid ${cfgBorder}`, borderRadius: 8, padding: 10 }}>
               <div style={sectionLabel}>Club Fit</div>
-              <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
+              <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
                 {['columns', 'spotlight'].map(m => (
                   <button key={m} onClick={() => setClubFitMode(m)} style={{ flex: 1, textTransform: 'capitalize', fontSize: FS_LABEL, padding: '6px 0', borderRadius: 5, cursor: 'pointer',
                     border: `1px solid ${clubFitMode === m ? '#3b7de8' : cfgBorder}`, background: clubFitMode === m ? '#0e2040' : 'none', color: clubFitMode === m ? '#93c5fd' : cfgFaint, fontWeight: 700 }}>{m}</button>
+                ))}
+              </div>
+              <div style={{ fontSize: 10.5, fontWeight: 700, color: cfgFaint, marginBottom: 5, textTransform: 'uppercase', letterSpacing: '.04em' }}>Show as</div>
+              <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
+                {[['grade', 'Grade'], ['pct', '%']].map(([m, label]) => (
+                  <button key={m} onClick={() => setClubFitShowMode(m)} style={{ flex: 1, fontSize: FS_LABEL, padding: '6px 0', borderRadius: 5, cursor: 'pointer',
+                    border: `1px solid ${clubFitShowMode === m ? '#3b7de8' : cfgBorder}`, background: clubFitShowMode === m ? '#0e2040' : 'none', color: clubFitShowMode === m ? '#93c5fd' : cfgFaint, fontWeight: 700 }}>{label}</button>
                 ))}
               </div>
               {clubFitMode === 'columns' ? (
@@ -1962,8 +2241,8 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
                 </>
               ) : (
                 <>
-                  <div style={{ fontSize: 10.5, color: cfgFaint, marginBottom: 10, lineHeight: 1.4 }}>Pick up to 3 clubs — defaults to the player's top 3 overall fits. Style, depth and fit notes are editable per club below.</div>
-                  {[0, 1, 2].map(i => {
+                  <div style={{ fontSize: 10.5, color: cfgFaint, marginBottom: 10, lineHeight: 1.4 }}>Pick up to 4 clubs — defaults to the player's top 4 overall fits. Style, depth and fit notes are editable per club below.</div>
+                  {[0, 1, 2, 3].map(i => {
                     const pick = (spotlightPicks || [])[i] || null;
                     if (!pick) {
                       return (
@@ -1991,6 +2270,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
                         onSetDepthHidden={h => setDepthHidden(base.key, h)}
                         onSetStyleOverride={txt => setStyleTagOverride(base.key, txt)}
                         onSetStyleHidden={h => setStyleTagHidden(base.key, h)}
+                        onSetGradeOverride={g => setGradeOverride(base.key, g)}
                         cfgText={cfgText} cfgFaint={cfgFaint} cfgBorder={cfgBorder} />
                     );
                   })}
@@ -2016,7 +2296,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
           <div style={{ width: CANVAS_W * scale, height: CANVAS_H * scale, flexShrink: 0, overflow: 'hidden' }}>
             <div style={{ width: CANVAS_W, height: CANVAS_H, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
               <div ref={cardRef} id="nms-card-root" style={{ width: CANVAS_W, height: CANVAS_H, background: t.bg, fontFamily: "'Montserrat', sans-serif", color: t.text, position: 'relative', boxSizing: 'border-box', overflow: 'hidden' }}>
-                {headerMode === 'full' && <SheetHeaderFull player={player} t={t} />}
+                {headerMode === 'full' && <SheetHeaderFull player={player} hideScore={hideScorePill} t={t} />}
                 {headerMode === 'slim' && <SheetHeaderSlim player={player} t={t} />}
                 {headerMode === 'none' && <CornerTag player={player} t={t} />}
                 {orderedSelected.map((s, i) => {
