@@ -604,7 +604,14 @@ function NextMoveChart({ width: W, height: H, rows, cutoffs, pivotLeague, highli
     { key: 'muchLower', y0: y(-cutoffs.higher), y1: y(-maxAbsDiff) },
   ] : [];
   const hl = rows.filter(r => highlightSet.has(r.league) && r.dist != null && r.levelDiff != null);
-  const labelItems = declutterY(hl.map(r => ({ key: r.league, x: x(r.dist), y: y(r.levelDiff) })), MT + 6, MT + plotH - 6, 16);
+  // Collision avoidance covers the pivot's own label too (a PIVOT_KEY sentinel,
+  // not a real league name, so it can never collide with one) — otherwise the
+  // subject league's bold label could land on top of a same-level neighbour
+  // sitting at a near-zero style distance. minGap=20 clears FS_LABEL(13px)
+  // text with real line-height breathing room; 16 let two-line pairs touch.
+  const PIVOT_KEY = '__pivot__';
+  const declutterInput = [{ key: PIVOT_KEY, x: x(0), y: y(0) }, ...hl.map(r => ({ key: r.league, x: x(r.dist), y: y(r.levelDiff) }))];
+  const labelItems = declutterY(declutterInput, MT + 6, MT + plotH - 6, 20);
   const labelByKey = new Map(labelItems.map(it => [it.key, it]));
   return (
     <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} style={{ display: 'block', overflow: 'visible' }}>
@@ -638,17 +645,26 @@ function NextMoveChart({ width: W, height: H, rows, cutoffs, pivotLeague, highli
         const it = labelByKey.get(r.league);
         if (!it) return null;
         const dx = x(r.dist), dy = y(r.levelDiff);
-        const needsLine = Math.abs(it.labelY - dy) > 4;
         return (
           <g key={r.league + 'lab'}>
-            {needsLine && <line x1={dx + 6} y1={dy} x2={dx + 16} y2={it.labelY} stroke={t.textFaint} strokeWidth={1} />}
+            <line x1={dx + 6} y1={dy} x2={dx + 16} y2={it.labelY} stroke={t.textFaint} strokeWidth={1} />
             <text x={dx + 18} y={it.labelY + 4} fontSize={FS_LABEL} fontWeight={600} fill={t.text} fontFamily="Montserrat">{r.league}</text>
           </g>
         );
       })}
       <circle cx={x(0)} cy={y(0)} r={9} fill="none" stroke={t.bg} strokeWidth={2.5} />
       <circle cx={x(0)} cy={y(0)} r={7} fill={t.ringColor} stroke={t.bg} strokeWidth={1} />
-      <text x={x(0) + 12} y={y(0) - 11} fontSize={FS_LABEL + 1} fontWeight={800} fill={t.text} fontFamily="Montserrat">{pivotLeague}</text>
+      {(() => {
+        const it = labelByKey.get(PIVOT_KEY);
+        const dx = x(0), dy = y(0);
+        if (!it) return null;
+        return (
+          <g>
+            <line x1={dx + 8} y1={dy} x2={dx + 18} y2={it.labelY} stroke={t.textFaint} strokeWidth={1} />
+            <text x={dx + 20} y={it.labelY + 4} fontSize={FS_LABEL + 1} fontWeight={800} fill={t.text} fontFamily="Montserrat">{pivotLeague}</text>
+          </g>
+        );
+      })()}
     </svg>
   );
 }
