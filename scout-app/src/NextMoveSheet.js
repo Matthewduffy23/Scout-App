@@ -2338,8 +2338,31 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
   const [projectionEdits, setProjectionEdits] = useState({}); // key -> { timeframe, improvePoints, showSuggested, suggestedClubs }
   useEffect(() => {
     if (projectionPicks || !clubFitAll.length) return;
-    setProjectionPicks(clubFitAll.slice(0, 2).map(c => ({ kind: 'club', team: c.team, league: c.league })));
-  }, [clubFitAll, projectionPicks]);
+    // Never default a step to the player's own league — a step must be an
+    // actual move. Prefer the best Club Fit match inside each Next Move
+    // "step up" league first (closest in style + higher level, in that
+    // order), then pad out to 2 with the next-best Club Fit overall.
+    const ownLeague = player.league;
+    const seen = new Set();
+    const picks = [];
+    for (const lg of stepUpDotLeagues) {
+      if (lg === ownLeague) continue;
+      const best = clubFitAll.find(c => c.league === lg);
+      const key = best && `${best.team}|${best.league}`;
+      if (best && !seen.has(key)) { picks.push(best); seen.add(key); }
+      if (picks.length >= 2) break;
+    }
+    if (picks.length < 2) {
+      for (const c of clubFitAll) {
+        if (c.league === ownLeague) continue;
+        const key = `${c.team}|${c.league}`;
+        if (seen.has(key)) continue;
+        picks.push(c); seen.add(key);
+        if (picks.length >= 2) break;
+      }
+    }
+    setProjectionPicks(picks.map(c => ({ kind: 'club', team: c.team, league: c.league })));
+  }, [clubFitAll, projectionPicks, stepUpDotLeagues, player.league]);
   const setProjectionPickClub = (i, val) => setProjectionPicks(ps => {
     const next = [...(ps || [])];
     next[i] = val ? { kind: 'club', team: val.team, league: val.league } : { kind: 'club' };
