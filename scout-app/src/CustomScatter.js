@@ -449,7 +449,8 @@ export async function exportPhysicalCard({
   gradeCohortLabel, // optional — "vs England 1. CFs" (PlayerCard's live-pool recompute, item 6); omitted elsewhere.
   gradeLabel = 'Athletic grade', // League Profile's own metric is "Physical index", not a grade on an individual — same badge, different caption.
   size = 'portrait', // 'portrait' (1080×1350, unchanged) | 'wide' (1920×1080, for a Canva slide — same radar/header pieces, laid out side by side instead of stacked).
-  top5ScatterColumns = null, // 'wide' only — buildTop5PhysicalScatterColumns() output; when non-empty, replaces the radar with the Top 5 leagues dot-scatter.
+  top5ScatterColumns = null, // 'wide' only — buildTop5PhysicalScatterColumns() output; when non-empty, the right column now shows the radar AND this (Item 3 redesign: alongside, not a swap).
+  metricRows = [], // 'wide' only (Item 3 redesign) — [{label, short, pct, raw}], same metrics as radarRows plus each one's raw value, for the left panel's compact metric list.
 }) {
   if (!radarRows || !radarRows.length) return;
   await ensureMontserratEmbedded();
@@ -496,49 +497,94 @@ export async function exportPhysicalCard({
   let CARD_W, CARD_H;
   if (size === 'wide') {
     // 1920×1080, same canvas Quick Card/Next Move Sheet export at, for
-    // dropping straight into a Canva slide. Redesigned (Phase A item 3):
-    // the player panel (photo/name/club/league/position/age/minutes/
-    // benchmark-pool line) is now on the LEFT, the chart on the RIGHT —
-    // the original layout had the radar on the left and the panel on the
-    // right; this mirrors it and tightens the padding/gaps a notch.
-    // `top5ScatterColumns` (non-empty) swaps the chart for a row of
-    // age-vs-Grade dot-scatters, one per TOP5_LEAGUES league, instead of
-    // the radar — see buildTop5PhysicalScatterColumns above.
+    // dropping straight into a Canva slide. Full redesign (Item 3): a fixed
+    // ~35%-wide left panel (photo/name/club/league/position/age/minutes/
+    // archetype/Athletic Grade, THEN a compact value+percentile list for
+    // every metric filling whatever room is left — the old layout left a
+    // big empty gap here) and a right column that's JUST the chart area.
+    // `top5ScatterColumns` (non-empty) no longer SWAPS the radar out — the
+    // right column splits into a radar row on top and the Top 5 leagues
+    // scatter row below, so both are on the canvas together, never
+    // overlapping. Footer (benchmark legend/per-90 note/source+date) is
+    // its own full-width band under BOTH columns, not nested in the left
+    // one, so it lines up with the whole grid instead of just half of it.
     CARD_W = 1920; CARD_H = 1080;
-    const CARD_PAD = 40, LEFT_W = 520, COL_GAP = 36;
-    const chartBoxW = CARD_W - CARD_PAD * 2 - LEFT_W - COL_GAP, chartBoxH = CARD_H - CARD_PAD * 2;
+    const CARD_PAD = 40, COL_GAP = 36, FOOTER_GAP = 16;
+    const contentW = CARD_W - CARD_PAD * 2;
     const useScatter = top5ScatterColumns && top5ScatterColumns.length > 0;
-    const EXPORT_RADIUS_WIDE = Math.min(chartBoxW, chartBoxH) / 2 - 70;
-    const chartHtml = useScatter
-      ? top5ScatterHtml(chartBoxW, chartBoxH, top5ScatterColumns, esc)
-      : radarRowsSvg(chartBoxW, chartBoxH, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS_WIDE, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT, benchmarks });
-    const benchmarkLegendWide = (!useScatter && benchmarks.length) ? `<div style="display:flex;flex-direction:column;gap:5px;margin-top:10px">
-      ${benchmarks.map(bm => `<div style="display:flex;align-items:center;gap:8px;font-size:14px;color:#94a3b8"><div style="width:20px;height:3px;background:${bm.color};flex-shrink:0"></div>${esc(bm.league)} avg</div>`).join('')}
+    const benchmarkLegendWide = (!useScatter && benchmarks.length) ? `<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+      ${benchmarks.map(bm => `<div style="display:flex;align-items:center;gap:7px;font-size:13px;color:#94a3b8"><div style="width:18px;height:3px;background:${bm.color};flex-shrink:0"></div>${esc(bm.league)} avg</div>`).join('')}
     </div>` : '';
-    el.setAttribute('style', `width:${CARD_W}px;height:${CARD_H}px;box-sizing:border-box;padding:${CARD_PAD}px;background:#09111e;color:#e2e8f4;font-family:Montserrat,sans-serif;display:flex;flex-direction:row;align-items:stretch;gap:${COL_GAP}px;position:fixed;left:-10000px;top:0`);
-    el.innerHTML = `
-      <div style="width:${LEFT_W}px;flex-shrink:0;height:${chartBoxH}px;display:flex;flex-direction:column">
-        <div style="display:flex;align-items:center;gap:14px;flex-shrink:0">
-          ${roundImg(headerPhotoUrl, 88)}
-          <div style="flex:1;min-width:0">
-            <div style="font-size:12px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#64748b">Physical profile${useScatter ? ' · vs Top 5 leagues' : ''}</div>
-            <div style="font-size:30px;font-weight:800;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(label)}</div>
-          </div>
+    const FOOTER_H = (hasPer90Note || (!useScatter && benchmarks.length)) ? 76 : 40;
+    const bodyH = CARD_H - CARD_PAD * 2 - FOOTER_H - FOOTER_GAP;
+    const LEFT_W = Math.round((contentW - COL_GAP) * 0.35);
+    const RIGHT_W = contentW - COL_GAP - LEFT_W;
+
+    const SCATTER_GAP = 22;
+    const radarBoxW = RIGHT_W;
+    const radarBoxH = useScatter ? Math.round(bodyH * 0.58) : bodyH;
+    const scatterBoxH = useScatter ? (bodyH - radarBoxH - SCATTER_GAP) : 0;
+    // Font size (and so label-reserved space) now scales with the box
+    // instead of a flat 22px regardless of how big the box actually is —
+    // the old fixed size is what produced oversized-looking labels once
+    // the scatter row shrank the radar's share of the right column.
+    const radarFontSize = Math.max(14, Math.min(22, Math.round(Math.min(radarBoxW, radarBoxH) / 32)));
+    const radarSvg = radarRowsSvg(radarBoxW, radarBoxH, radarRows, { wrapLabels: true, labelGap: EXPORT_LABEL_GAP, fontSize: radarFontSize, benchmarks });
+    const scatterHtml = useScatter ? top5ScatterHtml(radarBoxW, scatterBoxH, top5ScatterColumns, esc) : '';
+
+    // Compact metric list (Item 3): value + percentile per metric, filling
+    // whatever vertical space the left panel has left below the grade badge.
+    const metricListHtml = metricRows.length ? `
+      <div style="margin-top:16px;flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column">
+        <div style="display:flex;align-items:center;gap:10px;padding-bottom:6px;border-bottom:1px solid #1e2d45;font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#475569;flex-shrink:0">
+          <div style="flex:1;min-width:0">Metric</div><div style="width:40px;text-align:right">Pct</div><div style="width:72px;text-align:right">Value</div>
         </div>
-        <div style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:16px;font-weight:500;color:#94a3b8">${iconImg(headerCrestUrl, 20)}<span>${esc(team || '')}</span></div>
-        <div style="display:flex;align-items:center;gap:8px;margin-top:5px;font-size:16px;font-weight:500;color:#94a3b8">${iconImg(headerLeagueLogoUrl, 20)}<span>${esc([league, season].filter(Boolean).join(' · '))}</span></div>
-        <div style="display:flex;align-items:flex-start;gap:14px;margin-top:14px;flex-wrap:wrap">${stats}</div>
-        ${cohortLine ? `<div style="margin-top:12px;font-size:15px;font-weight:500;color:#cbd5e1">${esc(cohortLine)}</div>` : ''}
-        <div style="margin-top:14px;flex-shrink:0">${gradeBadge}</div>
-        <div style="margin-top:auto;flex-shrink:0">
-          ${hasPer90Note ? '<div style="font-size:12px;color:#64748b">Per 90 minutes, except Top speed and High intensity %</div>' : ''}
-          ${benchmarkLegendWide}
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;font-size:12px;color:#64748b;">
-            <span>Data: Sofascore</span><span>${esc(date)}</span>
+        ${metricRows.map(m => `
+          <div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #141e30;flex-shrink:0">
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;justify-content:center">
+              <div style="font-size:14px;font-weight:600;color:#cbd5e1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.short || m.label)}</div>
+              <div style="height:5px;border-radius:3px;background:#1e2d45;overflow:hidden"><div style="width:${Math.max(0, Math.min(100, m.pct ?? 0))}%;height:100%;background:${m.pct != null ? radarColor(m.pct) : '#475569'}"></div></div>
+            </div>
+            <div style="width:40px;text-align:right;font-size:13px;font-weight:800;color:${m.pct != null ? radarColor(m.pct) : '#64748b'};flex-shrink:0">${m.pct != null ? Math.round(m.pct) : '—'}</div>
+            <div style="width:72px;text-align:right;font-size:13px;font-weight:600;color:#94a3b8;flex-shrink:0">${esc(m.rawText ?? '—')}</div>
+          </div>`).join('')}
+      </div>` : '<div style="flex:1;min-height:0"></div>';
+
+    el.setAttribute('style', `width:${CARD_W}px;height:${CARD_H}px;box-sizing:border-box;padding:${CARD_PAD}px;background:#09111e;color:#e2e8f4;font-family:Montserrat,sans-serif;display:flex;flex-direction:column;position:fixed;left:-10000px;top:0`);
+    el.innerHTML = `
+      <div style="height:${bodyH}px;flex-shrink:0;display:flex;flex-direction:row;gap:${COL_GAP}px">
+        <div style="width:${LEFT_W}px;flex-shrink:0;height:${bodyH}px;display:flex;flex-direction:column;min-height:0">
+          <div style="display:flex;align-items:center;gap:14px;flex-shrink:0">
+            ${roundImg(headerPhotoUrl, 84)}
+            <div style="flex:1;min-width:0">
+              <div style="font-size:12px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#64748b">Physical profile${useScatter ? ' · vs Top 5 leagues' : ''}</div>
+              <div style="font-size:28px;font-weight:800;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(label)}</div>
+            </div>
           </div>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:15px;font-weight:500;color:#94a3b8;flex-shrink:0">${iconImg(headerCrestUrl, 19)}<span>${esc(team || '')}</span></div>
+          <div style="display:flex;align-items:center;gap:8px;margin-top:5px;font-size:15px;font-weight:500;color:#94a3b8;flex-shrink:0">${iconImg(headerLeagueLogoUrl, 19)}<span>${esc([league, season].filter(Boolean).join(' · '))}</span></div>
+          <div style="display:flex;align-items:flex-start;gap:14px;margin-top:14px;flex-wrap:wrap;flex-shrink:0">${stats}</div>
+          ${cohortLine ? `<div style="margin-top:10px;font-size:14px;font-weight:500;color:#cbd5e1;flex-shrink:0">${esc(cohortLine)}</div>` : ''}
+          <div style="margin-top:14px;flex-shrink:0;display:flex;justify-content:center">${gradeBadge}</div>
+          ${metricListHtml}
+        </div>
+        <div style="width:${RIGHT_W}px;flex-shrink:0;height:${bodyH}px;display:flex;flex-direction:column;gap:${SCATTER_GAP}px;min-height:0">
+          <div style="width:${radarBoxW}px;height:${radarBoxH}px;flex-shrink:0;position:relative;display:flex;align-items:center;justify-content:center">${radarSvg}</div>
+          ${useScatter ? `<div style="width:${radarBoxW}px;height:${scatterBoxH}px;flex-shrink:0;display:flex;flex-direction:column">
+            <div style="font-size:12px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:#64748b;margin-bottom:6px;flex-shrink:0">vs Top 5 leagues · Athletic Grade by age</div>
+            <div style="flex:1;min-height:0">${scatterHtml}</div>
+          </div>` : ''}
         </div>
       </div>
-      <div style="width:${chartBoxW}px;height:${chartBoxH}px;flex-shrink:0;position:relative;display:flex;align-items:center;justify-content:center">${chartHtml}</div>`;
+      <div style="flex-shrink:0;margin-top:${FOOTER_GAP}px;padding-top:14px;border-top:1px solid #1e2d45">
+        ${(hasPer90Note || benchmarkLegendWide) ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-bottom:10px">
+          <div style="font-size:12px;color:#64748b">${hasPer90Note ? 'Per 90 minutes, except Top speed and High intensity %' : ''}</div>
+          ${benchmarkLegendWide}
+        </div>` : ''}
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#64748b;">
+          <span>Data: Sofascore</span><span>${esc(date)}</span>
+        </div>
+      </div>`;
   } else {
     CARD_W = 1080; CARD_H = 1350;
     const CARD_PAD = 56, EXPORT_RADIUS = 330;

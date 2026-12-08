@@ -147,6 +147,19 @@ export const PHYSICAL_METRICS = [
 // Build a flat Map once per physical.json load for O(1) lookup from any field
 // definition's get(p) — see App.js's physical.json fetch and ScatterChart's
 // 'Physical' field group.
+// Raw-value formatter for the Physical 16:9 export's compact metric list
+// (Item 3) — unit by key shape (the same 8 PHYSICAL_METRICS keys), not a
+// per-metric table, since the shape is regular (one of: a %, a km distance,
+// a metre distance, top speed, or a plain per-90 count).
+export function formatPhysicalRaw(key, v) {
+  if (v == null) return null;
+  if (key.includes('%')) return `${v.toFixed(1)}%`;
+  if (key === 'Top_speed_kmh') return `${v.toFixed(1)} km/h`;
+  if (key.endsWith('km_p90')) return `${v.toFixed(2)} km`;
+  if (key.endsWith('m_p90')) return `${Math.round(v)} m`;
+  return v.toFixed(1);
+}
+
 export function physicalFor(physicalData, playerId, season) {
   if (!physicalData) return null;
   const bySeasons = physicalData.players && physicalData.players[String(playerId)];

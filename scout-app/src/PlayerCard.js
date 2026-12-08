@@ -37,7 +37,7 @@ import ScoutingCardModal from './ScoutingCardModal';
 import QuickCardModal from './QuickCard';
 import NextMoveSheetModal from './NextMoveSheet';
 import PlayerPagerModal from './PlayerPager';
-import { PHYSICAL_METRICS, physicalFor, physicalValue, physicalGrade, physicalArchetype, gradeWord, TOP5_LEAGUES, TOP9_EUROPE_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn, seasonBracket, buildLivePool, liveGradeAndArchetype, livePercentileRows, benchmarkLabel, THIN_BENCHMARK_POOL } from './physicalConfig';
+import { PHYSICAL_METRICS, physicalFor, physicalValue, physicalGrade, physicalArchetype, gradeWord, TOP5_LEAGUES, TOP9_EUROPE_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn, seasonBracket, buildLivePool, liveGradeAndArchetype, livePercentileRows, benchmarkLabel, THIN_BENCHMARK_POOL, formatPhysicalRaw } from './physicalConfig';
 import { radarColor } from './TeamReport';
 import { teamCrest, leagueLogo } from './cardAssets';
 // Same physical-card layout/labels/export Custom Scatter uses — one
@@ -1261,6 +1261,20 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   const physHasPer90Note=React.useMemo(()=>
     PHYSICAL_METRICS.some(m=>!NO_PER90_NOTE.has(m.key.replace(/_/g,' ').toLowerCase())&&physRecord?.[m.key+'_pct']!=null),
   [physRecord]);
+  // Wide export's compact metric list (Item 3): same metrics/order/pct as
+  // physComparison.rows, plus each one's raw value — raw is pool-independent
+  // (physicalValue's own comment: build_physical.py never computes a second
+  // raw figure per pool), so it always reads off physRecord directly even
+  // when the percentile column is a live recompute against another league.
+  const physMetricShortByKey=React.useMemo(()=>new Map(PHYSICAL_METRICS.map(m=>[m.key,m.short])),[]);
+  const physMetricRows=React.useMemo(()=>{
+    if(!physComparison||!physRecord) return [];
+    return physComparison.rows.map(([label,pct],i)=>{
+      const key=physComparison.keys[i];
+      const raw=physicalValue(physRecord,key,'raw');
+      return {label,short:physMetricShortByKey.get(key)||label,pct,rawText:formatPhysicalRaw(key,raw)};
+    });
+  },[physComparison,physRecord,physMetricShortByKey]);
   const physHeaderPhotoUrl=React.useMemo(()=>photoUrl(player.name,player.team),[player.name,player.team]);
   const physHeaderCrestUrl=React.useMemo(()=>teamCrest(player.team)||'',[player.team]);
   const physHeaderLeagueLogoUrl=React.useMemo(()=>leagueLogo(player.league)||'',[player.league]);
@@ -1291,10 +1305,10 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
         athleticGrade:displayGrade,archetypeName:displayArch,gradeCohortLabel,radarRows:physComparison.rows,
         cohortLine:physComparison.label,hasPer90Note:physHasPer90Note,benchmarks:physBenchmarks,
         headerPhotoUrl:physHeaderPhotoUrl,headerCrestUrl:physHeaderCrestUrl,headerLeagueLogoUrl:physHeaderLeagueLogoUrl,
-        size:physExportSize,top5ScatterColumns:physTop5ScatterColumns,
+        size:physExportSize,top5ScatterColumns:physTop5ScatterColumns,metricRows:physMetricRows,
       });
     }finally{ setPhysExportBusy(false); }
-  },[physRecord,physComparison,physBenchmarks,displayGrade,displayArch,gradeCohortLabel,physHasPer90Note,physHeaderPhotoUrl,physHeaderCrestUrl,physHeaderLeagueLogoUrl,physExportSize,physTop5ScatterColumns,player]);
+  },[physRecord,physComparison,physBenchmarks,displayGrade,displayArch,gradeCohortLabel,physHasPer90Note,physHeaderPhotoUrl,physHeaderCrestUrl,physHeaderLeagueLogoUrl,physExportSize,physTop5ScatterColumns,physMetricRows,player]);
   const strengths=sd.strengths||player.latestStrengths||[];
   const weaknesses=sd.weaknesses||player.latestWeaknesses||[];
   const styles=sd.styles||player.latestStyles||[];
