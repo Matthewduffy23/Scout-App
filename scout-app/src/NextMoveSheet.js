@@ -1441,6 +1441,85 @@ function ClubFitSpotlightSection({ box, clubsInfo, roleLabel, showMode, t }) {
   );
 }
 
+// ─── Projection (Phase B) ───────────────────────────────────────────────────
+// Default "what to improve" points for a target club: clubFitBreakdown's
+// already-exported per-metric gaps (player's own-league percentile vs that
+// specific club's own players at his position), most-negative first — the
+// biggest gaps vs what's "typical" for that club's squad. A deliberate
+// blanket simplification of "typical starter in the target league": the
+// target CLUB's own players stand in for "the league", reusing the exact
+// engine Club Fit Spotlight's own default bullets already read (one
+// implementation, not a second hand-rolled league-wide pool) rather than
+// building a separate league-position benchmark pool from scratch.
+function defaultProjectionImprovePoints(breakdownAll, roleKey, n = 3) {
+  return breakdownAll
+    .filter(d => d.clubRaw != null && d.diff < 0)
+    .sort((a, b) => a.diff - b.diff)
+    .slice(0, n)
+    .map(d => fitNoteSentence({ ...d, kind: 'down' }, roleKey));
+}
+const PROJ_BADGE_W = 168, PROJ_GAP = 14;
+function ProjectionClubBadge({ crestId, team, league, grade, isCurrent, t }) {
+  return (
+    <div style={{ width: PROJ_BADGE_W, flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
+      <Crest id={crestId} size={48} />
+      <div style={{ fontSize: FS_LIST, fontWeight: 700, color: t.text, marginTop: 8, lineHeight: 1.2, maxHeight: 36, overflow: 'hidden' }}>{team}</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 4, minWidth: 0 }}>
+        <Flag league={league} w={16} h={11} />
+        <span style={{ fontSize: FS_LABEL, color: t.textFaint, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{toBareLeague(league)}</span>
+      </div>
+      {isCurrent
+        ? <div style={{ fontSize: FS_LABEL, color: t.textFaint, fontWeight: 700, marginTop: 8, textTransform: 'uppercase', letterSpacing: '.04em' }}>Now</div>
+        : <div style={{ fontSize: 24, fontWeight: 800, color: grade ? GRADE_COLORS[grade] : t.textFaint, marginTop: 6 }}>{grade || '—'}</div>}
+    </div>
+  );
+}
+function ProjectionArrow({ timeframe, improvePoints, t }) {
+  return (
+    <div style={{ flex: 1, minWidth: 90, display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: 4 }}>
+      <div style={{ fontSize: FS_LABEL, fontWeight: 700, color: t.accent, marginBottom: 6, whiteSpace: 'nowrap' }}>{timeframe}</div>
+      <svg width="100%" height="10" viewBox="0 0 100 10" preserveAspectRatio="none" style={{ display: 'block', width: '100%' }}>
+        <line x1="0" y1="5" x2="92" y2="5" stroke={t.axisLine} strokeWidth="1.6" />
+        <path d="M 86 1 L 94 5 L 86 9" fill="none" stroke={t.axisLine} strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
+      </svg>
+      {improvePoints.length > 0 && (
+        <div style={{ marginTop: 8, width: '100%', boxSizing: 'border-box', padding: '0 4px' }}>
+          {improvePoints.map((pt, i) => (
+            <div key={i} style={{ fontSize: FS_LABEL - 1, color: t.textDim, lineHeight: 1.35, marginBottom: 3, textAlign: 'left' }}>
+              <span style={{ color: t.textFaint }}>— </span>{pt}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+// `picks`: [{ key, club:{team,league,finalFit}, crestId, timeframe, improvePoints, grade }],
+// one per chosen target club (2-3), already resolved by the modal (grade
+// override / edited timeframe / edited improve points merged in, same
+// convention as spotlightClubInfo).
+function ProjectionSection({ box, player, picks, t }) {
+  return (
+    <SectionFrame title="Projection" subtitle="Pathway to 2-3 target clubs, with what to improve and a timeframe for each step." style={box} t={t}>
+      {picks.length ? (
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'flex-start', gap: PROJ_GAP, overflow: 'hidden' }}>
+          <ProjectionClubBadge crestId={player.teamFotmobId} team={player.team} league={player.league} isCurrent t={t} />
+          {picks.map(info => (
+            <React.Fragment key={info.key}>
+              <ProjectionArrow timeframe={info.timeframe} improvePoints={info.improvePoints} t={t} />
+              <ProjectionClubBadge crestId={info.crestId} team={info.club.team} league={info.club.league} grade={info.grade} t={t} />
+            </React.Fragment>
+          ))}
+        </div>
+      ) : (
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: t.textFaint, fontSize: FS_LIST }}>
+          Pick 2-3 target clubs in the sidebar.
+        </div>
+      )}
+    </SectionFrame>
+  );
+}
+
 // ─── Header / Footer ────────────────────────────────────────────────────────
 const CANVAS_W = 1920, CANVAS_H = 1080, FOOTER_H = 40, PAD = 32, GAP = 20;
 const HEADER_H = { full: 176, slim: 56, none: 0 };
@@ -1575,6 +1654,7 @@ const SECTION_DEFS = [
   { key: 'physical', label: 'Physical Translation', blurb: 'Athletic Grade benchmarked in 3 target leagues', needsLeagues: true },
   { key: 'similar', label: 'Similar Players', blurb: 'Closest matches, by league scope' },
   { key: 'clubfit', label: 'Club Fit', blurb: 'Best-fitting clubs, by league scope' },
+  { key: 'projection', label: 'Projection', blurb: 'Pathway to 2-3 target clubs, with fit grades' },
 ];
 const MONTSERRAT_ID = 'nms-montserrat-embed';
 let _montserratPromise = null;
@@ -2127,6 +2207,63 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
   const setStyleTagHidden = (key, hidden) => mergeClubEdit(key, { styleTagHidden: hidden });
   const setGradeOverride = (key, grade) => mergeClubEdit(key, { gradeOverride: grade || null });
 
+  // ── Projection (Phase B) ──────────────────────────────────────────────────
+  // 2-3 target-club picks, same clubFitAll-lookup + breakdown convention as
+  // Spotlight above (one engine, not a second copy) — defaults to the
+  // player's top 2 overall fits once clubFitAll is ready.
+  const [projectionPicks, setProjectionPicks] = useState(null); // null until auto-filled
+  const [projectionEdits, setProjectionEdits] = useState({}); // key "team|league" -> { timeframe, improvePoints, gradeOverride }
+  useEffect(() => {
+    if (projectionPicks || !clubFitAll.length) return;
+    setProjectionPicks(clubFitAll.slice(0, 2).map(c => ({ team: c.team, league: c.league })));
+  }, [clubFitAll, projectionPicks]);
+  const setProjectionPick = (i, val) => setProjectionPicks(ps => { const next = [...(ps || [null, null, null])]; next[i] = val; return next.filter(Boolean); });
+  const addProjectionSlot = () => setProjectionPicks(ps => (ps && ps.length < 3) ? [...ps, null] : (ps || [null]));
+  const removeProjectionSlot = (i) => setProjectionPicks(ps => (ps || []).filter((_, j) => j !== i));
+
+  const projectionBase = useMemo(() => {
+    return (projectionPicks || []).filter(Boolean).map(pick => {
+      const club = clubFitAll.find(c => normTeamKey(c.team) === normTeamKey(pick.team) && c.league === pick.league) || { team: pick.team, league: pick.league, finalFit: null };
+      const key = `${club.team}|${club.league}`;
+      const breakdownAll = clubFitBreakdown(player, players, club.team, club.league);
+      return { key, club, breakdownAll };
+    });
+  }, [projectionPicks, clubFitAll, player, players]);
+  const projectionBaseByKey = useMemo(() => new Map(projectionBase.map(b => [b.key, b])), [projectionBase]);
+
+  const projectionClubInfo = useMemo(() => projectionBase.map(base => {
+    const edit = projectionEdits[base.key] || {};
+    const improvePoints = edit.improvePoints ?? defaultProjectionImprovePoints(base.breakdownAll, player.roleKey);
+    return {
+      key: base.key, club: base.club, crestId: crestMap.get(base.key),
+      timeframe: edit.timeframe ?? '12–18 months',
+      improvePoints,
+      grade: edit.gradeOverride || fitGrade(base.club.finalFit) || null,
+      gradeIsOverride: !!edit.gradeOverride,
+    };
+  }), [projectionBase, projectionEdits, player.roleKey, crestMap]);
+
+  const mergeProjectionEdit = (key, patch) => setProjectionEdits(prev => ({ ...prev, [key]: { ...prev[key], ...patch } }));
+  const setProjectionTimeframe = (key, tf) => mergeProjectionEdit(key, { timeframe: tf });
+  const setProjectionGrade = (key, g) => mergeProjectionEdit(key, { gradeOverride: g || null });
+  const setProjectionImprovePoint = (key, i, text) => {
+    const base = projectionBaseByKey.get(key);
+    const cur = (projectionEdits[key] || {}).improvePoints ?? defaultProjectionImprovePoints(base?.breakdownAll || [], player.roleKey);
+    const next = [...cur]; next[i] = text;
+    mergeProjectionEdit(key, { improvePoints: next });
+  };
+  const addProjectionImprovePoint = (key) => {
+    const base = projectionBaseByKey.get(key);
+    const cur = (projectionEdits[key] || {}).improvePoints ?? defaultProjectionImprovePoints(base?.breakdownAll || [], player.roleKey);
+    if (cur.length >= 3) return;
+    mergeProjectionEdit(key, { improvePoints: [...cur, ''] });
+  };
+  const removeProjectionImprovePoint = (key, i) => {
+    const base = projectionBaseByKey.get(key);
+    const cur = (projectionEdits[key] || {}).improvePoints ?? defaultProjectionImprovePoints(base?.breakdownAll || [], player.roleKey);
+    mergeProjectionEdit(key, { improvePoints: cur.filter((_, j) => j !== i) });
+  };
+
   const [footerText, setFooterText] = useState('');
   const [downloading, setDownloading] = useState(false);
 
@@ -2179,12 +2316,14 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
       case 'clubfit': return clubFitMode === 'spotlight'
         ? { box, clubsInfo: spotlightClubInfo, roleLabel: ROLE_GROUP_LABELS[player.roleKey] || player.roleKey, showMode: clubFitShowMode, t }
         : { box, clubFitAll, stepUpDotLeagues, sameLevelDotLeagues, perCol: clubFitPerCol, columns: clubFitColumns, myPicks: clubFitMyPicks, crestMap, showMode: clubFitShowMode, t };
+      case 'projection': return { box, player, picks: projectionClubInfo, t };
       default: return { box, t };
     }
   };
   const SECTION_COMPONENTS = {
     nextmove: NextMoveSection, skill: SkillTranslationSection, physical: PhysicalTranslationSection,
     similar: SimilarPlayersSection, clubfit: clubFitMode === 'spotlight' ? ClubFitSpotlightSection : ClubFitColumnsSection,
+    projection: ProjectionSection,
   };
 
   const cfgPanelBg = '#09111e', cfgBorder = '#1e2d45', cfgText = '#e2e8f4', cfgFaint = '#64748b';
@@ -2413,6 +2552,77 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
                     );
                   })}
                 </>
+              )}
+            </div>
+          )}
+
+          {selected.includes('projection') && (
+            <div style={{ marginBottom: 16, border: `1px solid ${cfgBorder}`, borderRadius: 8, padding: 10 }}>
+              <div style={sectionLabel}>Projection</div>
+              <div style={{ fontSize: 10.5, color: cfgFaint, marginBottom: 10, lineHeight: 1.4 }}>
+                Pick 2-3 target clubs — defaults to the player's top fits. "What to improve" is auto-suggested
+                from his biggest gaps vs a typical player at that club/position (blanket rule); edit freely.
+              </div>
+              {(projectionPicks || []).map((pick, i) => {
+                if (!pick) {
+                  return (
+                    <div key={i} style={{ marginBottom: 14 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <label style={qcLabelStyle}>Club {i + 1}</label>
+                        {(projectionPicks || []).length > 2 && (
+                          <button type="button" onClick={() => removeProjectionSlot(i)} style={{ padding: '2px 7px', background: 'none', border: `1px solid ${cfgBorder}`, borderRadius: 5, color: '#f87171', fontSize: 10, cursor: 'pointer' }}>Remove</button>
+                        )}
+                      </div>
+                      <ClubPickerInput players={players} value={null} onChange={v => setProjectionPick(i, v)} />
+                    </div>
+                  );
+                }
+                const base = projectionBase.find(b => normTeamKey(b.club.team) === normTeamKey(pick.team) && b.club.league === pick.league);
+                const info = base ? projectionClubInfo.find(c => c.key === base.key) : null;
+                if (!base || !info) return <div key={i} style={{ marginBottom: 14, fontSize: 10.5, color: cfgFaint, fontStyle: 'italic' }}>Loading…</div>;
+                return (
+                  <div key={base.key} style={{ marginBottom: 14, paddingBottom: 14, borderBottom: i < (projectionPicks.length - 1) ? `1px solid ${cfgBorder}` : 'none' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <label style={qcLabelStyle}>Club {i + 1}</label>
+                      {(projectionPicks || []).length > 2 && (
+                        <button type="button" onClick={() => removeProjectionSlot(i)} style={{ padding: '2px 7px', background: 'none', border: `1px solid ${cfgBorder}`, borderRadius: 5, color: '#f87171', fontSize: 10, cursor: 'pointer' }}>Remove</button>
+                      )}
+                    </div>
+                    <ClubPickerInput players={players} value={{ team: base.club.team, league: base.club.league }} onChange={v => setProjectionPick(i, v)} />
+
+                    <label style={{ ...qcLabelStyle, marginTop: 10, display: 'block' }}>Timeframe</label>
+                    <input style={qcInputStyle} value={info.timeframe} onChange={e => setProjectionTimeframe(base.key, e.target.value)} placeholder="12–18 months" />
+
+                    <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
+                      <span style={{ fontSize: 10.5, fontWeight: 700, color: cfgFaint, textTransform: 'uppercase', letterSpacing: '.04em' }}>
+                        Fit grade {!info.gradeIsOverride && info.grade ? <span style={{ color: cfgFaint, fontWeight: 500, textTransform: 'none' }}>(auto {info.grade})</span> : null}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 5, marginBottom: 10 }}>
+                      <button type="button" onClick={() => setProjectionGrade(base.key, null)} style={{ flex: 1.4, fontSize: 10.5, padding: '5px 0', borderRadius: 5, cursor: 'pointer',
+                        border: `1px solid ${!info.gradeIsOverride ? '#3b7de8' : cfgBorder}`, background: !info.gradeIsOverride ? '#0e2040' : 'none', color: !info.gradeIsOverride ? '#93c5fd' : cfgFaint, fontWeight: 700 }}>Auto</button>
+                      {['A', 'B', 'C', 'D', 'E'].map(g => (
+                        <button key={g} type="button" onClick={() => setProjectionGrade(base.key, g)} style={{ flex: 1, fontSize: 10.5, padding: '5px 0', borderRadius: 5, cursor: 'pointer',
+                          border: `1px solid ${info.gradeIsOverride && info.grade === g ? GRADE_COLORS[g] : cfgBorder}`, background: info.gradeIsOverride && info.grade === g ? `${GRADE_COLORS[g]}22` : 'none',
+                          color: info.gradeIsOverride && info.grade === g ? GRADE_COLORS[g] : cfgFaint, fontWeight: 700 }}>{g}</button>
+                      ))}
+                    </div>
+
+                    <label style={{ ...qcLabelStyle, display: 'block', marginBottom: 5 }}>What to improve ({info.improvePoints.length}/3)</label>
+                    {info.improvePoints.map((pt, pi) => (
+                      <div key={pi} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 5 }}>
+                        <input style={{ ...qcInputStyle, flex: 1 }} value={pt} onChange={e => setProjectionImprovePoint(base.key, pi, e.target.value)} />
+                        <button type="button" onClick={() => removeProjectionImprovePoint(base.key, pi)} style={{ padding: '4px 8px', background: 'none', border: `1px solid ${cfgBorder}`, borderRadius: 5, color: '#f87171', fontSize: 10.5, cursor: 'pointer' }}>✕</button>
+                      </div>
+                    ))}
+                    {info.improvePoints.length < 3 && (
+                      <button type="button" onClick={() => addProjectionImprovePoint(base.key)} style={{ padding: '4px 9px', background: 'none', border: `1px solid ${cfgBorder}`, borderRadius: 5, color: cfgFaint, fontSize: 10.5, cursor: 'pointer' }}>+ Add point</button>
+                    )}
+                  </div>
+                );
+              })}
+              {(projectionPicks || []).length < 3 && (
+                <button type="button" onClick={addProjectionSlot} style={{ width: '100%', padding: '6px 0', background: 'none', border: `1px dashed ${cfgBorder}`, borderRadius: 6, color: cfgFaint, fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>+ Add a 3rd club</button>
               )}
             </div>
           )}
