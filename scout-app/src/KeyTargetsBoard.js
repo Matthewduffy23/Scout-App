@@ -19,20 +19,24 @@ import { MONTSERRAT_EMBED_CSS, teamCrest, leagueFlag, leagueDisplayName } from '
 import { useIsMobile, deliverPng } from './utils';
 import { photoUrl } from './photoName';
 import { preloadImages, setSharedImageMap, UI, esc, playerKey, foldIncludes } from './TeamReport';
-import { FORMATIONS, faceImage, FACE_BG, SILHOUETTE } from './Pitch';
+import {
+  FORMATIONS, faceImage, FACE_BG, SILHOUETTE,
+  CANVA_W, CANVA_H, landscapePitchHtml, canvaSlotPx, canvaLegendBarHtml,
+} from './Pitch';
 import { THEMES, ClubPickerInput } from './NextMoveSheet';
 import { loadBoards, upsertBoard, deleteBoard } from './boardStorage';
 
-const W = 1920, H = 1080;
+const W = CANVA_W, H = CANVA_H;
 const FORMATION_NAMES = Object.keys(FORMATIONS);
 const LEVELS = ['A', 'B', 'C'];
 // Same three colours as the Streamlit app's NEW SIGNING red/orange/yellow
 // picker, in the same priority order (A = most urgent = red).
 const LEVEL_COLOR = { A: '#ef4444', B: '#f97316', C: '#eab308' };
+const LEVEL_WORD = { A: 'Top priority', B: 'Priority', C: 'Depth watch' };
 const TEMPLATE_NEED = 'Depth / competition for the starting shirt';
 
 function emptyBoard(formation) {
-  return { id: null, name: 'Untitled board', formation, theme: 'dark', club: null, needs: {}, targets: {} };
+  return { id: null, name: 'Untitled board', formation, theme: 'dark', club: null, needs: {}, targets: {}, hideEmpty: false };
 }
 function templateBoard(formation) {
   const b = emptyBoard(formation);
@@ -61,7 +65,12 @@ function TargetSlotEditor({ slot, board, setBoard, players }) {
     setBoard(b => ({ ...b, targets: { ...b.targets, [slot.id]: [...(b.targets[slot.id] || []), t] } }));
     setOpen(false); setQ('');
   };
-  const addPlayer = (p) => addTarget({ id: `${playerKey(p)}:${Date.now()}`, kind: 'player', key: playerKey(p), name: p.name, team: p.team, league: p.league, level: 'A' });
+  const addPlayer = (p) => addTarget({
+    id: `${playerKey(p)}:${Date.now()}`, kind: 'player', key: playerKey(p), name: p.name, team: p.team, league: p.league,
+    age: (typeof p.age === 'number' ? p.age : null),
+    score: (typeof p.careerScore === 'number' ? p.careerScore : null),
+    level: 'A',
+  });
   const addTyped = () => { const name = q.trim(); if (!name) return; addTarget({ id: `typed:${Date.now()}`, kind: 'text', name, level: 'A' }); };
   const removeTarget = (id) => setBoard(b => ({ ...b, targets: { ...b.targets, [slot.id]: (b.targets[slot.id] || []).filter(x => x.id !== id) } }));
   const setLevel = (id, level) => setBoard(b => ({ ...b, targets: { ...b.targets, [slot.id]: (b.targets[slot.id] || []).map(x => x.id === id ? { ...x, level } : x) } }));
@@ -118,60 +127,83 @@ function TargetSlotEditor({ slot, board, setBoard, players }) {
 }
 
 // ─── PNG export template ────────────────────────────────────────────────────
-const PITCH_X0 = 70, PITCH_Y0 = 150, PITCH_W = 1780, PITCH_H = 830;
-const TARGETS_SHOWN = 4; // the editor can hold more; the exported pitch keeps 4 per slot legible
+// Reuses the same landscape pitch + legend-bar styling as Squad Depth/Best XI
+// (Pitch.js's landscapePitchHtml/canvaSlotPx/canvaLegendBarHtml — "Level
+// legend styled like the Squad Depth legend" means literally the same code,
+// not a lookalike), so all three pitch-shaped exports in the app share one
+// look. Each slot is a real bordered card (not just floating text) sized to
+// comfortably hold a title, the team-need line and a couple of target rows —
+// TARGETS_SHOWN is capped at 2 (down from the editor's unlimited list) and
+// the card kept short specifically so a back four (whose slots sit close
+// together on this pitch, unlike a flat-four's wide forward line) never
+// overlaps its neighbours: CARD_H=150 clears the tightest real gap between
+// adjacent FORMATIONS slots (a full-back and its nearest centre-back, ~180px
+// apart here) with margin to spare, which the card width doesn't need to —
+// axis-aligned boxes only collide when BOTH axes overlap, and that pair's
+// vertical gap alone is already enough to clear them.
+const TARGETS_SHOWN = 2;
+const CARD_W = 240, CARD_H = 150;
 
 function boardNodeHtml(slot, board, th) {
-  const cx = PITCH_X0 + (Math.max(6, Math.min(94, slot.x)) / 100) * PITCH_W;
-  const cy = PITCH_Y0 + (Math.max(4, Math.min(96, slot.y)) / 100) * PITCH_H;
-  const SLOT_W = 230;
-  const left = Math.max(4, Math.min(W - SLOT_W - 4, cx - SLOT_W / 2));
-  const top = Math.max(2, Math.min(H - 260, cy - 90));
+  const { x, y } = canvaSlotPx(slot.x, slot.y, slot.id);
+  const left = Math.max(4, Math.min(W - CARD_W - 4, x - CARD_W / 2));
+  const top = Math.max(60, Math.min(H - CARD_H - 20, y - CARD_H / 2));
   const need = board.needs[slot.id] || '';
   const targets = (board.targets[slot.id] || []).slice(0, TARGETS_SHOWN);
+  const isEmpty = !need && !targets.length;
+  const cardOpacity = isEmpty && !board.hideEmpty ? 0.45 : 1;
+  const borderStyle = isEmpty ? `1px dashed ${th.headerBorder}` : `1px solid ${th.headerBorder}`;
 
   const rows = targets.map(t => {
     const color = LEVEL_COLOR[t.level] || LEVEL_COLOR.A;
     const img = t.kind === 'player' ? faceImage({ name: t.name, team: t.team }) : '';
-    const face = `<div style="width:26px;height:26px;border-radius:50%;flex-shrink:0;background-color:${FACE_BG};
+    const face = `<div style="width:24px;height:24px;border-radius:50%;flex-shrink:0;background-color:${FACE_BG};
                    background-image:url('${img || SILHOUETTE}');background-size:cover;background-position:center top;
                    border:1.5px solid ${color};"></div>`;
+    const sub = [t.team, t.age != null ? `${t.age}y` : null, t.score != null ? `score ${Math.round(t.score)}` : null]
+      .filter(Boolean).join(' · ');
     return `<div style="display:flex;align-items:center;gap:7px;margin-top:5px;">
         ${face}
-        <span style="flex:1;min-width:0;font-size:12px;font-weight:700;color:${t.kind === 'text' ? th.textFaint : th.text};
-                     font-style:${t.kind === 'text' ? 'italic' : 'normal'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.name)}</span>
-        <span style="width:16px;height:16px;border-radius:4px;flex-shrink:0;font-size:9.5px;font-weight:800;line-height:16px;
-                     text-align:center;color:${color};border:1px solid ${color};">${esc(t.level || 'A')}</span>
+        <div style="flex:1;min-width:0;">
+          <div style="display:flex;align-items:center;gap:5px;">
+            <span style="font-size:12px;font-weight:700;color:${t.kind === 'text' ? th.textFaint : th.text};
+                         font-style:${t.kind === 'text' ? 'italic' : 'normal'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.name)}</span>
+            <span style="flex-shrink:0;padding:0 4px;height:13px;border-radius:4px;font-size:8.5px;font-weight:800;line-height:13px;
+                         text-align:center;color:${color};border:1px solid ${color};">${esc(t.level || 'A')}</span>
+          </div>
+          ${sub ? `<div style="font-size:9.5px;color:${th.textFaint};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(sub)}</div>` : ''}
+        </div>
       </div>`;
   }).join('');
 
-  return `<div style="position:absolute;left:${left}px;top:${top}px;width:${SLOT_W}px;">
-    <div style="font-size:12.5px;font-weight:800;color:${th.textDim};text-align:center;">${esc(slot.label)}</div>
-    ${need ? `<div style="font-size:10px;color:${th.textFaint};text-align:center;margin:3px 0 6px;line-height:1.3;
-                          max-height:26px;overflow:hidden;">${esc(need)}</div>` : '<div style="height:9px;"></div>'}
-    ${rows || `<div style="font-size:10.5px;color:${th.textFaint};text-align:center;opacity:0.6;">No targets</div>`}
+  return `<div style="position:absolute;left:${left}px;top:${top}px;width:${CARD_W}px;height:${CARD_H}px;z-index:10;
+              box-sizing:border-box;padding:10px 12px;border-radius:10px;overflow:hidden;opacity:${cardOpacity};
+              background:${th.mode === 'dark' ? 'rgba(13,18,32,0.82)' : 'rgba(255,255,255,0.86)'};
+              border:${borderStyle};">
+    <div style="font-size:13px;font-weight:800;color:${th.text};letter-spacing:.04em;">${esc(slot.label)}</div>
+    ${need ? `<div style="font-size:10px;color:${th.textFaint};font-style:italic;margin-top:2px;line-height:1.3;
+                          white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(need)}</div>` : ''}
+    ${rows || `<div style="font-size:10.5px;color:${th.textFaint};opacity:0.7;margin-top:8px;">No targets yet</div>`}
   </div>`;
-}
-
-function legendHtml(th) {
-  const items = LEVELS.map(l =>
-    `<span style="display:inline-flex;align-items:center;margin-right:22px;">
-       <span style="width:14px;height:14px;border-radius:4px;border:1px solid ${LEVEL_COLOR[l]};color:${LEVEL_COLOR[l]};
-                    font-size:9px;font-weight:800;line-height:14px;text-align:center;margin-right:6px;display:inline-block;">${l}</span>
-       <span style="font-size:12px;color:${th.textDim};">${l === 'A' ? 'Top priority' : l === 'B' ? 'Priority' : 'Depth watch'}</span>
-     </span>`).join('');
-  return `<div style="position:absolute;left:70px;bottom:18px;white-space:nowrap;">${items}</div>`;
 }
 
 export function buildBoardElement(board, opts = {}) {
   const { images = {} } = opts;
   setSharedImageMap(images);
   const th = THEMES[board.theme] || THEMES.dark;
-  const lineColor = board.theme === 'light' ? 'rgba(20,35,20,0.22)' : 'rgba(255,255,255,0.10)';
   const slots = FORMATIONS[board.formation] || FORMATIONS['4-2-3-1'];
   const crest = board.club ? teamCrest(board.club.team) : null;
   const flag = board.club ? leagueFlag(board.club.league) : null;
-  const nodes = slots.map(slot => boardNodeHtml(slot, board, th)).join('');
+  const visibleSlots = board.hideEmpty
+    ? slots.filter(slot => (board.needs[slot.id] || '') || (board.targets[slot.id] || []).length)
+    : slots;
+  const nodes = visibleSlots.map(slot => boardNodeHtml(slot, board, th)).join('');
+
+  const titleHtml = `${crest ? `<img src="${crest}" style="width:26px;height:26px;object-fit:contain;
+                  vertical-align:-7px;margin-right:8px;" />` : ''}<b>${esc(board.name || 'Key Targets')}</b>`
+    + (board.club ? ` &nbsp;·&nbsp; ${flag ? `<img src="${flag}" style="width:14px;height:10px;object-fit:cover;
+                  vertical-align:1px;margin-right:4px;border-radius:2px;" />` : ''}${esc(board.club.team)}` : '');
+  const legendWords = LEVELS.map(l => ({ color: LEVEL_COLOR[l], label: `${l} = ${LEVEL_WORD[l]}` }));
 
   const container = document.createElement('div');
   container.style.position = 'fixed';
@@ -179,33 +211,11 @@ export function buildBoardElement(board, opts = {}) {
   container.style.top = '0';
   container.innerHTML = `
     <div id="ktb-root" style="width:${W}px;height:${H}px;position:relative;overflow:hidden;
-                background:${th.bg};font-family:'Montserrat',sans-serif;">
+                background:${th.bg};font-family:'Montserrat',sans-serif;color:#fff;">
       <style>${MONTSERRAT_EMBED_CSS}</style>
-      <div style="position:absolute;left:0;top:0;width:100%;height:120px;background:${th.headerBg};
-                  border-bottom:1px solid ${th.headerBorder};display:flex;align-items:center;padding:0 48px;box-sizing:border-box;">
-        ${crest ? `<img src="${crest}" style="width:72px;height:72px;object-fit:contain;margin-right:22px;" />` : ''}
-        <div>
-          <div style="font-size:30px;font-weight:800;color:${th.text};line-height:1.1;">${esc(board.name || 'Key Targets')}</div>
-          <div style="font-size:14px;color:${th.textDim};margin-top:4px;display:flex;align-items:center;">
-            ${board.club ? `${flag ? `<img src="${flag}" style="width:16px;height:11px;object-fit:cover;margin-right:6px;border-radius:2px;" />` : ''}
-              ${esc(board.club.team)} &nbsp;·&nbsp; ${esc(leagueDisplayName ? leagueDisplayName(board.club.league) : board.club.league)}`
-              : 'Key Targets Board'}
-          </div>
-        </div>
-        <div style="margin-left:auto;text-align:right;">
-          <div style="font-size:20px;font-weight:800;color:${th.accent};letter-spacing:0.04em;">KEY TARGETS</div>
-          <div style="font-size:13px;color:${th.textFaint};margin-top:2px;">${esc(board.formation)}</div>
-        </div>
-      </div>
-      <div style="position:absolute;left:30px;top:138px;right:30px;bottom:54px;border-radius:12px;overflow:hidden;
-                  background:linear-gradient(180deg,rgba(34,197,94,0.06),rgba(34,197,94,0.02));border:1px solid ${lineColor};">
-        <div style="position:absolute;left:0;top:50%;width:100%;height:1px;background:${lineColor};"></div>
-        <div style="position:absolute;left:50%;top:50%;width:170px;height:170px;margin:-85px 0 0 -85px;border:1px solid ${lineColor};border-radius:50%;"></div>
-        <div style="position:absolute;left:50%;top:0;width:380px;height:118px;margin-left:-190px;border:1px solid ${lineColor};border-top:none;"></div>
-        <div style="position:absolute;left:50%;bottom:0;width:380px;height:118px;margin-left:-190px;border:1px solid ${lineColor};border-bottom:none;"></div>
-        ${nodes}
-      </div>
-      ${legendHtml(th)}
+      ${landscapePitchHtml()}
+      ${canvaLegendBarHtml({ left: titleHtml, words: legendWords, right: esc(board.formation) })}
+      ${nodes}
     </div>`;
   document.body.appendChild(container);
   return container;
@@ -311,6 +321,14 @@ export default function KeyTargetsBoard({ players, onBack }) {
                          color: board.theme === t ? '#93c5fd' : '#8b98ad', textTransform: 'capitalize' }}>{t}</button>
             ))}
           </div>
+        </div>
+
+        <div style={{ ...UI.block, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <input type="checkbox" id="ktb-hide-empty" checked={!!board.hideEmpty}
+            onChange={e => setBoard(b => ({ ...b, hideEmpty: e.target.checked }))} />
+          <label htmlFor="ktb-hide-empty" style={{ fontSize: 11, color: '#8b98ad', cursor: 'pointer' }}>
+            Hide positions with no need/targets on the exported board (otherwise shown dimmed)
+          </label>
         </div>
 
         <div style={UI.block}>
