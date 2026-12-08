@@ -25,12 +25,13 @@ import {
   preloadImages, setSharedImageMap, XiSlotEditor, UI, esc, contractLeft,
 } from './TeamReport';
 import {
-  FORMATIONS, buildXI, faceImage, FACE_BG, SILHOUETTE, gradeColor, bestRole,
+  FORMATIONS, buildXI, faceImage, FACE_BG, SILHOUETTE, gradeColor, bestRole, allToks,
   depthPlayerColor, DEPTH_COLOR_LEGEND, slotRoleScore,
+  CANVA_W, CANVA_H, CPX, CPY, CPW, landscapePitchHtml, canvaSlotPx, canvaBadgeHtml, canvaLegendBarHtml,
 } from './Pitch';
 import { THEMES } from './NextMoveSheet';
 
-const W = 1920, H = 1080;
+const W = CANVA_W, H = CANVA_H;
 const FORMATION_NAMES = Object.keys(FORMATIONS);
 
 function squadFor(players, team) {
@@ -50,19 +51,55 @@ function imageUrlsFor(team, shown) {
 }
 
 // ─── PNG export template ────────────────────────────────────────────────────
-const PITCH_X0 = 70, PITCH_Y0 = 150, PITCH_W = 1780, PITCH_H = 830;
+// Landscape pitch (GK left → ST right), ported 1:1 from the Streamlit depth-
+// chart app's "Canva" 1920×1080 mode (Pitch.js's landscapePitchHtml/
+// canvaSlotPx/canvaBadgeHtml/canvaLegendBarHtml) — same pitch SVG, same slot-
+// label badge, same top legend strip. Depth mode matches that app exactly:
+// no photos, just the badge and name rows coloured by contract status. Best
+// XI is this app's own addition (the Streamlit app has no photo mode to port
+// from) — it reuses the identical corrected pitch/slot math so its formation
+// coordinates, proportions and edge-clamping are the same ones proven here,
+// which is also what fixes the old vertical layout's GK-clipping/overlap bugs.
 
-function nodeHtml(slot, starter, depth, mode, season, th, photoOverrides, depthShown) {
-  const cx = PITCH_X0 + (Math.max(6, Math.min(94, slot.x)) / 100) * PITCH_W;
-  const cy = PITCH_Y0 + (Math.max(4, Math.min(96, slot.y)) / 100) * PITCH_H;
-  const isXI = mode === 'bestxi';
-  const FACE = isXI ? 132 : 92;
-  const SLOT_W = isXI ? 230 : 212;
-  const left = Math.max(4, Math.min(W - SLOT_W - 4, cx - SLOT_W / 2));
-  const top = Math.max(2, Math.min(H - FACE - 120, cy - FACE / 2 - 28));
+// Depth mode: text-only node, 1:1 with the Streamlit app's player row
+// (name + contract suffix, bold/larger for the starter, dimmer for depth).
+// Streamlit's own depthShown is small in practice; this app's slider goes up
+// to 6, so rows past the starter are sized down a touch from the literal
+// 29px/20px the Streamlit app uses, to keep a full slot legible — a
+// deliberate, documented departure, not a silent guess.
+function depthNodeHtml(slot, starter, depth, season, depthShown) {
+  const { x, y, transform, align } = canvaSlotPx(slot.x, slot.y, slot.id);
+  const list = [starter, ...(depth || [])].filter(Boolean).slice(0, 1 + depthShown);
+  let rows = '';
+  list.forEach((p, i) => {
+    const col = depthPlayerColor(p, season);
+    const yr = contractLeft(p, season);
+    const multi = allToks(p.position || '').length >= 4 ? ' *' : '';
+    const suffix = p.onLoan ? ` L${multi}` : `${yr}${multi}`;
+    const fw = i === 0 ? '700' : '400';
+    const fsz = i === 0 ? '29px' : '20px';
+    const mt = i === 0 ? '' : 'margin-top:5px;';
+    const typed = p._typed ? 'font-style:italic;opacity:.82;' : '';
+    rows += `<div style="color:${col};font-size:${fsz};line-height:1.4;font-weight:${fw};${mt}${typed}
+                white-space:nowrap;text-shadow:0 0 6px rgba(0,0,0,1);">${esc(p.name)}${suffix}</div>`;
+  });
+  if (!rows) rows = `<div style="color:#4b5563;font-size:21px;">&#8212;</div>`;
+  return `<div style="position:absolute;left:${x}px;top:${y}px;transform:${transform};
+              text-align:${align};z-index:10;">${canvaBadgeHtml(slot.label)}<div>${rows}</div></div>`;
+}
+
+// Best XI: keeps photos, same pitch/slot math as depth mode but a fixed,
+// always-centred card (a photo can't grow left/right the way a text row
+// can) clamped inside the canvas so nothing clips at the edges. Shows which
+// score it is ("Role score") rather than a bare number.
+function bestXiNodeHtml(slot, starter, season, th, photoOverrides) {
+  const { x, y } = canvaSlotPx(slot.x, slot.y, slot.id);
+  const FACE = 120, CARD_W = 220;
+  const left = Math.max(4, Math.min(W - CARD_W - 4, x - CARD_W / 2));
+  const top = Math.max(60, Math.min(H - FACE - 110, y - FACE / 2 - 26));
 
   const img = starter ? faceImage(starter, photoOverrides) : '';
-  const sc = !starter ? null : isXI ? slotRoleScore(starter, slot.label) : (typeof starter.careerScore === 'number' ? starter.careerScore : null);
+  const sc = starter ? slotRoleScore(starter, slot.label) : null;
   const nameColor = starter ? depthPlayerColor(starter, season) : th.textFaint;
   const ringColor = (!starter || nameColor === '#ffffff') ? 'rgba(190,203,224,0.30)' : nameColor;
 
@@ -76,50 +113,21 @@ function nodeHtml(slot, starter, depth, mode, season, th, photoOverrides, depthS
                    display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#5b6578;">${slot.label}</div>`;
 
   const scoreHtml = (sc == null) ? '' : `
-    <div style="position:absolute;left:50%;margin-left:${FACE / 2 + 8}px;top:${FACE / 2 - (isXI ? 16 : 13)}px;
-                font-size:${isXI ? 28 : 22}px;font-weight:800;color:${gradeColor(sc)};">${Math.round(sc)}</div>`;
+    <div style="position:absolute;left:50%;margin-left:${FACE / 2 + 8}px;top:${FACE / 2 - 22}px;text-align:left;">
+      <div style="font-size:28px;font-weight:800;color:${gradeColor(sc)};line-height:1;">${Math.round(sc)}</div>
+      <div style="font-size:9.5px;font-weight:700;letter-spacing:.08em;color:${th.textFaint};
+                  text-transform:uppercase;margin-top:2px;">Role score</div>
+    </div>`;
 
-  const nameHtml = `
-    <div style="font-size:${isXI ? 18 : 15}px;font-weight:800;color:${nameColor};margin-top:9px;
-                text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-      ${starter ? esc(starter.name) : '—'}</div>`;
+  const nameHtml = `<div style="font-size:18px;font-weight:800;color:${nameColor};margin-top:9px;
+      text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${starter ? esc(starter.name) : '—'}</div>`;
+  const subHtml = starter
+    ? `<div style="font-size:11.5px;color:${th.textFaint};text-align:center;margin-top:1px;">${esc(bestRole(starter) || slot.label)}</div>` : '';
 
-  const subHtml = !starter ? '' : isXI
-    ? `<div style="font-size:11.5px;color:${th.textFaint};text-align:center;margin-top:1px;">${esc(bestRole(starter) || slot.label)}</div>`
-    : `<div style="font-size:10.5px;color:${th.textFaint};text-align:center;margin-top:1px;">${esc(contractLeft(starter, season) || '')}</div>`;
-
-  const depthHtml = isXI ? '' : (depth || []).slice(0, depthShown).map(d => {
-    const c = depthPlayerColor(d, season);
-    const typed = d._typed ? 'font-style:italic;opacity:0.82;' : '';
-    return `<div style="font-size:12.5px;color:${c};line-height:1.55;white-space:nowrap;overflow:hidden;
-                        text-overflow:ellipsis;${typed}">${esc(d.name)}</div>`;
-  }).join('');
-
-  return `<div style="position:absolute;left:${left}px;top:${top}px;width:${SLOT_W}px;">
+  return `<div style="position:absolute;left:${left}px;top:${top}px;width:${CARD_W}px;z-index:10;">
     <div style="position:relative;height:${FACE}px;">${face}${scoreHtml}</div>
     ${nameHtml}${subHtml}
-    <div style="margin-top:5px;text-align:center;">${depthHtml}</div>
   </div>`;
-}
-
-function pitchMarkingsHtml(lineColor) {
-  return `
-    <div style="position:absolute;left:0;top:50%;width:100%;height:1px;background:${lineColor};"></div>
-    <div style="position:absolute;left:50%;top:50%;width:170px;height:170px;margin:-85px 0 0 -85px;
-                border:1px solid ${lineColor};border-radius:50%;"></div>
-    <div style="position:absolute;left:50%;top:0;width:380px;height:118px;margin-left:-190px;
-                border:1px solid ${lineColor};border-top:none;"></div>
-    <div style="position:absolute;left:50%;bottom:0;width:380px;height:118px;margin-left:-190px;
-                border:1px solid ${lineColor};border-bottom:none;"></div>`;
-}
-
-function legendHtml(th) {
-  const items = DEPTH_COLOR_LEGEND.map(l =>
-    `<span style="display:inline-flex;align-items:center;margin-right:22px;">
-       <span style="width:9px;height:9px;border-radius:50%;background:${l.color};margin-right:6px;display:inline-block;"></span>
-       <span style="font-size:12px;color:${th.textDim};">${esc(l.label)}</span>
-     </span>`).join('');
-  return `<div style="position:absolute;left:70px;bottom:18px;white-space:nowrap;">${items}</div>`;
 }
 
 export function buildSquadDepthElement(team, opts = {}) {
@@ -132,11 +140,16 @@ export function buildSquadDepthElement(team, opts = {}) {
   const depthCount = mode === 'bestxi' ? 0 : Math.max(depthShown, 8);
   const xi = buildXI(formation, squad, depthCount, season, null, xiOverridePool, xiSlotLists);
   const th = THEMES[theme] || THEMES.dark;
-  const lineColor = theme === 'light' ? 'rgba(20,35,20,0.22)' : 'rgba(255,255,255,0.10)';
 
-  const crest = teamCrest(team.team);
-  const flag = leagueFlag(team.league);
-  const nodes = xi.map(({ slot, starter, depth }) => nodeHtml(slot, starter, depth, mode, season, th, photoOverrides, depthShown)).join('');
+  const nodes = mode === 'bestxi'
+    ? xi.map(({ slot, starter }) => bestXiNodeHtml(slot, starter, season, th, photoOverrides)).join('')
+    : xi.map(({ slot, starter, depth }) => depthNodeHtml(slot, starter, depth, season, depthShown)).join('');
+
+  const legendWords = mode === 'bestxi' ? [] : DEPTH_COLOR_LEGEND;
+  const leftText = mode === 'bestxi'
+    ? `${esc(team.team)} · Best XI &nbsp;·&nbsp; role score by slot`
+    : `Name + contract years &nbsp;·&nbsp; * = 4+ positions`;
+  const rightText = `${esc(leagueDisplayName ? leagueDisplayName(team.league) : team.league)} · ${esc(formation)}`;
 
   const container = document.createElement('div');
   container.style.position = 'fixed';
@@ -144,33 +157,11 @@ export function buildSquadDepthElement(team, opts = {}) {
   container.style.top = '0';
   container.innerHTML = `
     <div id="sd-root" style="width:${W}px;height:${H}px;position:relative;overflow:hidden;
-                background:${th.bg};font-family:'Montserrat',sans-serif;">
+                background:${th.bg};font-family:'Montserrat',sans-serif;color:#fff;">
       <style>${MONTSERRAT_EMBED_CSS}</style>
-      <div style="position:absolute;left:0;top:0;width:100%;height:120px;
-                  background:${th.headerBg};border-bottom:1px solid ${th.headerBorder};
-                  display:flex;align-items:center;padding:0 48px;box-sizing:border-box;">
-        ${crest ? `<img src="${crest}" style="width:72px;height:72px;object-fit:contain;margin-right:22px;" />` : ''}
-        <div>
-          <div style="font-size:34px;font-weight:800;color:${th.text};line-height:1.1;">${esc(team.team)}</div>
-          <div style="font-size:15px;color:${th.textDim};margin-top:4px;display:flex;align-items:center;">
-            ${flag ? `<img src="${flag}" style="width:16px;height:11px;object-fit:cover;margin-right:6px;border-radius:2px;" />` : ''}
-            ${esc(leagueDisplayName ? leagueDisplayName(team.league) : team.league)} &nbsp;·&nbsp; ${esc(team.season || '')}
-          </div>
-        </div>
-        <div style="margin-left:auto;text-align:right;">
-          <div style="font-size:20px;font-weight:800;color:${th.accent};letter-spacing:0.04em;">
-            ${mode === 'bestxi' ? 'BEST XI' : 'SQUAD DEPTH'}</div>
-          <div style="font-size:13px;color:${th.textFaint};margin-top:2px;">${esc(formation)}</div>
-        </div>
-      </div>
-      <div style="position:absolute;left:30px;top:138px;right:30px;bottom:${mode === 'bestxi' ? 20 : 54}px;
-                  border-radius:12px;overflow:hidden;
-                  background:linear-gradient(180deg,rgba(34,197,94,0.06),rgba(34,197,94,0.02));
-                  border:1px solid ${lineColor};">
-        ${pitchMarkingsHtml(lineColor)}
-        ${nodes}
-      </div>
-      ${mode === 'bestxi' ? '' : legendHtml(th)}
+      ${landscapePitchHtml()}
+      ${canvaLegendBarHtml({ left: leftText, words: legendWords, right: rightText })}
+      ${nodes}
     </div>`;
   document.body.appendChild(container);
   return container;

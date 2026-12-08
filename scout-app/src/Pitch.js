@@ -41,12 +41,86 @@ export function depthPlayerColor(p, season) {
   return '#ffffff';
 }
 export const DEPTH_COLOR_LEGEND = [
+  { color: '#ffffff', label: 'Under contract' },
   { color: '#ef4444', label: 'Out of contract' },
   { color: '#f59e0b', label: 'Final year' },
   { color: '#22c55e', label: 'On loan' },
   { color: '#9ca3af', label: 'Youth (≤20)' },
   { color: '#60a5fa', label: 'ESC eligible' },
 ];
+
+// ─── Landscape pitch (1:1 port of the Streamlit depth-chart app's "Canva"
+// 1920×1080 mode — app.py's CANVA_W/H, CPX/CPY/CPW/CPH, canva_landscape_svg()
+// and canva_slot_px()). GK sits on the LEFT, ST on the RIGHT: this app's own
+// FORMATIONS table already uses the identical slot.x/slot.y convention
+// (small y = attack/ST, large y = defence/GK; small x = left wing, large x =
+// right wing) that the Streamlit app calls "portrait %", so the transform
+// below is reused verbatim rather than re-derived.
+export const CANVA_W = 1920, CANVA_H = 1080;
+export const CPX = 40, CPY = 78, CPW = 1840, CPH = 924;
+const CP_PAW = Math.round(CPW * 0.11), CP_PAH = Math.round(CPH * 0.40);
+const CP_GAW = Math.round(CPW * 0.035), CP_GAH = Math.round(CPH * 0.22);
+const CP_CR = Math.round(Math.min(CPW, CPH) * 0.08);
+
+export function landscapePitchHtml() {
+  const ox = CPX, oy = CPY, pw = CPW, ph = CPH;
+  const paY = oy + Math.round((ph - CP_PAH) / 2), gaY = oy + Math.round((ph - CP_GAH) / 2);
+  const cx = ox + Math.round(pw / 2), cy = oy + Math.round(ph / 2);
+  return `<svg style="position:absolute;left:0;top:0;width:${CANVA_W}px;height:${CANVA_H}px;
+              pointer-events:none;z-index:1;" viewBox="0 0 ${CANVA_W} ${CANVA_H}">
+    <rect x="${ox}" y="${oy}" width="${pw}" height="${ph}" fill="#0d1820" opacity=".6"/>
+    <rect x="${ox}" y="${oy}" width="${pw}" height="${ph}" fill="none" stroke="#374151" stroke-width="2"/>
+    <line x1="${cx}" y1="${oy}" x2="${cx}" y2="${oy + ph}" stroke="#374151" stroke-width="1.5"/>
+    <circle cx="${cx}" cy="${cy}" r="${CP_CR}" fill="none" stroke="#374151" stroke-width="1.5"/>
+    <circle cx="${cx}" cy="${cy}" r="5" fill="#374151"/>
+    <rect x="${ox}" y="${paY}" width="${CP_PAW}" height="${CP_PAH}" fill="none" stroke="#374151" stroke-width="1.5"/>
+    <rect x="${ox}" y="${gaY}" width="${CP_GAW}" height="${CP_GAH}" fill="none" stroke="#374151" stroke-width="1"/>
+    <circle cx="${ox + Math.round(CPW * 0.08)}" cy="${cy}" r="4" fill="#374151"/>
+    <rect x="${ox + pw - CP_PAW}" y="${paY}" width="${CP_PAW}" height="${CP_PAH}" fill="none" stroke="#374151" stroke-width="1.5"/>
+    <rect x="${ox + pw - CP_GAW}" y="${gaY}" width="${CP_GAW}" height="${CP_GAH}" fill="none" stroke="#374151" stroke-width="1"/>
+    <circle cx="${ox + pw - Math.round(CPW * 0.08)}" cy="${cy}" r="4" fill="#374151"/>
+  </svg>`;
+}
+
+export function canvaSlotPx(slotX, slotY, slotId) {
+  const Y_MIN = 7.0, Y_MAX = 87.0, INNER_PAD_X = 20, INNER_PAD_Y = 12;
+  let adjustedX = slotX;
+  if (slotId === 'LWB' || slotId === 'RWB') adjustedX = slotX < 50 ? 1 : 99;
+  const lxPct = 1.0 - (slotY - Y_MIN) / (Y_MAX - Y_MIN);
+  const lx = CPX + INNER_PAD_X + lxPct * (CPW - 2 * INNER_PAD_X);
+  const lyPct = adjustedX / 100.0;
+  const ly = CPY + INNER_PAD_Y + lyPct * (CPH - 2 * INNER_PAD_Y);
+  let transform, align;
+  if (lxPct < 0.12) { transform = 'translate(0,-50%)'; align = 'left'; }
+  else if (lxPct > 0.88) { transform = 'translate(-100%,-50%)'; align = 'right'; }
+  else { transform = 'translate(-50%,-50%)'; align = 'center'; }
+  if (lyPct < 0.12) transform = transform.replace('-50%)', '0)');
+  else if (lyPct > 0.88) transform = transform.replace('-50%)', '-100%)');
+  return { x: Math.round(lx), y: Math.round(ly), transform, align };
+}
+
+// Slot-label badge — a 1:1 port of the Streamlit "Canva" badge (light grey
+// pill, dark text) that sits directly above each node's name block.
+export function canvaBadgeHtml(label, fontSize = '20px') {
+  return `<div style="display:inline-block;padding:3px 12px;border-radius:8px;background:#b8bfc9;
+              color:#1f2937;font-size:${fontSize};font-weight:900;letter-spacing:.07em;
+              margin-bottom:5px;white-space:nowrap;">${label}</div>`;
+}
+
+// Full-width legend strip — a 1:1 port of the Streamlit "Canva" header bar
+// (left = how to read a node, right = colour words + league/formation).
+// Reused by Squad Depth, Best XI and the Key Targets board so one legend
+// style serves every pitch-shaped export.
+export function canvaLegendBarHtml({ left, words, right }) {
+  const wordsHtml = (words || []).map(w =>
+    `<span style="color:${w.color};font-weight:700;">${w.label}</span>`).join('&ensp;');
+  return `<div style="position:absolute;top:16px;left:${CPX}px;right:${CANVA_W - CPX - CPW}px;
+              display:flex;justify-content:space-between;align-items:center;z-index:20;
+              font-size:21px;color:#6b7280;letter-spacing:.03em;width:${CPW}px;">
+      <span>${left}</span>
+      <span>${wordsHtml}${wordsHtml ? '&ensp;' : ''}<span style="color:#6b7280;">${right}</span></span>
+    </div>`;
+}
 
 // ─── Field background ───────────────────────────────────────────────────────
 // Same markings xiPanelHtml already draws for the Team Report XI panel
