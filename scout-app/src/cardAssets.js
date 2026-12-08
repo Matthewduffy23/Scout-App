@@ -123,7 +123,12 @@ export const LEAGUE_LOGOS = {
   "Iceland 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/284.png",
   "Ireland 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/285.png",
   "Israel 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/64.png",
-  "Italy 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/55.png",
+  // "Italy 1." (Serie A) had no logo asset of its own and was wrongly given
+  // Germany 1.'s id (55 — the actual Bundesliga crest, confirmed by eye).
+  // There's no correct Serie A id in this asset set, so this is left out
+  // rather than pointed at the wrong crest again — LeagueBadge already
+  // renders the (correct) Italy flag instead whenever leagueLogo() has no
+  // entry for a league, same as any other league not in this list.
   "Italy 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/66.png",
   "Japan 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/98.png",
   "Japan 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/99.png",

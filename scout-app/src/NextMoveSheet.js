@@ -936,6 +936,26 @@ function usePlayerSearchChoices(players, query, roleKey, excludeIds) {
     return out.sort((a, b) => a.name.localeCompare(b.name));
   }, [players, query, roleKey, excludeIds]);
 }
+// Same diacritic-folded search, but across every position/roleKey — Depth
+// picks are squad-fit additions (a target club's CB depth might reasonably
+// include a converted FB, a youth CM, etc.), not a like-for-like comparison,
+// so it must not be restricted to the subject's own roleKey the way Similar
+// Players' usePlayerSearchChoices above is.
+function useAnyPlayerSearchChoices(players, query, excludeIds) {
+  return useMemo(() => {
+    const fold = (s) => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    const q = fold((query || '').trim());
+    if (q.length < 2) return [];
+    const out = [];
+    for (const p of (players || [])) {
+      if (!p || excludeIds.includes(p.id)) continue;
+      if (!fold(p.name).includes(q)) continue;
+      out.push(p);
+      if (out.length >= 30) break;
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  }, [players, query, excludeIds]);
+}
 // Per-column manual-add editor: search any player in the database, reorder
 // (↑↓) or remove the ones already added — mirrors LeagueListEditor's own
 // add/remove/reorder pattern so it looks and behaves the same way.
@@ -1305,7 +1325,7 @@ function SpotlightCard({ club, crestMap, roleLabel, lvlDiff, styleTag, depthList
             const p = depthHidden ? null : depthList[i];
             if (p) return (
               <div key={p.id} style={{ height: depthRowH, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ flex: 1, minWidth: 0, fontSize: FS_LABEL, color: t.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}{p.free ? <span style={{ color: t.textFaint, fontWeight: 500 }}> (typed)</span> : null}</span>
+                <span style={{ flex: 1, minWidth: 0, fontSize: FS_LABEL, color: t.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</span>
                 <span style={{ fontSize: FS_AXIS, color: t.textFaint, flexShrink: 0 }}>{p.minutes ? `${p.minutes.toLocaleString()}′` : '—'}</span>
                 <span style={{ fontSize: FS_LABEL, fontWeight: 700, color: p.bestScore != null ? scoreBandColor(p.bestScore) : t.textFaint, flexShrink: 0, width: 26, textAlign: 'right' }}>{p.bestScore ?? '—'}</span>
               </div>
@@ -1726,10 +1746,11 @@ function SpotlightClubEditor({
   const depthFreeText = edit.depthFreeText || {};
   const styleOverrideRaw = edit.styleTagOverride || '';
   const styleOptions = Object.keys(CLUB_STYLE_COLORS);
-  // Searches every player in the database (any club, any minutes — a new
-  // signing has none yet), not just this club's current roster, so an
-  // off-roster or thin-minutes player can still be added to the depth list.
-  const depthCandidates = usePlayerSearchChoices(players, depthQuery, roleKey, depthIds);
+  // Searches every player in the database (any position, any club, any
+  // minutes — a new signing has none yet), not just this club's current
+  // roster or the subject's own position group, so any off-roster, thin-
+  // minutes or different-position player can still be added to the depth list.
+  const depthCandidates = useAnyPlayerSearchChoices(players, depthQuery, depthIds);
 
   return (
     <div style={{ marginBottom: 14, paddingBottom: 14, borderBottom: index < 3 ? `1px solid ${cfgBorder}` : 'none' }}>
@@ -1801,7 +1822,7 @@ function SpotlightClubEditor({
               {depthCandidates.map(p => (
                 <div key={p.id} onClick={() => { onToggleDepth(p.id); setDepthQuery(''); }}
                   style={{ padding: '6px 9px', fontSize: FS_LABEL, color: '#e2e8f4', cursor: 'pointer', borderBottom: '1px solid #13233d' }}>
-                  {p.name}<span style={{ color: '#64748b' }}> · {p.team} · {toBareLeague(p.league)} · {ROLE_GROUP_LABELS[p.roleKey] || p.roleKey}</span>
+                  {p.name}<span style={{ color: '#64748b' }}> · {ROLE_GROUP_LABELS[p.roleKey] || p.roleKey} · {p.team} · {toBareLeague(p.league)}</span>
                 </div>
               ))}
             </div>
