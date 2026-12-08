@@ -12,6 +12,7 @@ import { ATHLETIC_GRADE_METRIC_NAMES, GRADE_WEIGHTS, MIN_PHYSICAL_MINUTES, grade
   classifyArchetype, physicalFor, TOP5_LEAGUES, TOP9_EUROPE_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn, seasonBracket } from './physicalConfig';
 import { ALL_SEASONS } from './constants';
 import { leaguePhysicalPool, compositeOf, subjectPhysicalRecord, quartilesOf, quartileColor } from './NextMoveSheet';
+import KeyTargetsBoard from './KeyTargetsBoard';
 
 // ─── "vs Top 5 leagues" dot-scatter (Phase A item 3) ───────────────────────
 // Same live-pool benchmark engine as Next Move Sheet's own Physical
@@ -589,6 +590,11 @@ export async function exportPhysicalCard({
 }
 
 export default function CustomScatter({ players = [], physicalData = null }) {
+  // 'board' is a sibling screen, not a CSV view — declared first and branched
+  // on only at the final return (below every other hook in this component),
+  // so every hook below still runs unconditionally on every render regardless
+  // of which mode is active, and toggling modes never changes the hook count.
+  const [scatterMode, setScatterMode] = useState('scatter'); // 'scatter' | 'board'
   const [fileName, setFileName] = useState('');
   const [parsed, setParsed] = useState(null); // { items, numericCols, labelCol, rowCount }
   const [error, setError] = useState('');
@@ -1351,15 +1357,22 @@ export default function CustomScatter({ players = [], physicalData = null }) {
     </div>
   );
 
+  if (scatterMode === 'board') {
+    return <KeyTargetsBoard players={players} onBack={() => setScatterMode('scatter')} />;
+  }
+
   if (!parsed) {
     return (
       <div style={{ flex:1, overflow:'auto', padding:'24px 20px', display:'flex', flexDirection:'column', gap:16, maxWidth:620 }}>
-        <div>
-          <div style={{ fontSize:16, fontWeight:700, color:'#f8fafc' }}>Custom Scatter</div>
-          <div style={{ fontSize:11.5, color:'#94a3b8', marginTop:4 }}>
-            Upload any CSV — a name/label column plus any number of numeric columns. Plotted as-is: no
-            scoring, no tiers, nothing merged into real data. Your data isn't saved between visits (only badge fixes are, in this browser).
+        <div style={{ display:'flex', alignItems:'flex-start', justifyContent:'space-between', gap:12 }}>
+          <div>
+            <div style={{ fontSize:16, fontWeight:700, color:'#f8fafc' }}>Custom Scatter</div>
+            <div style={{ fontSize:11.5, color:'#94a3b8', marginTop:4 }}>
+              Upload any CSV — a name/label column plus any number of numeric columns. Plotted as-is: no
+              scoring, no tiers, nothing merged into real data. Your data isn't saved between visits (only badge fixes are, in this browser).
+            </div>
           </div>
+          <button style={{ ...btn, flexShrink:0 }} onClick={() => setScatterMode('board')}>📋 Key Targets Board</button>
         </div>
         {physicalData && <div>{manualToggleBtn}{manualPanel}</div>}
         <label style={{ ...btn, display:'inline-flex', alignItems:'center', gap:8, width:'fit-content', cursor: busy ? 'wait' : 'pointer', opacity: busy ? 0.6 : 1 }}>
@@ -1382,7 +1395,8 @@ export default function CustomScatter({ players = [], physicalData = null }) {
         <span style={{ fontSize:10.5, color:'#64748b' }}>{fileName} · {filteredItems.length} of {parsed.rowCount} rows · {parsed.numericCols.length} numeric columns</span>
         <button style={{ ...btn, ...(showColumnEditor ? { borderColor:'#3b7de8', color:'#93c5fd' } : {}) }} onClick={() => setShowColumnEditor(v => !v)}>✎ Edit columns</button>
         {physicalData && manualToggleBtn}
-        <button style={{ ...btn, marginLeft:'auto' }} onClick={clear}>⬆ Upload a different file</button>
+        <button style={{ ...btn, marginLeft:'auto' }} onClick={() => setScatterMode('board')}>📋 Key Targets Board</button>
+        <button style={btn} onClick={clear}>⬆ Upload a different file</button>
       </div>
       {manualPanel}
       {(filterCols.season || filterCols.league || filterCols.team || filterCols.posGroup || filterCols.age || filterCols.minutes || filterCols.wyLeague) && (

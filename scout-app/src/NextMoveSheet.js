@@ -1701,7 +1701,7 @@ function useClubSearch(players, query) {
 // Small search+pick control shared by the Club Fit "My picks" column and the
 // Spotlight club slots — mirrors QuickCard.js's own teamPick/teamPickQuery
 // pattern so it looks and behaves like the rest of the app's club pickers.
-function ClubPickerInput({ players, value, onChange, placeholder = 'Search any club…' }) {
+export function ClubPickerInput({ players, value, onChange, placeholder = 'Search any club…' }) {
   const [q, setQ] = useState('');
   const choices = useClubSearch(players, q);
   if (value) {
