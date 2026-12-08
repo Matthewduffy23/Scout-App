@@ -295,6 +295,8 @@ import { computeCoachScore } from './CoachQuickCard';
 import { useIsMobile, deliverPng, loadSquad } from './utils';
 import { LEAGUE_STRENGTHS } from './constants';
 import { TEAM_SIM_FEATURES } from './teamSimilarity';
+import { buildTeamPhysicalAverages, teamPhysicalRanks, teamPhysicalKey } from './teamPhysical';
+import { PHYSICAL_METRICS, ATHLETIC_GRADE_METRIC_NAMES } from './physicalConfig';
 
 // ─── Canvas geometry ───────────────────────────────────────────────────────
 const W = 1920;
@@ -2003,7 +2005,7 @@ export function leagueTablePanelHtml(w, h, team, allTeams) {
 export const BOTTOM_PANELS = ['Similar Teams', 'Key Players', 'Recruitment Recommendations',
                               'Coach Shortlist', 'Selling Assets', 'Youth Prospects',
                               'Summary', 'Possible Departures', 'Departures — Replace',
-                              'New Signings', 'None'];
+                              'New Signings', 'Physical', 'None'];
 
 // Did they hit it? Rendered as a small badge beside the objective.
 // Where each objective expects a side to finish, as a fraction of the league
@@ -2603,6 +2605,52 @@ function weaknessesPanelHtml(w, h, team, allTeams, xi, depthList, upgradeList, s
     </div>
     ${extrasHtml}
   </div>`;
+}
+
+// ─── "Physical" bottom panel (optional, default off — BOTTOM_PANELS) ──────
+// Squad-wide physical profile: the team's own percentile on each of the 7
+// Athletic Grade metrics, vs the SAME benchmark pool weakestMetrics above
+// uses for team stats (other teams in the same league+season) — built from
+// teamPhysicalRanks/buildTeamPhysicalAverages (teamPhysical.js), the one
+// shared implementation TeamCard.js's own Team Physical radar already reads,
+// not a second hand-rolled computation. GKs are excluded automatically —
+// buildTeamPhysicalAverages never includes them (physical.json has no GK
+// rows at all). Same bar markup as weaknessesPanelHtml's "Areas to Improve"
+// bars (label left, percentile right, thin coloured bar beneath), just a
+// shorter row height to fit all 7 in one bottom-panel slot.
+const PHYSICAL_PANEL_METRICS = ATHLETIC_GRADE_METRIC_NAMES.map(name => {
+  const key = name.replace(/ /g, '_');
+  return { key, short: (PHYSICAL_METRICS.find(m => m.key === key) || {}).short || name };
+});
+export function physicalPanelRows(team, players, physicalData) {
+  const averages = buildTeamPhysicalAverages(players, physicalData);
+  const ranks = teamPhysicalRanks(averages);
+  const rank = ranks.get(teamPhysicalKey(team.team, team.league, team.season));
+  if (!rank) return [];
+  return PHYSICAL_PANEL_METRICS.map(m => [m.short, rank[m.key]?.pct])
+    .filter(([, p]) => p != null);
+}
+function physicalPanelHtml(w, h, rows) {
+  if (!rows.length) {
+    return `<div style="position:absolute;inset:0;display:flex;align-items:center;
+              justify-content:center;font-size:12px;color:#55617a;text-align:center;">
+              No physical data for this team-season.</div>`;
+  }
+  const rowH = Math.max(18, Math.min(24, Math.floor(h / rows.length)));
+  const barTop = Math.round(rowH * 0.53), barH = 5;
+  const bars = rows.map(([name, p], i) => `
+    <div style="position:absolute;left:0;top:${i * rowH}px;width:${w}px;height:${rowH - 4}px;">
+      <span style="position:absolute;left:0;right:40px;top:0;font-size:11px;font-weight:600;
+                   color:#c8d2e0;white-space:nowrap;overflow:hidden;">${esc(name)}</span>
+      <span style="position:absolute;right:0;top:-1px;font-size:12.5px;font-weight:800;
+                   color:${radarColor(p)};">${Math.round(p)}</span>
+      <div style="position:absolute;left:0;right:0;top:${barTop}px;height:${barH}px;border-radius:3px;
+                  background:rgba(255,255,255,0.08);overflow:hidden;">
+        <div style="width:${Math.max(2, Math.min(100, p))}%;height:100%;
+                    background:${radarColor(p)};border-radius:3px;"></div>
+      </div>
+    </div>`).join('');
+  return `<div style="position:absolute;inset:0;">${bars}</div>`;
 }
 
 // Departures default to the squad's shortest contracts — the players actually
@@ -3366,6 +3414,7 @@ export function buildTeamReportElement(team, opts = {}) {
     purchaseValue = '', purchaseRank = null, objective = '', teamNameOverride = '',
     objectiveOutcome = '',
     vacancyTarget = '',      // free text for the TARGET row when there's no coach
+    physicalRows = [],       // 'Physical' bottom panel (optional, default off) — physicalPanelRows() output
   } = opts;
   IMG = images || {};
 
@@ -3454,6 +3503,9 @@ export function buildTeamReportElement(team, opts = {}) {
           return panel({ x, y: ROW_3, w: COL_W, h: ROW3_H, title: 'Recruitment Recommendations',
                          body: keyPlayersPanelHtml(innerW, ih, recruitRows, true,
                                  hidePlayerScores || hideRecruitScores, photoOverrides) });
+        if (kind === 'Physical')
+          return panel({ x, y: ROW_3, w: COL_W, h: ROW3_H, title: 'Physical',
+                         body: physicalPanelHtml(innerW, ih, physicalRows) });
         return panel({ x, y: ROW_3, w: COL_W, h: ROW3_H, title: 'Key Players',
                        body: keyPlayersPanelHtml(innerW, ih, players3, false,
                                hidePlayerScores || hideRecruitScores, photoOverrides) });
@@ -3864,7 +3916,7 @@ function PlayerPicker({ pool, picked, onPick, onRemove, max = 3, placeholder }) 
   );
 }
 // ─── Modal ─────────────────────────────────────────────────────────────────
-export default function TeamReport({ team, allTeamSeasons = [], allTeams = [], players: playersProp = [], onClose }) {
+export default function TeamReport({ team, allTeamSeasons = [], allTeams = [], players: playersProp = [], physicalData = null, onClose }) {
   const isMobile = useIsMobile();
 
   // --- Squad backfill -------------------------------------------------------
@@ -4194,6 +4246,9 @@ export default function TeamReport({ team, allTeamSeasons = [], allTeams = [], p
   const groupsPresent = new Set(players.map(p => p && p.roleKey).filter(Boolean)).size;
   const partialSquadData = players.length > 0 && groupsPresent < 4;
   const summaryWords = countWords(summaryText);
+  // 'Physical' bottom panel (optional, off by default — not in bottomLeft/
+  // bottomRight unless picked) — see physicalPanelRows' own comment.
+  const physicalRows = useMemo(() => physicalPanelRows(team, players, physicalData), [team, players, physicalData]);
 
   const buildOpts = () => ({
     squad, formation, coach, depthCount, coachScore, allTeams,
@@ -4215,6 +4270,7 @@ export default function TeamReport({ team, allTeamSeasons = [], allTeams = [], p
     purchaseValue: purchaseValue.trim(),
     purchaseRank: purchaseRank ? Number(purchaseRank) : null,
     objective, objectiveOutcome,
+    physicalRows,
   });
 
   const handleDownload = async () => {

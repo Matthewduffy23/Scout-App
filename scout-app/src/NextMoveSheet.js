@@ -127,13 +127,13 @@ const QUARTILE_LEGEND = [
   ['Top 25%', QUARTILE_COLORS.green], ['Above avg', QUARTILE_COLORS.yellow],
   ['Below avg', QUARTILE_COLORS.orange], ['Bottom 25%', QUARTILE_COLORS.red],
 ];
-function quartilesOf(values) {
+export function quartilesOf(values) {
   const s = values.filter(Number.isFinite).sort((a, b) => a - b);
   if (!s.length) return null;
   const q = (p) => { const idx = (s.length - 1) * p, lo = Math.floor(idx), hi = Math.ceil(idx); return lo === hi ? s[lo] : s[lo] + (s[hi] - s[lo]) * (idx - lo); };
   return { q1: q(0.25), median: q(0.5), q3: q(0.75) };
 }
-function quartileColor(v, q) {
+export function quartileColor(v, q) {
   if (v == null || !q) return '#94a3b8';
   if (v < q.q1) return QUARTILE_COLORS.red;
   if (v < q.median) return QUARTILE_COLORS.orange;
@@ -401,7 +401,7 @@ function depthRowForPlayer(p) {
 // only ever returns ONE record's final grade, but the chart needs every
 // pool member's own grade too (for the dots), so the composite step has to
 // be re-usable here.
-function compositeOf(sorted, roleKey, raw, isMember) {
+export function compositeOf(sorted, roleKey, raw, isMember) {
   const weights = GRADE_WEIGHTS[roleKey] || GRADE_WEIGHTS.default;
   let sum = 0, totalW = 0;
   for (const name of ATHLETIC_GRADE_METRIC_NAMES) {
@@ -416,7 +416,7 @@ function compositeOf(sorted, roleKey, raw, isMember) {
 }
 // 350+ min, outfield physical pool for one league+position, for the given
 // season bracket (the Physical Translation season selector).
-function leaguePhysicalPool(players, physicalData, leagueDot, roleKey, season) {
+export function leaguePhysicalPool(players, physicalData, leagueDot, roleKey, season) {
   const raw = {}; for (const m of PHYSICAL_METRICS) raw[m.key] = [];
   const members = [];
   if (roleKey === 'GK') return { members, sorted: raw };
@@ -442,7 +442,7 @@ function leaguePhysicalPool(players, physicalData, leagueDot, roleKey, season) {
 // (seasonBracket's convention: '2025-26' and calendar '2025' are the same
 // real period). Omit `bucket` to fall back to the newest season with any
 // physical record at all.
-function subjectPhysicalRecord(player, physicalData, bucket) {
+export function subjectPhysicalRecord(player, physicalData, bucket) {
   const candidates = bucket ? [bucket, bucket.slice(0, 4)] : [...SEASON_ORDER].reverse();
   for (const s of candidates) { const r = physicalFor(physicalData, player.id, s); if (r) return { rec: r, season: s }; }
   return null;

@@ -11,6 +11,79 @@ import { deliverPng, Photo, photoUrl } from './utils';
 import { ATHLETIC_GRADE_METRIC_NAMES, GRADE_WEIGHTS, MIN_PHYSICAL_MINUTES, gradeWord, gradeColor,
   classifyArchetype, physicalFor, TOP5_LEAGUES, TOP9_EUROPE_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn, seasonBracket } from './physicalConfig';
 import { ALL_SEASONS } from './constants';
+import { leaguePhysicalPool, compositeOf, subjectPhysicalRecord, quartilesOf, quartileColor } from './NextMoveSheet';
+
+// ─── "vs Top 5 leagues" dot-scatter (Phase A item 3) ───────────────────────
+// Same live-pool benchmark engine as Next Move Sheet's own Physical
+// Translation section (leaguePhysicalPool/compositeOf, imported above, not
+// re-derived) — age on x, composite Athletic Grade (0-99, outsider rule) on
+// y, dots quartile-coloured within that league's own pool, subject ringed.
+// Plain SVG-string output (not JSX) since exportPhysicalCard builds its
+// whole card as an innerHTML string for html-to-image, same convention as
+// radarRowsSvg.
+function clamp01range(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+function translationDotsSvg(w, h, points, subject, quartiles) {
+  const ML = 38, MT = 8, MR = 8, MB = 26;
+  const plotW = Math.max(10, w - ML - MR), plotH = Math.max(10, h - MT - MB);
+  const x = (age) => ML + ((clamp01range(age, 16, 40) - 16) / 24) * plotW;
+  const y = (v) => MT + ((100 - clamp01range(v, 0, 100)) / 100) * plotH;
+  const yTicks = [0, 25, 50, 75, 100];
+  const xTicks = [16, 24, 32, 40];
+  const colorFor = (v) => (v == null || !quartiles) ? '#94a3b8' : quartileColor(v, quartiles);
+  let svg = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="display:block">`;
+  yTicks.forEach(v => { svg += `<line x1="${ML}" y1="${y(v)}" x2="${ML + plotW}" y2="${y(v)}" stroke="#1e2d45" stroke-width="1"/>`; });
+  svg += `<line x1="${ML}" y1="${MT}" x2="${ML}" y2="${MT + plotH}" stroke="#334155" stroke-width="1.2"/>`;
+  svg += `<line x1="${ML}" y1="${MT + plotH}" x2="${ML + plotW}" y2="${MT + plotH}" stroke="#334155" stroke-width="1.2"/>`;
+  yTicks.forEach(v => { svg += `<text x="${ML - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#64748b" font-family="Montserrat">${v}</text>`; });
+  xTicks.forEach(v => { svg += `<text x="${x(v)}" y="${MT + plotH + 18}" text-anchor="middle" font-size="11" fill="#64748b" font-family="Montserrat">${v}</text>`; });
+  if (quartiles) {
+    [quartiles.q1, quartiles.median, quartiles.q3].forEach(v => {
+      if (v == null) return;
+      svg += `<line x1="${ML}" y1="${y(v)}" x2="${ML + plotW}" y2="${y(v)}" stroke="#334155" stroke-width="1" stroke-dasharray="4,3"/>`;
+    });
+  }
+  points.forEach(p => { if (p.y == null) return; svg += `<circle cx="${x(p.age).toFixed(1)}" cy="${y(p.y).toFixed(1)}" r="3.2" fill="${colorFor(p.y)}" opacity="0.85"/>`; });
+  if (subject && subject.y != null) {
+    svg += `<circle cx="${x(subject.age).toFixed(1)}" cy="${y(subject.y).toFixed(1)}" r="8.5" fill="none" stroke="#09111e" stroke-width="2.2"/>`;
+    svg += `<circle cx="${x(subject.age).toFixed(1)}" cy="${y(subject.y).toFixed(1)}" r="6.5" fill="${colorFor(subject.y)}" stroke="#ffffff" stroke-width="2.4"/>`;
+  }
+  svg += `</svg>`;
+  return svg;
+}
+// `columns`: [{ label, points:[{age,y}], subject:{age,y}, quartiles }] — one
+// per benchmark league, rendered as a row of equal-width mini-charts.
+function top5ScatterHtml(w, h, columns, esc_) {
+  const n = Math.max(1, columns.length);
+  const gap = 18;
+  const colW = (w - gap * (n - 1)) / n;
+  const headingH = 20;
+  const chartH = h - headingH - 4;
+  return `<div style="display:flex;gap:${gap}px;width:${w}px;height:${h}px">
+    ${columns.map(col => `
+      <div style="width:${colW}px;height:${h}px;flex-shrink:0;display:flex;flex-direction:column">
+        <div style="height:${headingH}px;font-size:13px;font-weight:700;color:#e2e8f4;text-align:center;overflow:hidden;white-space:nowrap">${esc_(col.label)}</div>
+        <div style="height:${chartH}px">${translationDotsSvg(colW, chartH, col.points, col.subject, col.quartiles)}</div>
+      </div>`).join('')}
+  </div>`;
+}
+// Builds the 5 TOP5_LEAGUES columns' worth of pool/subject/quartile data for
+// the "vs Top 5 leagues" scatter — same leaguePhysicalPool/compositeOf calls
+// Next Move Sheet's own Physical Translation section makes, so this reads as
+// the exact same benchmark, not an approximation of it. Returns [] if the
+// player has no roleKey/physical record (caller should fall back to the radar).
+export function buildTop5PhysicalScatterColumns(player, players, physicalData, season) {
+  if (!player?.roleKey || player.roleKey === 'GK') return [];
+  const subj = subjectPhysicalRecord(player, physicalData, season);
+  if (!subj) return [];
+  return TOP5_LEAGUES.map(lg => {
+    const { members, sorted } = leaguePhysicalPool(players, physicalData, lg, player.roleKey, season);
+    if (members.length < 5) return { label: lg.replace(/\.$/, ''), points: [], subject: null, quartiles: null };
+    const points = members.map(m => ({ age: m.age, y: compositeOf(sorted, player.roleKey, m, true) }));
+    const quartiles = quartilesOf(points.map(p => p.y).filter(Number.isFinite));
+    const subjectY = compositeOf(sorted, player.roleKey, subj.rec, false);
+    return { label: lg.replace(/\.$/, ''), points, subject: { age: Number(player.age), y: subjectY }, quartiles };
+  });
+}
 
 // Custom Scatter: upload any CSV (one label column + any number of numeric
 // columns) and plot it with the same engine as the real scatter charts —
@@ -375,6 +448,7 @@ export async function exportPhysicalCard({
   gradeCohortLabel, // optional — "vs England 1. CFs" (PlayerCard's live-pool recompute, item 6); omitted elsewhere.
   gradeLabel = 'Athletic grade', // League Profile's own metric is "Physical index", not a grade on an individual — same badge, different caption.
   size = 'portrait', // 'portrait' (1080×1350, unchanged) | 'wide' (1920×1080, for a Canva slide — same radar/header pieces, laid out side by side instead of stacked).
+  top5ScatterColumns = null, // 'wide' only — buildTop5PhysicalScatterColumns() output; when non-empty, replaces the radar with the Top 5 leagues dot-scatter.
 }) {
   if (!radarRows || !radarRows.length) return;
   await ensureMontserratEmbedded();
@@ -421,44 +495,49 @@ export async function exportPhysicalCard({
   let CARD_W, CARD_H;
   if (size === 'wide') {
     // 1920×1080, same canvas Quick Card/Next Move Sheet export at, for
-    // dropping straight into a Canva slide: the radar takes the left side
-    // (bigger than the portrait card's — there's more height to give it),
-    // the header/grade/benchmark-legend column sits on the right. Every
-    // piece (roundImg/iconImg/gradeBadge/stats/benchmarkLine) is the exact
-    // same markup the portrait layout uses, just arranged in a row instead
-    // of stacked, so both sizes read as the same family.
+    // dropping straight into a Canva slide. Redesigned (Phase A item 3):
+    // the player panel (photo/name/club/league/position/age/minutes/
+    // benchmark-pool line) is now on the LEFT, the chart on the RIGHT —
+    // the original layout had the radar on the left and the panel on the
+    // right; this mirrors it and tightens the padding/gaps a notch.
+    // `top5ScatterColumns` (non-empty) swaps the chart for a row of
+    // age-vs-Grade dot-scatters, one per TOP5_LEAGUES league, instead of
+    // the radar — see buildTop5PhysicalScatterColumns above.
     CARD_W = 1920; CARD_H = 1080;
-    const CARD_PAD = 50, RIGHT_W = 600, COL_GAP = 48;
-    const radarBoxW = CARD_W - CARD_PAD * 2 - RIGHT_W - COL_GAP, radarBoxH = CARD_H - CARD_PAD * 2;
-    const EXPORT_RADIUS_WIDE = Math.min(radarBoxW, radarBoxH) / 2 - 70;
-    const radarSvg = radarRowsSvg(radarBoxW, radarBoxH, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS_WIDE, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT, benchmarks });
-    const benchmarkLegendWide = benchmarks.length ? `<div style="display:flex;flex-direction:column;gap:6px;margin-top:14px">
+    const CARD_PAD = 40, LEFT_W = 520, COL_GAP = 36;
+    const chartBoxW = CARD_W - CARD_PAD * 2 - LEFT_W - COL_GAP, chartBoxH = CARD_H - CARD_PAD * 2;
+    const useScatter = top5ScatterColumns && top5ScatterColumns.length > 0;
+    const EXPORT_RADIUS_WIDE = Math.min(chartBoxW, chartBoxH) / 2 - 70;
+    const chartHtml = useScatter
+      ? top5ScatterHtml(chartBoxW, chartBoxH, top5ScatterColumns, esc)
+      : radarRowsSvg(chartBoxW, chartBoxH, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS_WIDE, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT, benchmarks });
+    const benchmarkLegendWide = (!useScatter && benchmarks.length) ? `<div style="display:flex;flex-direction:column;gap:5px;margin-top:10px">
       ${benchmarks.map(bm => `<div style="display:flex;align-items:center;gap:8px;font-size:14px;color:#94a3b8"><div style="width:20px;height:3px;background:${bm.color};flex-shrink:0"></div>${esc(bm.league)} avg</div>`).join('')}
     </div>` : '';
     el.setAttribute('style', `width:${CARD_W}px;height:${CARD_H}px;box-sizing:border-box;padding:${CARD_PAD}px;background:#09111e;color:#e2e8f4;font-family:Montserrat,sans-serif;display:flex;flex-direction:row;align-items:stretch;gap:${COL_GAP}px;position:fixed;left:-10000px;top:0`);
     el.innerHTML = `
-      <div style="width:${radarBoxW}px;height:${radarBoxH}px;flex-shrink:0;position:relative;display:flex;align-items:center;justify-content:center">${radarSvg}</div>
-      <div style="width:${RIGHT_W}px;flex-shrink:0;height:${radarBoxH}px;display:flex;flex-direction:column">
-        <div style="display:flex;align-items:center;gap:16px;flex-shrink:0">
-          ${roundImg(headerPhotoUrl, 96)}
+      <div style="width:${LEFT_W}px;flex-shrink:0;height:${chartBoxH}px;display:flex;flex-direction:column">
+        <div style="display:flex;align-items:center;gap:14px;flex-shrink:0">
+          ${roundImg(headerPhotoUrl, 88)}
           <div style="flex:1;min-width:0">
-            <div style="font-size:12px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#64748b">Physical profile</div>
-            <div style="font-size:32px;font-weight:800;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(label)}</div>
+            <div style="font-size:12px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#64748b">Physical profile${useScatter ? ' · vs Top 5 leagues' : ''}</div>
+            <div style="font-size:30px;font-weight:800;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(label)}</div>
           </div>
         </div>
-        <div style="display:flex;align-items:center;gap:8px;margin-top:14px;font-size:17px;font-weight:500;color:#94a3b8">${iconImg(headerCrestUrl, 22)}<span>${esc(team || '')}</span></div>
-        <div style="display:flex;align-items:center;gap:8px;margin-top:6px;font-size:17px;font-weight:500;color:#94a3b8">${iconImg(headerLeagueLogoUrl, 22)}<span>${esc([league, season].filter(Boolean).join(' · '))}</span></div>
-        <div style="display:flex;align-items:flex-start;gap:16px;margin-top:18px;flex-wrap:wrap">${stats}</div>
-        <div style="margin-top:20px;flex-shrink:0">${gradeBadge}</div>
+        <div style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:16px;font-weight:500;color:#94a3b8">${iconImg(headerCrestUrl, 20)}<span>${esc(team || '')}</span></div>
+        <div style="display:flex;align-items:center;gap:8px;margin-top:5px;font-size:16px;font-weight:500;color:#94a3b8">${iconImg(headerLeagueLogoUrl, 20)}<span>${esc([league, season].filter(Boolean).join(' · '))}</span></div>
+        <div style="display:flex;align-items:flex-start;gap:14px;margin-top:14px;flex-wrap:wrap">${stats}</div>
+        ${cohortLine ? `<div style="margin-top:12px;font-size:15px;font-weight:500;color:#cbd5e1">${esc(cohortLine)}</div>` : ''}
+        <div style="margin-top:14px;flex-shrink:0">${gradeBadge}</div>
         <div style="margin-top:auto;flex-shrink:0">
-          ${cohortLine ? `<div style="font-size:17px;font-weight:500;color:#cbd5e1">${esc(cohortLine)}</div>` : ''}
-          ${hasPer90Note ? '<div style="font-size:12px;color:#64748b;margin-top:5px">Per 90 minutes, except Top speed and High intensity %</div>' : ''}
+          ${hasPer90Note ? '<div style="font-size:12px;color:#64748b">Per 90 minutes, except Top speed and High intensity %</div>' : ''}
           ${benchmarkLegendWide}
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:18px;font-size:12px;color:#64748b;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;font-size:12px;color:#64748b;">
             <span>Data: Sofascore</span><span>${esc(date)}</span>
           </div>
         </div>
-      </div>`;
+      </div>
+      <div style="width:${chartBoxW}px;height:${chartBoxH}px;flex-shrink:0;position:relative;display:flex;align-items:center;justify-content:center">${chartHtml}</div>`;
   } else {
     CARD_W = 1080; CARD_H = 1350;
     const CARD_PAD = 56, EXPORT_RADIUS = 330;

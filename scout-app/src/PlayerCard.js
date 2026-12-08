@@ -43,7 +43,7 @@ import { teamCrest, leagueLogo } from './cardAssets';
 // Same physical-card layout/labels/export Custom Scatter uses — one
 // implementation, not a second hand-synced copy (see that file's
 // exportPhysicalCard/PHYSICAL_METRIC_LABEL/NO_PER90_NOTE/PctBar).
-import { exportPhysicalCard, PHYSICAL_METRIC_LABEL, NO_PER90_NOTE, PctBar } from './CustomScatter';
+import { exportPhysicalCard, PHYSICAL_METRIC_LABEL, NO_PER90_NOTE, PctBar, buildTop5PhysicalScatterColumns } from './CustomScatter';
 
 const INTERNATIONAL_LEAGUES = new Set(['UEFA WC Qualifiers.','UEFA U21 Euros.','UEFA U19 Euros.','Asia WC Qualifiers.','AFCON.','AFCON U20.','AFCON U17.','AFCON Qualifiers.','S.America Qualifiers.','U20 World Cup.','U17 World Cup.','FIFA World Cup.']);
 const CONTINENTAL_LEAGUES = new Set(['Conference League.','Conference League Qualifiers.','Europa League.','Europa League Qualifiers.','Champions League.','Champions League Qualifiers.','Asia Champions League.','Africa Champions League.','Copa Libertadores.','U20 Copa.','Club World Cup.','UEFA Youth League.']);
@@ -1268,6 +1268,16 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   // Download size (item 5): 'portrait' (1080×1350, unchanged) or 'wide'
   // (1920×1080, same canvas as Quick Card/Next Move Sheet, for a Canva slide).
   const [physExportSize,setPhysExportSize]=useState('portrait');
+  // "vs Top 5 leagues" dot-scatter toggle (Phase A item 3) — 'wide' export
+  // only. Swaps the radar for 5 age-vs-Grade scatter columns, one per
+  // TOP5_LEAGUES league, using the same live-pool benchmark engine as Next
+  // Move Sheet's Physical Translation section (buildTop5PhysicalScatterColumns,
+  // re-exported via CustomScatter.js from NextMoveSheet.js's own functions).
+  const [physTop5Scatter,setPhysTop5Scatter]=useState(false);
+  const physTop5ScatterColumns=React.useMemo(()=>{
+    if(!physTop5Scatter||physExportSize!=='wide'||!physRecord) return null;
+    return buildTop5PhysicalScatterColumns(player,players,physicalData,physRecord.season);
+  },[physTop5Scatter,physExportSize,physRecord,player,players,physicalData]);
   // Same card Custom Scatter's own Download button produces — one
   // implementation (exportPhysicalCard), not a second hand-synced copy. Only
   // the running archetype (never paired with anything else) goes on this card.
@@ -1281,10 +1291,10 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
         athleticGrade:displayGrade,archetypeName:displayArch,gradeCohortLabel,radarRows:physComparison.rows,
         cohortLine:physComparison.label,hasPer90Note:physHasPer90Note,benchmarks:physBenchmarks,
         headerPhotoUrl:physHeaderPhotoUrl,headerCrestUrl:physHeaderCrestUrl,headerLeagueLogoUrl:physHeaderLeagueLogoUrl,
-        size:physExportSize,
+        size:physExportSize,top5ScatterColumns:physTop5ScatterColumns,
       });
     }finally{ setPhysExportBusy(false); }
-  },[physRecord,physComparison,physBenchmarks,displayGrade,displayArch,gradeCohortLabel,physHasPer90Note,physHeaderPhotoUrl,physHeaderCrestUrl,physHeaderLeagueLogoUrl,physExportSize,player]);
+  },[physRecord,physComparison,physBenchmarks,displayGrade,displayArch,gradeCohortLabel,physHasPer90Note,physHeaderPhotoUrl,physHeaderCrestUrl,physHeaderLeagueLogoUrl,physExportSize,physTop5ScatterColumns,player]);
   const strengths=sd.strengths||player.latestStrengths||[];
   const weaknesses=sd.weaknesses||player.latestWeaknesses||[];
   const styles=sd.styles||player.latestStyles||[];
@@ -1358,7 +1368,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
               <div onClick={()=>setShowExportMenu(false)} style={{position:'fixed',inset:0,zIndex:299}}/>
               <div style={{position:'absolute',top:isMobile?38:32,right:isMobile?36:28,zIndex:300,background:'#0c1424',border:'1px solid #1e2d45',borderRadius:8,padding:6,minWidth:170,boxShadow:'0 8px 28px rgba(0,0,0,.5)',display:'flex',flexDirection:'column',gap:2}}>
                 {[
-                  {icon:'⬇',label:'PDF Report',color:'#93c5fd',action:()=>openOnePager(player)},
+                  {icon:'⬇',label:'PDF Report',color:'#93c5fd',action:()=>openOnePager(player,physicalData)},
                   {icon:'🖼',label:'Scouting Card',color:'#ff8fd4',action:()=>setShowScoutingCard(true)},
                   {icon:'⚡',label:'Quick Card',color:'#86efac',action:()=>setShowQuickCard(true)},
                   {icon:'📈',label:'Next Move Sheet',color:'#c4b5fd',action:()=>setShowNextMoveSheet(true)},
@@ -1602,6 +1612,9 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                       <button onClick={()=>setPhysExportSize('portrait')} style={{background:physExportSize==='portrait'?'#0e2040':'transparent',color:physExportSize==='portrait'?'#60a5fa':'#64748b',border:'none',padding:'3px 7px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>Portrait</button>
                       <button onClick={()=>setPhysExportSize('wide')} style={{background:physExportSize==='wide'?'#0e2040':'transparent',color:physExportSize==='wide'?'#60a5fa':'#64748b',border:'none',padding:'3px 7px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>16:9</button>
                     </div>
+                    {physExportSize==='wide'&&(
+                      <button onClick={()=>setPhysTop5Scatter(v=>!v)} title="16:9 export: replace the radar with age-vs-Grade dots across the Top 5 leagues (Next Move Sheet's own benchmark engine)" style={{background:'transparent',border:`1px solid ${physTop5Scatter?'#3b7de8':'#1e2d45'}`,color:physTop5Scatter?'#93c5fd':'#64748b',borderRadius:6,padding:'3px 8px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>vs Top 5 leagues</button>
+                    )}
                     <button onClick={exportPhysicalPng} disabled={physExportBusy} style={{background:'#0e2040',border:'1px solid #3b7de8',color:'#93c5fd',borderRadius:6,padding:'3px 9px',fontSize:10,fontWeight:700,cursor:'pointer',opacity:physExportBusy?0.6:1,whiteSpace:'nowrap'}}>{physExportBusy?'Exporting…':'⬇ PNG'}</button>
                     {physCompareOpen&&(
                       <div style={{position:'absolute',right:0,top:26,background:'#0d1220',border:'1px solid #1e2d45',borderRadius:8,padding:8,zIndex:30,minWidth:170,maxHeight:220,overflowY:'auto',boxShadow:'0 4px 20px rgba(0,0,0,.5)'}}>

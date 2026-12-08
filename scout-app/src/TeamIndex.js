@@ -1152,6 +1152,7 @@ export default function TeamIndex({ players = [], physicalData = null }) {
           allTeamSeasons={all.filter(t => t.team === reportTeam.team && teamCountry(t.league) === teamCountry(reportTeam.league)).map(t => ({ ...t, crest: undefined }))}
           allTeams={all}
           players={players}
+          physicalData={physicalData}
           onClose={() => setReportTeam(null)}
         />
       )}

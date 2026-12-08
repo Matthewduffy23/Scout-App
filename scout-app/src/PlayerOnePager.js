@@ -5,9 +5,53 @@ import { scoreBandColor, scoreLabel, scoreToStars, ROLE_KEY_LABELS, formatMV, fo
 // on disk. The local slugN()/photoUrl() that used to sit here disagreed with disk
 // for 2,562 players (single-token names, multi-word surnames, transliteration).
 import { photoUrl } from './photoName';
+// Optional Physical section (Phase A item 4) — same bar style as TeamReport.js's
+// "Areas to Improve" panel (radarColor fill, thin rounded-rect underneath a
+// label+value row), same 7 Athletic Grade metrics/benchmark-pool convention
+// (own-league percentile, physicalConfig.js's '_pct' fields) as everywhere
+// else physical is shown. radarColor is imported rather than re-derived —
+// one colour scale for every percentile bar in the app.
+import { radarColor } from './TeamReport';
+import { ATHLETIC_GRADE_METRIC_NAMES, PHYSICAL_METRICS, physicalFor } from './physicalConfig';
 
 const CREST_BASE = 'https://images.fotmob.com/image_resources/logo/teamlogo/';
 const FLAG_BASE = 'https://flagcdn.com/24x18/';
+
+const ONEPAGER_PHYSICAL_METRICS = ATHLETIC_GRADE_METRIC_NAMES.map(name => {
+  const key = name.replace(/ /g, '_');
+  return { key, short: (PHYSICAL_METRICS.find(m => m.key === key) || {}).short || name };
+});
+// Same season-recency order every other file duplicates (no single shared
+// copy — see PlayerCard.js's own SEASON_ORDER_ARR comment). Only used to
+// find the newest season with a physical.json record for this player.
+const ONEPAGER_SEASON_ORDER = ['2026-27','2026','2025-26','2025','2024-25','2024','2023-24','2023','2022-23','2022','2021-22','2021','2020-21','2020','2019-20','2018-19'];
+function newestPhysicalRecord(player, physicalData) {
+  if (!physicalData) return null;
+  for (const s of ONEPAGER_SEASON_ORDER) {
+    const rec = physicalFor(physicalData, player.id, s);
+    if (rec) return { rec, season: s };
+  }
+  return null;
+}
+// Bars: [name, pct] pairs -> the exact "Areas to Improve" markup (TeamReport.js's
+// weaknessesPanelHtml) — label left, percentile right (radarColor), thin
+// coloured bar beneath. Plain horizontal bars, not the 0-100 gradient
+// barHtml() above uses for season metrics.
+function improveStyleBarsHtml(rows) {
+  const ROW_H = 30;
+  return rows.map(([name, p], i) => `
+    <div style="position:relative;margin-top:${i ? 4 : 0}px;height:${ROW_H - 6}px;">
+      <span style="position:absolute;left:0;right:34px;top:0;font-size:11px;font-weight:600;
+                   color:#d1d5db;white-space:nowrap;overflow:hidden;">${name}</span>
+      <span style="position:absolute;right:0;top:-1px;font-size:12px;font-weight:800;
+                   color:${radarColor(p)};">${Math.round(p)}</span>
+      <div style="position:absolute;left:0;right:0;top:16px;height:5px;border-radius:3px;
+                  background:rgba(255,255,255,0.08);overflow:hidden;">
+        <div style="width:${Math.max(2, Math.min(100, p))}%;height:100%;
+                    background:${radarColor(p)};border-radius:3px;"></div>
+      </div>
+    </div>`).join('');
+}
 
 function starsHtml(score, size=16) {
   const stars = scoreToStars(score);
@@ -107,10 +151,18 @@ function formBars() {
   ).join('');
 }
 
-export function generateOnePager(player) {
+export function generateOnePager(player, physicalData=null) {
   // Latest season with metrics — the player card's rule. seasonsDetail[0] was the OLDEST
   // season (often a display-only youth row with no metrics, so the bars came out empty).
   const sd = latestSeasonDetail(player)||{};
+  // Optional Physical section (Phase A item 4): toggle defaults OFF (an
+  // unchecked on-page checkbox, not a print-time prompt — same
+  // contenteditable/no-print convention the rest of this report already
+  // uses), and the section/checkbox don't exist at all for a GK or a player
+  // with no physical.json record, since there's nothing to show either way.
+  const physRec = player.roleKey!=='GK' ? newestPhysicalRecord(player, physicalData) : null;
+  const physRows = physRec ? ONEPAGER_PHYSICAL_METRICS
+    .map(m=>[m.short, physRec.rec[m.key+'_pct']]).filter(([,p])=>p!=null) : [];
   const rcs = player.roleCareerScores||{};
   const sortedRoles = Object.entries(rcs).filter(([,v])=>Number.isFinite(v)).sort((a,b)=>b[1]-a[1]).slice(0,3);
   const topRole = sortedRoles[0]?.[0]||'—';
@@ -175,7 +227,11 @@ export function generateOnePager(player) {
 <div class="no-print" style="background:#0e2040;color:#e2e8f4;padding:10px 16px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:100;border-bottom:1px solid #1e3d7a">
   <strong style="color:#60a5fa">${player.name} — Scout Report</strong>
   <span style="opacity:.6;font-size:11px">Click fields to edit text · Then print to PDF</span>
-  <button onclick="window.print()" style="margin-left:auto;background:#3b7de8;color:#fff;border:none;padding:7px 16px;border-radius:6px;font-weight:700;cursor:pointer;font-size:12px">⬇ Save as PDF</button>
+  ${physRows.length ? `<label style="margin-left:auto;display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer">
+    <input type="checkbox" id="physToggle" onchange="document.getElementById('phys-section').style.display=this.checked?'block':'none'"/>
+    Show Physical section
+  </label>` : ''}
+  <button onclick="window.print()" style="${physRows.length?'':'margin-left:auto;'}background:#3b7de8;color:#fff;border:none;padding:7px 16px;border-radius:6px;font-weight:700;cursor:pointer;font-size:12px">⬇ Save as PDF</button>
 </div>
 
 <div class="page">
@@ -417,6 +473,17 @@ export function generateOnePager(player) {
     </div>
   </div>
 
+  ${physRows.length ? `
+  <!-- ═══ PHYSICAL (optional, toggle default off — see the no-print checkbox above) ═══ -->
+  <div id="phys-section" style="display:none;margin-top:14px;padding-top:12px;border-top:1px solid #374151">
+    <div style="font-size:10px;font-weight:800;color:#ec4899;letter-spacing:.1em;text-transform:uppercase;margin-bottom:8px">
+      Physical${physRec.season?` · ${physRec.season}`:''} <span style="color:#6b7280;font-weight:500;text-transform:none;letter-spacing:normal">— vs own league</span>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 28px;max-width:640px">
+      ${improveStyleBarsHtml(physRows)}
+    </div>
+  </div>` : ''}
+
 </div>
 </body>
 </html>`;
@@ -424,9 +491,9 @@ export function generateOnePager(player) {
   return html;
 }
 
-export function openOnePager(player) {
+export function openOnePager(player, physicalData=null) {
   let html;
-  try { html = generateOnePager(player); }
+  try { html = generateOnePager(player, physicalData); }
   catch (e) { console.error(e); alert('Could not generate the report — check the browser console for details.'); return; }
   const win = window.open('', '_blank', 'width=1200,height=800');
   if(!win) { alert('Please allow popups to generate the report.'); return; }
