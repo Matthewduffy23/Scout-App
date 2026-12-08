@@ -21,14 +21,14 @@ export {
 
 // ─── Colour cues ────────────────────────────────────────────────────────────
 // Matches the Squad Depth Streamlit app's player_css_color priority order
-// (ESC > loaned-out > youth > on-loan > contract-year bands > default white).
-// Two of its inputs don't exist in this app's player model: "loaned out" (no
-// boolean field) and "youth" (no flag) — loaned-out is skipped outright, and
-// youth is approximated as age <= 20, both deliberate, documented gaps rather
-// than silently-wrong guesses.
+// (loaned-out > youth > on-loan > contract-year bands > default white). ESC
+// eligibility was dropped per spec — not a Streamlit-parity gap, a deliberate
+// removal (see DEPTH_COLOR_LEGEND). Two of its remaining inputs don't exist
+// in this app's player model: "loaned out" (no boolean field) and "youth" (no
+// flag) — loaned-out is skipped outright, and youth is approximated as age <=
+// 20, both deliberate, documented gaps rather than silently-wrong guesses.
 export function depthPlayerColor(p, season) {
   if (!p) return '#ffffff';
-  if (p.escEligible) return '#60a5fa';                 // blue — ESC eligible
   if (p.age != null && p.age <= 20) return '#9ca3af';  // grey — youth (age proxy)
   if (p.onLoan) return '#22c55e';                       // green — on loan (incoming)
   const cy = Number(p.contractYear);
@@ -46,7 +46,6 @@ export const DEPTH_COLOR_LEGEND = [
   { color: '#f59e0b', label: 'Final year' },
   { color: '#22c55e', label: 'On loan' },
   { color: '#9ca3af', label: 'Youth (≤20)' },
-  { color: '#60a5fa', label: 'ESC eligible' },
 ];
 
 // ─── Landscape pitch (1:1 port of the Streamlit depth-chart app's "Canva"

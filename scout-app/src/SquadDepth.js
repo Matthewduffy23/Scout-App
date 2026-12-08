@@ -6,10 +6,11 @@
 // for the Team Report XI panel — reused here rather than duplicated), same
 // move/reorder + add-any-player/typed-name + remove editor (TeamReport.js's
 // XiSlotEditor, likewise reused as-is), and the same colour-cue priority order
-// (Pitch.js's depthPlayerColor — ESC blue > youth grey > on-loan green >
-// contract-year red/amber > white). Two of the Streamlit app's cues have no
-// equivalent field in this app's player data ("loaned out", a dedicated youth
-// flag) — documented in Pitch.js rather than silently dropped.
+// minus ESC (Pitch.js's depthPlayerColor — youth grey > on-loan green >
+// contract-year red/amber > white; ESC blue was dropped per spec, not ported).
+// Two of the Streamlit app's remaining cues have no equivalent field in this
+// app's player data ("loaned out", a dedicated youth flag) — documented in
+// Pitch.js rather than silently dropped.
 //
 // Deliberate departure from the Streamlit app: that app lets you drag players
 // directly on the pitch graphic. This app's export tools (Team Report, Next
