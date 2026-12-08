@@ -109,6 +109,11 @@ const normTeamKey = (t) => String(t || '').trim().toLowerCase();
 // Israel 1, Portugal 2 — not a league_styles.json/player.league naming
 // mismatch (toBareLeague resolves all of them to the right key).
 const hasStyleData = (data, bare) => !!(data && data.leagues && data.leagues[bare] && data.leagues[bare].level != null);
+// Item 2: a Projection step is either a specific club or a whole league
+// (flag/logo + name, optional 3-suggested-clubs sub-list). An unfilled slot
+// is still `{kind}` (no team/league) rather than bare null, so the sidebar
+// remembers which picker (Club vs League) to show before anything's chosen.
+const isPickFilled = (p) => !!(p && (p.kind === 'league' ? p.league : p.team));
 
 // Season label order (duplicated from constants.js's own ALL_SEASONS/SEASON_ORDER
 // lists — same season-transition gotcha flagged everywhere else that keeps a
@@ -1482,35 +1487,40 @@ function defaultProjectionImprovePoints(breakdownAll, roleKey, n = 3) {
     .slice(0, n)
     .map(d => fitNoteSentence({ ...d, kind: 'down' }, roleKey));
 }
-const PROJ_BADGE_W = 168, PROJ_GAP = 14;
-function ProjectionClubBadge({ crestId, team, league, grade, isCurrent, t }) {
+// Item 2 redesign: bigger centred crests/logos, name+league under each step,
+// arrows+timeframe centred between steps, no fit grades (dropped per spec —
+// the sidebar's own grade override lived only here, so it's gone, not just
+// hidden). crestSize shrinks as more steps are on the canvas so 2 or 3 steps
+// never crowd a 1920-wide card.
+function ProjectionClubBadge({ crestId, team, league, isCurrent, crestSize, t }) {
   return (
-    <div style={{ width: PROJ_BADGE_W, flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
-      <Crest id={crestId} size={48} />
-      <div style={{ fontSize: FS_LIST, fontWeight: 700, color: t.text, marginTop: 8, lineHeight: 1.2, maxHeight: 36, overflow: 'hidden' }}>{team}</div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 4, minWidth: 0 }}>
-        <Flag league={league} w={16} h={11} />
-        <span style={{ fontSize: FS_LABEL, color: t.textFaint, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{toBareLeague(league)}</span>
+    <div style={{ width: crestSize + 110, flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
+      <Crest id={crestId} size={crestSize} />
+      <div style={{ fontSize: FS_TITLE, fontWeight: 800, color: t.text, marginTop: 14, lineHeight: 1.25, maxWidth: crestSize + 100 }}>{team}</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 7, minWidth: 0 }}>
+        <Flag league={league} w={18} h={12} />
+        <span style={{ fontSize: FS_LIST, color: t.textFaint, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{toBareLeague(league)}</span>
       </div>
-      {isCurrent
-        ? <div style={{ fontSize: FS_LABEL, color: t.textFaint, fontWeight: 700, marginTop: 8, textTransform: 'uppercase', letterSpacing: '.04em' }}>Now</div>
-        : <div style={{ fontSize: 24, fontWeight: 800, color: grade ? GRADE_COLORS[grade] : t.textFaint, marginTop: 6 }}>{grade || '—'}</div>}
+      {isCurrent && <div style={{ fontSize: FS_LABEL, color: t.textFaint, fontWeight: 700, marginTop: 12, textTransform: 'uppercase', letterSpacing: '.05em' }}>Current club</div>}
     </div>
   );
 }
-function ProjectionArrow({ timeframe, improvePoints, t }) {
+// A league-wide step (Item 2: "each step can be a CLUB or a LEAGUE") — flag/
+// logo + name, with an optional "Show 3 suggested clubs" sub-list (auto from
+// Club Fit for that league, editable per slot in the sidebar).
+function ProjectionLeagueBadge({ info, crestSize, crestMap, t }) {
   return (
-    <div style={{ flex: 1, minWidth: 90, display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: 4 }}>
-      <div style={{ fontSize: FS_LABEL, fontWeight: 700, color: t.accent, marginBottom: 6, whiteSpace: 'nowrap' }}>{timeframe}</div>
-      <svg width="100%" height="10" viewBox="0 0 100 10" preserveAspectRatio="none" style={{ display: 'block', width: '100%' }}>
-        <line x1="0" y1="5" x2="92" y2="5" stroke={t.axisLine} strokeWidth="1.6" />
-        <path d="M 86 1 L 94 5 L 86 9" fill="none" stroke={t.axisLine} strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
-      </svg>
-      {improvePoints.length > 0 && (
-        <div style={{ marginTop: 8, width: '100%', boxSizing: 'border-box', padding: '0 4px' }}>
-          {improvePoints.map((pt, i) => (
-            <div key={i} style={{ fontSize: FS_LABEL - 1, color: t.textDim, lineHeight: 1.35, marginBottom: 3, textAlign: 'left' }}>
-              <span style={{ color: t.textFaint }}>— </span>{pt}
+    <div style={{ width: crestSize + 130, flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
+      <LeagueBadge league={info.league} size={crestSize} />
+      <div style={{ fontSize: FS_TITLE, fontWeight: 800, color: t.text, marginTop: 14, lineHeight: 1.25 }}>{toBareLeague(info.league)}</div>
+      <div style={{ fontSize: FS_LIST, color: t.textFaint, marginTop: 6 }}>{countryOf(info.league)}</div>
+      {info.showSuggested && info.suggestedClubs.length > 0 && (
+        <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 9, width: '100%' }}>
+          <div style={{ fontSize: FS_LABEL, color: t.textFaint, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em' }}>Clubs to target</div>
+          {info.suggestedClubs.map(c => (
+            <div key={`${c.team}|${c.league}`} style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'center' }}>
+              <Crest id={crestMap.get(`${c.team}|${c.league}`)} size={24} />
+              <span style={{ fontSize: FS_LIST - 1, color: t.text, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.team}</span>
             </div>
           ))}
         </div>
@@ -1518,26 +1528,49 @@ function ProjectionArrow({ timeframe, improvePoints, t }) {
     </div>
   );
 }
-// `picks`: [{ key, club:{team,league,finalFit}, crestId, timeframe, improvePoints, grade }],
-// one per chosen target club (2-3), already resolved by the modal (grade
-// override / edited timeframe / edited improve points merged in, same
-// convention as spotlightClubInfo).
-function ProjectionSection({ box, player, picks, t }) {
+function ProjectionArrow({ timeframe, improvePoints, t }) {
   return (
-    <SectionFrame title="Projection" subtitle="Pathway to 2-3 target clubs, with what to improve and a timeframe for each step." style={box} t={t}>
+    <div style={{ flex: '1 1 140px', minWidth: 130, maxWidth: 260, display: 'flex', flexDirection: 'column', alignItems: 'center', paddingTop: 8 }}>
+      <div style={{ fontSize: FS_LIST, fontWeight: 700, color: t.accent, marginBottom: 12, whiteSpace: 'nowrap' }}>{timeframe}</div>
+      <svg width="100%" height="12" viewBox="0 0 100 12" preserveAspectRatio="none" style={{ display: 'block', width: '100%' }}>
+        <line x1="2" y1="6" x2="92" y2="6" stroke={t.axisLine} strokeWidth="2" />
+        <path d="M 84 1 L 94 6 L 84 11" fill="none" stroke={t.axisLine} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+      </svg>
+      {improvePoints.length > 0 && (
+        <div style={{ marginTop: 14, width: '100%', boxSizing: 'border-box', padding: '0 8px' }}>
+          {improvePoints.map((pt, i) => (
+            <div key={i} style={{ fontSize: FS_LIST - 1, color: t.textDim, lineHeight: 1.4, marginBottom: 7, textAlign: 'center' }}>
+              <span style={{ color: t.accent }}>• </span>{pt}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+// `picks`: [{ key, kind:'club'|'league', club?, league?, crestId?, timeframe,
+// improvePoints, showSuggested?, suggestedClubs? }], one per chosen step
+// (2-3), already resolved by the modal (edited timeframe/improve points/
+// suggested clubs merged in, same convention as spotlightClubInfo).
+function ProjectionSection({ box, player, picks, crestMap, t }) {
+  const crestSize = picks.length <= 1 ? 88 : picks.length === 2 ? 76 : 64;
+  return (
+    <SectionFrame title="Projection" subtitle="Pathway to 2-3 target clubs or leagues, with what to improve and a timeframe for each step." style={box} t={t}>
       {picks.length ? (
-        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'flex-start', gap: PROJ_GAP, overflow: 'hidden' }}>
-          <ProjectionClubBadge crestId={player.teamFotmobId} team={player.team} league={player.league} isCurrent t={t} />
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', gap: 6, overflow: 'hidden', padding: '10px 8px' }}>
+          <ProjectionClubBadge crestId={player.teamFotmobId} team={player.team} league={player.league} isCurrent crestSize={crestSize} t={t} />
           {picks.map(info => (
             <React.Fragment key={info.key}>
               <ProjectionArrow timeframe={info.timeframe} improvePoints={info.improvePoints} t={t} />
-              <ProjectionClubBadge crestId={info.crestId} team={info.club.team} league={info.club.league} grade={info.grade} t={t} />
+              {info.kind === 'league'
+                ? <ProjectionLeagueBadge info={info} crestSize={crestSize} crestMap={crestMap} t={t} />
+                : <ProjectionClubBadge crestId={info.crestId} team={info.club.team} league={info.club.league} crestSize={crestSize} t={t} />}
             </React.Fragment>
           ))}
         </div>
       ) : (
         <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: t.textFaint, fontSize: FS_LIST }}>
-          Pick 2-3 target clubs in the sidebar.
+          Pick 2-3 target clubs or leagues in the sidebar.
         </div>
       )}
     </SectionFrame>
@@ -1747,6 +1780,53 @@ export function ClubPickerInput({ players, value, onChange, placeholder = 'Searc
             <div key={`${c.team}|${c.league}`} onClick={() => { onChange(c); setQ(''); }}
               style={{ padding: '6px 9px', fontSize: FS_LABEL, color: '#e2e8f4', cursor: 'pointer', borderBottom: '1px solid #13233d' }}>
               {c.team}<span style={{ color: '#64748b' }}> — {toBareLeague(c.league)}</span>
+            </div>
+          )) : <div style={{ padding: '6px 9px', fontSize: FS_AXIS, color: '#64748b' }}>No match.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+// Same search-as-you-type convention as useClubSearch/ClubPickerInput above,
+// for a Projection league-step (Item 2: a step can be a whole league, not
+// just one club).
+function useLeagueSearch(players, query) {
+  return useMemo(() => {
+    const q = String(query || '').trim().toLowerCase();
+    if (q.length < 1) return [];
+    const seen = new Set();
+    const out = [];
+    for (const p of (players || [])) {
+      if (!p || !p.league || seen.has(p.league)) continue;
+      if (!p.league.toLowerCase().includes(q)) continue;
+      seen.add(p.league);
+      out.push(p.league);
+    }
+    return out.sort((a, b) => toBareLeague(a).localeCompare(toBareLeague(b))).slice(0, 30);
+  }, [players, query]);
+}
+export function LeaguePickerInput({ players, value, onChange, placeholder = 'Search any league…' }) {
+  const [q, setQ] = useState('');
+  const choices = useLeagueSearch(players, q);
+  if (value) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ ...qcInputStyle, flex: 1, display: 'flex', alignItems: 'center', overflow: 'hidden' }}>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{toBareLeague(value)}</span>
+        </div>
+        <button type="button" onClick={() => onChange(null)} style={{ padding: '6px 9px', background: 'none', border: '1px solid #1e2d45', borderRadius: 6, color: '#f87171', fontSize: FS_AXIS, cursor: 'pointer', flexShrink: 0 }}>✕</button>
+      </div>
+    );
+  }
+  return (
+    <div>
+      <input style={qcInputStyle} value={q} onChange={e => setQ(e.target.value)} placeholder={placeholder} />
+      {q.trim().length >= 1 && (
+        <div style={{ border: '1px solid #1e2d45', borderRadius: 6, marginTop: 4, maxHeight: 150, overflowY: 'auto', background: '#0e1e38' }}>
+          {choices.length ? choices.map(lg => (
+            <div key={lg} onClick={() => { onChange(lg); setQ(''); }}
+              style={{ padding: '6px 9px', fontSize: FS_LABEL, color: '#e2e8f4', cursor: 'pointer', borderBottom: '1px solid #13233d' }}>
+              {toBareLeague(lg)}
             </div>
           )) : <div style={{ padding: '6px 9px', fontSize: FS_AXIS, color: '#64748b' }}>No match.</div>}
         </div>
@@ -2231,26 +2311,50 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
   const setStyleTagHidden = (key, hidden) => mergeClubEdit(key, { styleTagHidden: hidden });
   const setGradeOverride = (key, grade) => mergeClubEdit(key, { gradeOverride: grade || null });
 
-  // ── Projection (Phase B) ──────────────────────────────────────────────────
-  // 2-3 target-club picks, same clubFitAll-lookup + breakdown convention as
-  // Spotlight above (one engine, not a second copy) — defaults to the
-  // player's top 2 overall fits once clubFitAll is ready.
+  // ── Projection (Phase B, redesigned Item 2) ───────────────────────────────
+  // 2-3 steps, each a club OR a whole league, same clubFitAll-lookup +
+  // breakdown convention as Spotlight above (one engine, not a second copy)
+  // — defaults to the player's top 2 overall club fits once clubFitAll is
+  // ready. An unfilled slot is `{kind}` (no team/league), never bare null,
+  // so the sidebar remembers which picker to show before anything's chosen
+  // (see isPickFilled above).
   const [projectionPicks, setProjectionPicks] = useState(null); // null until auto-filled
-  const [projectionEdits, setProjectionEdits] = useState({}); // key "team|league" -> { timeframe, improvePoints, gradeOverride }
+  const [projectionEdits, setProjectionEdits] = useState({}); // key -> { timeframe, improvePoints, showSuggested, suggestedClubs }
   useEffect(() => {
     if (projectionPicks || !clubFitAll.length) return;
-    setProjectionPicks(clubFitAll.slice(0, 2).map(c => ({ team: c.team, league: c.league })));
+    setProjectionPicks(clubFitAll.slice(0, 2).map(c => ({ kind: 'club', team: c.team, league: c.league })));
   }, [clubFitAll, projectionPicks]);
-  const setProjectionPick = (i, val) => setProjectionPicks(ps => { const next = [...(ps || [null, null, null])]; next[i] = val; return next.filter(Boolean); });
-  const addProjectionSlot = () => setProjectionPicks(ps => (ps && ps.length < 3) ? [...ps, null] : (ps || [null]));
+  const setProjectionPickClub = (i, val) => setProjectionPicks(ps => {
+    const next = [...(ps || [])];
+    next[i] = val ? { kind: 'club', team: val.team, league: val.league } : { kind: 'club' };
+    return next;
+  });
+  const setProjectionPickLeague = (i, leagueStr) => setProjectionPicks(ps => {
+    const next = [...(ps || [])];
+    next[i] = leagueStr ? { kind: 'league', league: leagueStr } : { kind: 'league' };
+    return next;
+  });
+  const setProjectionPickKind = (i, kind) => setProjectionPicks(ps => {
+    const next = [...(ps || [])];
+    next[i] = { kind };
+    return next;
+  });
+  const addProjectionSlot = () => setProjectionPicks(ps => (ps && ps.length < 3) ? [...ps, { kind: 'club' }] : (ps || [{ kind: 'club' }]));
   const removeProjectionSlot = (i) => setProjectionPicks(ps => (ps || []).filter((_, j) => j !== i));
 
   const projectionBase = useMemo(() => {
-    return (projectionPicks || []).filter(Boolean).map(pick => {
+    return (projectionPicks || []).filter(isPickFilled).map(pick => {
+      if (pick.kind === 'league') {
+        const key = `league|${pick.league}`;
+        const leagueClubs = clubFitAll.filter(c => c.league === pick.league).sort((a, b) => (b.finalFit || 0) - (a.finalFit || 0));
+        const topClub = leagueClubs[0] || null;
+        const breakdownAll = topClub ? clubFitBreakdown(player, players, topClub.team, topClub.league) : [];
+        return { key, kind: 'league', league: pick.league, leagueClubs, breakdownAll };
+      }
       const club = clubFitAll.find(c => normTeamKey(c.team) === normTeamKey(pick.team) && c.league === pick.league) || { team: pick.team, league: pick.league, finalFit: null };
       const key = `${club.team}|${club.league}`;
       const breakdownAll = clubFitBreakdown(player, players, club.team, club.league);
-      return { key, club, breakdownAll };
+      return { key, kind: 'club', club, breakdownAll };
     });
   }, [projectionPicks, clubFitAll, player, players]);
   const projectionBaseByKey = useMemo(() => new Map(projectionBase.map(b => [b.key, b])), [projectionBase]);
@@ -2258,18 +2362,32 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
   const projectionClubInfo = useMemo(() => projectionBase.map(base => {
     const edit = projectionEdits[base.key] || {};
     const improvePoints = edit.improvePoints ?? defaultProjectionImprovePoints(base.breakdownAll, player.roleKey);
+    const timeframe = edit.timeframe ?? '12–18 months';
+    if (base.kind === 'league') {
+      const defaultSuggested = base.leagueClubs.slice(0, 3).map(c => ({ team: c.team, league: c.league }));
+      const suggestedClubs = (edit.suggestedClubs ?? defaultSuggested).map((sc, i) => sc || defaultSuggested[i] || null).filter(Boolean);
+      return {
+        key: base.key, kind: 'league', league: base.league, timeframe, improvePoints,
+        showSuggested: edit.showSuggested ?? false,
+        suggestedClubs,
+      };
+    }
     return {
-      key: base.key, club: base.club, crestId: crestMap.get(base.key),
-      timeframe: edit.timeframe ?? '12–18 months',
-      improvePoints,
-      grade: edit.gradeOverride || fitGrade(base.club.finalFit) || null,
-      gradeIsOverride: !!edit.gradeOverride,
+      key: base.key, kind: 'club', club: base.club, crestId: crestMap.get(base.key),
+      timeframe, improvePoints,
     };
   }), [projectionBase, projectionEdits, player.roleKey, crestMap]);
 
   const mergeProjectionEdit = (key, patch) => setProjectionEdits(prev => ({ ...prev, [key]: { ...prev[key], ...patch } }));
   const setProjectionTimeframe = (key, tf) => mergeProjectionEdit(key, { timeframe: tf });
-  const setProjectionGrade = (key, g) => mergeProjectionEdit(key, { gradeOverride: g || null });
+  const setProjectionSuggestedToggle = (key, show) => mergeProjectionEdit(key, { showSuggested: show });
+  const setProjectionSuggestedClub = (key, i, val) => {
+    const base = projectionBaseByKey.get(key);
+    const defaultSuggested = base ? base.leagueClubs.slice(0, 3).map(c => ({ team: c.team, league: c.league })) : [];
+    const cur = (projectionEdits[key] || {}).suggestedClubs ?? defaultSuggested;
+    const next = [...cur]; next[i] = val;
+    mergeProjectionEdit(key, { suggestedClubs: next });
+  };
   const setProjectionImprovePoint = (key, i, text) => {
     const base = projectionBaseByKey.get(key);
     const cur = (projectionEdits[key] || {}).improvePoints ?? defaultProjectionImprovePoints(base?.breakdownAll || [], player.roleKey);
@@ -2340,7 +2458,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
       case 'clubfit': return clubFitMode === 'spotlight'
         ? { box, clubsInfo: spotlightClubInfo, roleLabel: ROLE_GROUP_LABELS[player.roleKey] || player.roleKey, showMode: clubFitShowMode, t }
         : { box, clubFitAll, stepUpDotLeagues, sameLevelDotLeagues, perCol: clubFitPerCol, columns: clubFitColumns, myPicks: clubFitMyPicks, crestMap, showMode: clubFitShowMode, t };
-      case 'projection': return { box, player, picks: projectionClubInfo, t };
+      case 'projection': return { box, player, picks: projectionClubInfo, crestMap, t };
       default: return { box, t };
     }
   };
@@ -2584,55 +2702,75 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
             <div style={{ marginBottom: 16, border: `1px solid ${cfgBorder}`, borderRadius: 8, padding: 10 }}>
               <div style={sectionLabel}>Projection</div>
               <div style={{ fontSize: 10.5, color: cfgFaint, marginBottom: 10, lineHeight: 1.4 }}>
-                Pick 2-3 target clubs — defaults to the player's top fits. "What to improve" is auto-suggested
-                from his biggest gaps vs a typical player at that club/position (blanket rule); edit freely.
+                Pick 2-3 steps, each a club or a whole league — defaults to the player's top club fits. "What to
+                improve" is auto-suggested from his biggest gaps vs a typical player there (blanket rule); edit freely.
               </div>
               {(projectionPicks || []).map((pick, i) => {
-                if (!pick) {
+                const filled = isPickFilled(pick);
+                const kind = (pick && pick.kind) || 'club';
+                const kindToggle = (
+                  <div style={{ display: 'flex', gap: 5, marginTop: 8, marginBottom: 8 }}>
+                    <button type="button" onClick={() => setProjectionPickKind(i, 'club')} style={{ flex: 1, fontSize: 10.5, padding: '5px 0', borderRadius: 5, cursor: 'pointer',
+                      border: `1px solid ${kind === 'club' ? '#3b7de8' : cfgBorder}`, background: kind === 'club' ? '#0e2040' : 'none', color: kind === 'club' ? '#93c5fd' : cfgFaint, fontWeight: 700 }}>Club</button>
+                    <button type="button" onClick={() => setProjectionPickKind(i, 'league')} style={{ flex: 1, fontSize: 10.5, padding: '5px 0', borderRadius: 5, cursor: 'pointer',
+                      border: `1px solid ${kind === 'league' ? '#3b7de8' : cfgBorder}`, background: kind === 'league' ? '#0e2040' : 'none', color: kind === 'league' ? '#93c5fd' : cfgFaint, fontWeight: 700 }}>League</button>
+                  </div>
+                );
+                if (!filled) {
                   return (
                     <div key={i} style={{ marginBottom: 14 }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <label style={qcLabelStyle}>Club {i + 1}</label>
+                        <label style={qcLabelStyle}>Step {i + 1}</label>
                         {(projectionPicks || []).length > 2 && (
                           <button type="button" onClick={() => removeProjectionSlot(i)} style={{ padding: '2px 7px', background: 'none', border: `1px solid ${cfgBorder}`, borderRadius: 5, color: '#f87171', fontSize: 10, cursor: 'pointer' }}>Remove</button>
                         )}
                       </div>
-                      <ClubPickerInput players={players} value={null} onChange={v => setProjectionPick(i, v)} />
+                      {kindToggle}
+                      {kind === 'league'
+                        ? <LeaguePickerInput players={players} value={null} onChange={v => setProjectionPickLeague(i, v)} />
+                        : <ClubPickerInput players={players} value={null} onChange={v => setProjectionPickClub(i, v)} />}
                     </div>
                   );
                 }
-                const base = projectionBase.find(b => normTeamKey(b.club.team) === normTeamKey(pick.team) && b.club.league === pick.league);
+                const base = kind === 'league'
+                  ? projectionBase.find(b => b.kind === 'league' && b.league === pick.league)
+                  : projectionBase.find(b => b.kind === 'club' && normTeamKey(b.club.team) === normTeamKey(pick.team) && b.club.league === pick.league);
                 const info = base ? projectionClubInfo.find(c => c.key === base.key) : null;
                 if (!base || !info) return <div key={i} style={{ marginBottom: 14, fontSize: 10.5, color: cfgFaint, fontStyle: 'italic' }}>Loading…</div>;
                 return (
                   <div key={base.key} style={{ marginBottom: 14, paddingBottom: 14, borderBottom: i < (projectionPicks.length - 1) ? `1px solid ${cfgBorder}` : 'none' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <label style={qcLabelStyle}>Club {i + 1}</label>
+                      <label style={qcLabelStyle}>Step {i + 1}</label>
                       {(projectionPicks || []).length > 2 && (
                         <button type="button" onClick={() => removeProjectionSlot(i)} style={{ padding: '2px 7px', background: 'none', border: `1px solid ${cfgBorder}`, borderRadius: 5, color: '#f87171', fontSize: 10, cursor: 'pointer' }}>Remove</button>
                       )}
                     </div>
-                    <ClubPickerInput players={players} value={{ team: base.club.team, league: base.club.league }} onChange={v => setProjectionPick(i, v)} />
+                    {kindToggle}
+                    {kind === 'league'
+                      ? <LeaguePickerInput players={players} value={pick.league} onChange={v => setProjectionPickLeague(i, v)} />
+                      : <ClubPickerInput players={players} value={{ team: base.club.team, league: base.club.league }} onChange={v => setProjectionPickClub(i, v)} />}
 
                     <label style={{ ...qcLabelStyle, marginTop: 10, display: 'block' }}>Timeframe</label>
                     <input style={qcInputStyle} value={info.timeframe} onChange={e => setProjectionTimeframe(base.key, e.target.value)} placeholder="12–18 months" />
 
-                    <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 5 }}>
-                      <span style={{ fontSize: 10.5, fontWeight: 700, color: cfgFaint, textTransform: 'uppercase', letterSpacing: '.04em' }}>
-                        Fit grade {!info.gradeIsOverride && info.grade ? <span style={{ color: cfgFaint, fontWeight: 500, textTransform: 'none' }}>(auto {info.grade})</span> : null}
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', gap: 5, marginBottom: 10 }}>
-                      <button type="button" onClick={() => setProjectionGrade(base.key, null)} style={{ flex: 1.4, fontSize: 10.5, padding: '5px 0', borderRadius: 5, cursor: 'pointer',
-                        border: `1px solid ${!info.gradeIsOverride ? '#3b7de8' : cfgBorder}`, background: !info.gradeIsOverride ? '#0e2040' : 'none', color: !info.gradeIsOverride ? '#93c5fd' : cfgFaint, fontWeight: 700 }}>Auto</button>
-                      {['A', 'B', 'C', 'D', 'E'].map(g => (
-                        <button key={g} type="button" onClick={() => setProjectionGrade(base.key, g)} style={{ flex: 1, fontSize: 10.5, padding: '5px 0', borderRadius: 5, cursor: 'pointer',
-                          border: `1px solid ${info.gradeIsOverride && info.grade === g ? GRADE_COLORS[g] : cfgBorder}`, background: info.gradeIsOverride && info.grade === g ? `${GRADE_COLORS[g]}22` : 'none',
-                          color: info.gradeIsOverride && info.grade === g ? GRADE_COLORS[g] : cfgFaint, fontWeight: 700 }}>{g}</button>
-                      ))}
-                    </div>
+                    {kind === 'league' && (
+                      <div style={{ marginTop: 10 }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                          <input type="checkbox" checked={info.showSuggested} onChange={e => setProjectionSuggestedToggle(base.key, e.target.checked)} />
+                          <span style={{ fontSize: 10.5, color: cfgText }}>Show 3 suggested clubs</span>
+                        </label>
+                        {info.showSuggested && (
+                          <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            {[0, 1, 2].map(si => (
+                              <ClubPickerInput key={si} players={players} value={info.suggestedClubs[si] || null}
+                                onChange={v => setProjectionSuggestedClub(base.key, si, v)} placeholder={`Suggested club ${si + 1}…`} />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
-                    <label style={{ ...qcLabelStyle, display: 'block', marginBottom: 5 }}>What to improve ({info.improvePoints.length}/3)</label>
+                    <label style={{ ...qcLabelStyle, display: 'block', marginBottom: 5, marginTop: 10 }}>What to improve ({info.improvePoints.length}/3)</label>
                     {info.improvePoints.map((pt, pi) => (
                       <div key={pi} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 5 }}>
                         <input style={{ ...qcInputStyle, flex: 1 }} value={pt} onChange={e => setProjectionImprovePoint(base.key, pi, e.target.value)} />
@@ -2646,7 +2784,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
                 );
               })}
               {(projectionPicks || []).length < 3 && (
-                <button type="button" onClick={addProjectionSlot} style={{ width: '100%', padding: '6px 0', background: 'none', border: `1px dashed ${cfgBorder}`, borderRadius: 6, color: cfgFaint, fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>+ Add a 3rd club</button>
+                <button type="button" onClick={addProjectionSlot} style={{ width: '100%', padding: '6px 0', background: 'none', border: `1px dashed ${cfgBorder}`, borderRadius: 6, color: cfgFaint, fontSize: 10.5, fontWeight: 700, cursor: 'pointer' }}>+ Add a 3rd step</button>
               )}
             </div>
           )}
