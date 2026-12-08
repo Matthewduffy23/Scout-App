@@ -85,7 +85,10 @@ export function canvaSlotPx(slotX, slotY, slotId) {
   const Y_MIN = 7.0, Y_MAX = 87.0, INNER_PAD_X = 20, INNER_PAD_Y = 12;
   let adjustedX = slotX;
   if (slotId === 'LWB' || slotId === 'RWB') adjustedX = slotX < 50 ? 1 : 99;
-  const lxPct = 1.0 - (slotY - Y_MIN) / (Y_MAX - Y_MIN);
+  // Clamped to [0,1]: GK sits at slot.y=89, just past Y_MAX(87), so the raw
+  // formula went slightly negative and pushed the GK badge/name left of the
+  // pitch's own border (CPX) — clamping keeps every slot's anchor inside it.
+  const lxPct = Math.max(0, Math.min(1, 1.0 - (slotY - Y_MIN) / (Y_MAX - Y_MIN)));
   const lx = CPX + INNER_PAD_X + lxPct * (CPW - 2 * INNER_PAD_X);
   const lyPct = adjustedX / 100.0;
   const ly = CPY + INNER_PAD_Y + lyPct * (CPH - 2 * INNER_PAD_Y);

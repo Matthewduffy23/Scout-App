@@ -28,7 +28,7 @@ import {
 import {
   FORMATIONS, buildXI, faceImage, FACE_BG, SILHOUETTE, gradeColor, bestRole, allToks,
   depthPlayerColor, DEPTH_COLOR_LEGEND, slotRoleScore,
-  CANVA_W, CANVA_H, CPX, CPY, CPW, landscapePitchHtml, canvaSlotPx, canvaBadgeHtml, canvaLegendBarHtml,
+  CANVA_W, CANVA_H, CPX, CPY, CPW, CPH, landscapePitchHtml, canvaSlotPx, canvaBadgeHtml,
 } from './Pitch';
 import { THEMES } from './NextMoveSheet';
 
@@ -68,21 +68,35 @@ function imageUrlsFor(team, shown) {
 // to 6, so rows past the starter are sized down a touch from the literal
 // 29px/20px the Streamlit app uses, to keep a full slot legible — a
 // deliberate, documented departure, not a silent guess.
+// Contract years render as a small rounded pill (status colour, faded fill)
+// trailing the name — not "+2" glued straight onto it as plain text — so the
+// name itself stays the dominant, clean element of the row. The multi-
+// position marker stays a plain superscript "*" right after the name (its
+// meaning is spelled out once, in the bottom legend, not per-row).
+function contractPillHtml(p, season, col, fsz) {
+  const yr = contractLeft(p, season);
+  const label = p.onLoan ? 'Loan' : yr;
+  if (!label) return '';
+  const pillFsz = Math.max(11, Math.round(fsz * 0.47));
+  return `<span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:9px;
+              background:${col}2b;color:${col};font-size:${pillFsz}px;font-weight:800;
+              vertical-align:middle;position:relative;top:-${Math.round(fsz * 0.18)}px;white-space:nowrap;">${esc(label)}</span>`;
+}
 function depthNodeHtml(slot, starter, depth, season, depthShown) {
   const { x, y, transform, align } = canvaSlotPx(slot.x, slot.y, slot.id);
   const list = [starter, ...(depth || [])].filter(Boolean).slice(0, 1 + depthShown);
   let rows = '';
   list.forEach((p, i) => {
     const col = depthPlayerColor(p, season);
-    const yr = contractLeft(p, season);
-    const multi = allToks(p.position || '').length >= 4 ? ' *' : '';
-    const suffix = p.onLoan ? ` L${multi}` : `${yr}${multi}`;
+    const multi = allToks(p.position || '').length >= 4;
     const fw = i === 0 ? '700' : '400';
-    const fsz = i === 0 ? '29px' : '20px';
-    const mt = i === 0 ? '' : 'margin-top:5px;';
+    const fsz = i === 0 ? 32 : 21;
+    const mt = i === 0 ? '' : 'margin-top:9px;';
     const typed = p._typed ? 'font-style:italic;opacity:.82;' : '';
-    rows += `<div style="color:${col};font-size:${fsz};line-height:1.4;font-weight:${fw};${mt}${typed}
-                white-space:nowrap;text-shadow:0 0 6px rgba(0,0,0,1);">${esc(p.name)}${suffix}</div>`;
+    const star = multi ? `<span style="font-size:${Math.round(fsz * 0.55)}px;opacity:.7;">&thinsp;*</span>` : '';
+    const pill = contractPillHtml(p, season, col, fsz);
+    rows += `<div style="color:${col};font-size:${fsz}px;line-height:1.4;font-weight:${fw};${mt}${typed}
+                white-space:nowrap;text-shadow:0 0 6px rgba(0,0,0,1);">${esc(p.name)}${star}${pill}</div>`;
   });
   if (!rows) rows = `<div style="color:#4b5563;font-size:21px;">&#8212;</div>`;
   return `<div style="position:absolute;left:${x}px;top:${y}px;transform:${transform};
@@ -131,6 +145,56 @@ function bestXiNodeHtml(slot, starter, season, th, photoOverrides) {
   </div>`;
 }
 
+// ─── Header / footer bars (Item 4 redesign) ────────────────────────────────
+// A real header, same convention as every other export in the app (crest +
+// identity left, sheet title right) instead of the old single thin top strip
+// that doubled as the legend. The colour legend now lives in its own bottom
+// bar so the header can stay purely identity + title, matching how Next Move
+// Sheet/QuickCard etc. separate "who/what this is" from "how to read it".
+const SD_HDR_H = 150, SD_FOOT_H = 64, SD_GAP = 16;
+function squadDepthHeaderHtml(team, mode, formation, th) {
+  const crestUrl = teamCrest(team.team);
+  const logoUrl = leagueLogo(team.league);
+  const flagUrl = leagueFlag(team.league);
+  const leagueName = esc(leagueDisplayName ? leagueDisplayName(team.league) : team.league);
+  const title = mode === 'bestxi' ? 'Best XI' : 'Squad Depth';
+  const crestSize = 98, crestTop = Math.round((SD_HDR_H - crestSize) / 2);
+  const crestHtml = crestUrl
+    ? `<img src="${esc(crestUrl)}" style="position:absolute;left:44px;top:${crestTop}px;width:${crestSize}px;height:${crestSize}px;object-fit:contain;" />`
+    : '';
+  const badgeHtml = logoUrl
+    ? `<img src="${esc(logoUrl)}" style="width:24px;height:24px;object-fit:contain;flex-shrink:0;"
+         onerror="this.onerror=null;${flagUrl ? `this.src='${esc(flagUrl)}';this.style.objectFit='cover';this.style.borderRadius='2px';this.style.width='24px';this.style.height='16px';` : "this.style.opacity=0;"}" />`
+    : (flagUrl ? `<img src="${esc(flagUrl)}" style="width:24px;height:16px;object-fit:cover;border-radius:2px;flex-shrink:0;" />` : '');
+  const textLeft = crestUrl ? 44 + crestSize + 24 : 44;
+  return `<div style="position:absolute;top:0;left:0;width:${W}px;height:${SD_HDR_H}px;
+              background:${th.headerBg};border-bottom:1px solid ${th.headerBorder};box-sizing:border-box;z-index:30;">
+      ${crestHtml}
+      <div style="position:absolute;left:${textLeft}px;top:26px;font-size:38px;font-weight:800;color:${th.text};
+                  white-space:nowrap;max-width:900px;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.3px;">${esc(team.team)}</div>
+      <div style="position:absolute;left:${textLeft}px;top:82px;display:flex;align-items:center;gap:9px;">
+        ${badgeHtml}
+        <span style="font-size:19px;color:${th.text};font-weight:600;white-space:nowrap;">${leagueName}</span>
+        ${team.season ? `<span style="font-size:15px;color:${th.textFaint};">· ${esc(team.season)}</span>` : ''}
+        <span style="font-size:15px;color:${th.textFaint};">· ${esc(formation)}</span>
+      </div>
+      <div style="position:absolute;right:48px;top:0;height:${SD_HDR_H}px;display:flex;align-items:center;">
+        <div style="font-size:30px;font-weight:800;color:${th.accent};letter-spacing:.01em;white-space:nowrap;">${title}</div>
+      </div>
+    </div>`;
+}
+function squadDepthFooterHtml({ words, caption, marginX, th }) {
+  const wordsHtml = (words || []).map(w =>
+    `<span style="color:${w.color};font-weight:700;">${w.label}</span>`).join('&ensp;&ensp;');
+  return `<div style="position:absolute;left:${marginX}px;width:${W - 2 * marginX}px;bottom:18px;height:28px;
+              display:flex;justify-content:space-between;align-items:center;z-index:30;
+              font-size:18px;color:${th.textFaint};letter-spacing:.02em;
+              border-top:1px solid ${th.headerBorder};padding-top:14px;box-sizing:content-box;">
+      <span>${wordsHtml}</span>
+      <span>${esc(caption)}</span>
+    </div>`;
+}
+
 export function buildSquadDepthElement(team, opts = {}) {
   const {
     squad = [], formation = '4-2-3-1', mode = 'depth', season = null,
@@ -147,10 +211,17 @@ export function buildSquadDepthElement(team, opts = {}) {
     : xi.map(({ slot, starter, depth }) => depthNodeHtml(slot, starter, depth, season, depthShown)).join('');
 
   const legendWords = mode === 'bestxi' ? [] : DEPTH_COLOR_LEGEND;
-  const leftText = mode === 'bestxi'
-    ? `${esc(team.team)} · Best XI &nbsp;·&nbsp; role score by slot`
-    : `Name + contract years &nbsp;·&nbsp; * = 4+ positions`;
-  const rightText = `${esc(leagueDisplayName ? leagueDisplayName(team.league) : team.league)} · ${esc(formation)}`;
+  const caption = mode === 'bestxi' ? 'Number = role score for the slot' : 'Pill = yrs left on contract  ·  * = 4+ positions';
+
+  // The pitch + nodes are built exactly as canvaSlotPx/landscapePitchHtml
+  // always have (same 1920×1080 coordinate space, untouched) and then scaled
+  // as one unit into the band left between the new header and footer bars —
+  // this reuses the exact proven slot math (and its edge-clamping) rather
+  // than re-deriving a second, shorter pitch rect just for this sheet.
+  const pitchTop = SD_HDR_H + SD_GAP, pitchBottom = H - SD_FOOT_H - SD_GAP;
+  const s = (pitchBottom - pitchTop) / CPH;
+  const pitchT = pitchTop - CPY * s;
+  const marginX = Math.round((W - W * s) / 2);
 
   const container = document.createElement('div');
   container.style.position = 'fixed';
@@ -160,9 +231,13 @@ export function buildSquadDepthElement(team, opts = {}) {
     <div id="sd-root" style="width:${W}px;height:${H}px;position:relative;overflow:hidden;
                 background:${th.bg};font-family:'Montserrat',sans-serif;color:#fff;">
       <style>${MONTSERRAT_EMBED_CSS}</style>
-      ${landscapePitchHtml()}
-      ${canvaLegendBarHtml({ left: leftText, words: legendWords, right: rightText })}
-      ${nodes}
+      ${squadDepthHeaderHtml(team, mode, formation, th)}
+      <div style="position:absolute;left:${marginX}px;top:${pitchT}px;width:${W}px;height:${H}px;
+                  transform:scale(${s});transform-origin:top left;">
+        ${landscapePitchHtml()}
+        ${nodes}
+      </div>
+      ${squadDepthFooterHtml({ words: legendWords, caption, marginX, th })}
     </div>`;
   document.body.appendChild(container);
   return container;
