@@ -24,6 +24,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import TeamCard from './TeamCard';
 import CoachPanel from './CoachPanel';
 import TeamReport from './TeamReport';
+import SquadDepth from './SquadDepth';
 import TeamScatter from './TeamScatter';
 import { useIsMobile } from './utils';
 import { LEAGUE_STRENGTHS, ALL_LEAGUES, DEFAULT_LEAGUES, HIDDEN_LEAGUES, YOUTH_LEAGUES,
@@ -164,6 +165,7 @@ export default function TeamIndex({ players = [], physicalData = null }) {
   const [selTeam, setSelTeam] = useState(null);
   const [showCoaches, setShowCoaches] = useState(false);
   const [reportTeam, setReportTeam] = useState(null); // Team All-in-One report (TeamReport.js)
+  const [depthTeam, setDepthTeam] = useState(null); // Squad Depth / Best XI (SquadDepth.js)
   const [mainView, setMainView] = useState('table'); // 'table' | 'scatter' — results as table or scatter chart
 
   useEffect(() => {
@@ -1068,6 +1070,11 @@ export default function TeamIndex({ players = [], physicalData = null }) {
                               onClick={e => { e.stopPropagation(); setReportTeam({ ...t, crest: teamCrest(t.team), avgXValue: avgXV, totalMV: totMV, mvPerf }); }}
                               style={{ marginLeft: 8, padding: '1px 6px', borderRadius: 4, border: '1px solid #1e2d45', background: 'transparent', color: '#64748b', fontSize: 9, fontWeight: 700, letterSpacing: '0.06em', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
                             >REPORT</button>
+                            <button
+                              title="Squad Depth / Best XI (1920x1080 export)"
+                              onClick={e => { e.stopPropagation(); setDepthTeam({ ...t, crest: teamCrest(t.team) }); }}
+                              style={{ marginLeft: 4, padding: '1px 6px', borderRadius: 4, border: '1px solid #1e2d45', background: 'transparent', color: '#64748b', fontSize: 9, fontWeight: 700, letterSpacing: '0.06em', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
+                            >DEPTH</button>
                           </span>
                         </td>
                         <td style={T.td}>{t.league}</td>
@@ -1154,6 +1161,13 @@ export default function TeamIndex({ players = [], physicalData = null }) {
           players={players}
           physicalData={physicalData}
           onClose={() => setReportTeam(null)}
+        />
+      )}
+      {depthTeam && (
+        <SquadDepth
+          team={depthTeam}
+          players={players}
+          onClose={() => setDepthTeam(null)}
         />
       )}
     </div>

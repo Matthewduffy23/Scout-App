@@ -364,7 +364,7 @@ export const SILHOUETTE = "data:image/svg+xml;utf8," + encodeURIComponent(
 
 // The flat disc every face sits on. Same colour as the silhouette's own backdrop,
 // so a photo whose edges are transparent reads as the same disc either way.
-const FACE_BG = '#1a2233';
+export const FACE_BG = '#1a2233';
 
 // Does a real image exist for this url? Data URLs are already inline; everything
 // else has to be in the preloaded map, because src() falls back to the remote URL
@@ -377,7 +377,7 @@ function resolveImg(url) {
   return IMG[url] || '';
 }
 // A player's face: hand-uploaded override first, then the photo repo.
-function faceImage(p, photoOverrides = {}) {
+export function faceImage(p, photoOverrides = {}) {
   const ov = p ? photoOverrides[playerKey(p)] : '';
   const hit = resolveImg(ov);
   if (hit) return hit;
@@ -414,8 +414,8 @@ export function mergeManual(manual, auto, n = 3) {
 const ACCENT_PINK = '#ff66c4';
 // Loan players get a quiet "(L)" rather than a coloured name — colour on the
 // name competes with the score, and the marker reads at any position in the list.
-const LOAN_TAG = '<span style="color:#6f7c92;font-weight:600;">(L) </span>';
-const LOAN_TAG_SM = '<span style="color:#5c6b82;font-weight:600;">(L) </span>';   // same accent as QuickCard / CoachCard
+export const LOAN_TAG = '<span style="color:#6f7c92;font-weight:600;">(L) </span>';
+export const LOAN_TAG_SM = '<span style="color:#5c6b82;font-weight:600;">(L) </span>';   // same accent as QuickCard / CoachCard
 const BG = '#0a0f1c';
 const HEADER_L = 'rgb(23,26,77)';
 const HEADER_R = 'rgb(17,22,42)';
@@ -746,7 +746,7 @@ const rankStr = (r) => r ? `${r.rank}<span style="color:#6b7385;font-weight:600;
 
 const whole = (v) => (v == null || isNaN(v) ? '—' : String(Math.round(Number(v))));
 const fmt = (v, dp = 1) => (v == null || isNaN(v) ? '—' : Number(v).toFixed(dp));
-const esc = (s) => String(s == null ? '' : s)
+export const esc = (s) => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 // ─── Panel chrome ──────────────────────────────────────────────────────────
@@ -795,8 +795,8 @@ function stub(w, h, note) {
 // quietly becomes a central midfielder and its slot renders empty. Stripping the
 // trailing digits catches the common case; reportUnmappedTokens() surfaces the rest.
 const normTok = (t) => String(t || '').trim().toUpperCase().replace(/\d+$/, '');
-const posTok = (p) => normTok(String(p.position || '').split(',')[0]);
-const allToks = (p) => String(p.position || '').split(',').map(normTok).filter(Boolean);
+export const posTok = (p) => normTok(String(p.position || '').split(',')[0]);
+export const allToks = (p) => String(p.position || '').split(',').map(normTok).filter(Boolean);
 
 // Wyscout token -> slot label.
 const CANONICAL = {
@@ -810,7 +810,7 @@ const SIDE_PREF = {
   RCB: 'R', RCMF: 'R', RDMF: 'R', RB: 'R', RWB: 'R', RW: 'R', RWF: 'R', RAMF: 'R',
   LCB: 'L', LCMF: 'L', LDMF: 'L', LB: 'L', LWB: 'L', LW: 'L', LWF: 'L', LAMF: 'L',
 };
-const canon = (t) => CANONICAL[t] || 'CM';
+export const canon = (t) => CANONICAL[t] || 'CM';
 
 // Any squad token with no CANONICAL entry. These are the ones silently collapsing
 // to 'CM', so if a slot is mysteriously empty this is the first place to look.
@@ -823,7 +823,7 @@ export function reportUnmappedTokens(squad) {
   }
   return bad;
 }
-const sideOf = (p) => SIDE_PREF[posTok(p)] || 'N';
+export const sideOf = (p) => SIDE_PREF[posTok(p)] || 'N';
 
 // Positional adjacency, best fit first. Tier 0 (the slot's own label) is handled
 // by passes 1 and 2; these are the "who else could actually do this job" tiers
@@ -832,7 +832,7 @@ const sideOf = (p) => SIDE_PREF[posTok(p)] || 'N';
 // Reasoning is football, not data: a full-back covers centre-back before a
 // midfielder does; a winger covers the opposite flank before dropping to
 // wing-back; a striker covers the wide slots before a central midfielder does.
-const NEIGHBOURS = {
+export const NEIGHBOURS = {
   GK:  [],                                                   // never substituted
   CB:  [['LCB', 'RCB'], ['LB', 'RB', 'LWB', 'RWB'], ['DM']],
   LCB: [['CB', 'RCB'], ['LB', 'LWB'], ['DM']],
@@ -851,7 +851,7 @@ const NEIGHBOURS = {
 
 // Slots are filled back-to-front in this order — specialists (GK, centre-backs)
 // claim their players before the generalist slots get a look in.
-const PITCH_ORDER = ['GK','LCB','CB','RCB','LB','RB','LWB','RWB','CM','DM','AM','LW','RW','ST'];
+export const PITCH_ORDER = ['GK','LCB','CB','RCB','LB','RB','LWB','RWB','CM','DM','AM','LW','RW','ST'];
 
 // Does a player's primary token suit this slot label, natively or via the
 // adjacency tiers? Used to sort the manual picker so sensible names come first.
@@ -863,7 +863,7 @@ export function slotFitRank(p, label) {
   return 99;
 }
 
-const FORMATIONS = {
+export const FORMATIONS = {
   '4-2-3-1': [
     {"id":"ST","label":"ST","x":50,"y":14,"accepts":["ST"],"side":"N"},
     {"id":"LW","label":"LW","x":13,"y":30,"accepts":["LW"],"side":"L","native":["LW","LWF","LAMF"]},
@@ -3520,7 +3520,7 @@ export function buildTeamReportElement(team, opts = {}) {
 // slot with a clear button, and clicking it opens a search filtered to players
 // who actually suit that position (best fits first). Choosing someone already in
 // another slot SWAPS the two rather than leaving a hole.
-function XiSlotEditor({ xi, pool, lists, setLists, teamName, photoOverrides = {}, setPhotoOverrides = () => {},
+export function XiSlotEditor({ xi, pool, lists, setLists, teamName, photoOverrides = {}, setPhotoOverrides = () => {},
                        starKeys = [], setStarKeys = () => {} }) {
   const [openSlot, setOpenSlot] = useState(null);
   const [q, setQ] = useState('');
@@ -3699,7 +3699,7 @@ function XiSlotEditor({ xi, pool, lists, setLists, teamName, photoOverrides = {}
 
 // ─── Modal ─────────────────────────────────────────────────────────────────
 // ─── Small modal building blocks ───────────────────────────────────────────
-const UI = {
+export const UI = {
   label: { fontSize: 10, color: '#94a3b8', textTransform: 'uppercase',
            letterSpacing: '.04em', display: 'block', marginBottom: 6 },
   select: { width: '100%', background: '#0d1220', border: '1px solid #1e2d45', borderRadius: 5,
@@ -3710,7 +3710,7 @@ const UI = {
   note: { fontSize: 10.5, color: '#64748b', marginTop: 5 },
 };
 
-function Section({ title, open, onToggle, children }) {
+export function Section({ title, open, onToggle, children }) {
   const isMobile = useIsMobile();
   return (
     <div style={{ border: '1px solid #16233a', borderRadius: 8, marginBottom: 10,

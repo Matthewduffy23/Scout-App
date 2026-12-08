@@ -47,7 +47,7 @@ import {
 // structure (same radius/padding/shadow shape), just recoloured for an
 // off-white background — never a second layout.
 const ACCENT_PINK = '#ff66c4'; // QuickCard.js's own section-title accent
-const THEMES = {
+export const THEMES = {
   dark: {
     mode: 'dark',
     bg: '#0a0f1c',
