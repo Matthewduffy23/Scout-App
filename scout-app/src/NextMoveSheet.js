@@ -1266,7 +1266,7 @@ function levelChip(diff, t) {
 // that many slots, filling with blank space past its own last real row, so
 // every block sits at the same y as its neighbours regardless of how much
 // data THIS club actually has.
-function SpotlightCard({ club, crestMap, roleLabel, lvlDiff, styleTag, depthList, depthHidden, noDepthCandidates, bullets, noBulletCandidates, note, hasDepthBlock, depthRows, bulletRows, spreadEvenly, grade, showMode, width, height, t }) {
+function SpotlightCard({ club, crestMap, roleLabel, lvlDiff, styleTag, depthList, depthHidden, noDepthCandidates, bullets, noBulletCandidates, note, hasDepthBlock, depthRows, depthRowH = SPOT_DEPTH_ROW_H, bulletRows, bulletRowH = SPOT_BULLET_H, spreadEvenly, grade, showMode, width, height, t }) {
   const fitPct = club.finalFit;
   const styleColors = (styleTag && !styleTag.hidden && styleTag.text) ? (CLUB_STYLE_COLORS[styleTag.text] || { bg: t.rowAlt, color: t.textDim }) : null;
   const pctColor = fitPct == null ? t.textFaint : fitPct >= 70 ? '#16a34a' : fitPct >= 50 ? '#ea580c' : t.textFaint;
@@ -1304,16 +1304,16 @@ function SpotlightCard({ club, crestMap, roleLabel, lvlDiff, styleTag, depthList
           {Array.from({ length: depthRows }).map((_, i) => {
             const p = depthHidden ? null : depthList[i];
             if (p) return (
-              <div key={p.id} style={{ height: SPOT_DEPTH_ROW_H, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ flex: 1, minWidth: 0, fontSize: FS_LABEL, color: t.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</span>
+              <div key={p.id} style={{ height: depthRowH, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ flex: 1, minWidth: 0, fontSize: FS_LABEL, color: t.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}{p.free ? <span style={{ color: t.textFaint, fontWeight: 500 }}> (typed)</span> : null}</span>
                 <span style={{ fontSize: FS_AXIS, color: t.textFaint, flexShrink: 0 }}>{p.minutes ? `${p.minutes.toLocaleString()}′` : '—'}</span>
                 <span style={{ fontSize: FS_LABEL, fontWeight: 700, color: p.bestScore != null ? scoreBandColor(p.bestScore) : t.textFaint, flexShrink: 0, width: 26, textAlign: 'right' }}>{p.bestScore ?? '—'}</span>
               </div>
             );
             if (i === 0 && !depthHidden && noDepthCandidates) return (
-              <div key={i} style={{ height: SPOT_DEPTH_ROW_H, display: 'flex', alignItems: 'center', fontSize: FS_AXIS, color: t.textFaint, fontStyle: 'italic' }}>No other data for this position.</div>
+              <div key={i} style={{ height: depthRowH, display: 'flex', alignItems: 'center', fontSize: FS_AXIS, color: t.textFaint, fontStyle: 'italic' }}>No other data for this position.</div>
             );
-            return <div key={i} style={{ height: SPOT_DEPTH_ROW_H }} />; // blank filler — keeps every card's blocks below at the same y
+            return <div key={i} style={{ height: depthRowH }} />; // blank filler — keeps every card's blocks below at the same y
           })}
         </>
       )}
@@ -1325,23 +1325,27 @@ function SpotlightCard({ club, crestMap, roleLabel, lvlDiff, styleTag, depthList
         if (b) {
           // Real-number fit notes run longer than the old percentile-only
           // text, and a 4-up board's columns are much narrower than a 1-up
-          // one — shrink the font (never below 11px) rather than cut the
-          // sentence off mid-number.
+          // one — shrink the font (never below 10px) rather than cut the
+          // sentence off mid-number. maxLines comes off the ACTUAL row
+          // height this section allocated (bulletRowH, which itself shrinks
+          // on a short card — see ClubFitSpotlightSection) rather than a
+          // fixed 3, so a note always wraps to fit the slot it was given.
           const bulletTextW = Math.max(40, width - 14 * 2 - 22);
-          const bFs = fitTextFontSize(b.text, bulletTextW, FS_LABEL, 10, 3);
+          const maxLines = Math.max(1, Math.floor((bulletRowH - 2) / (FS_LABEL * 1.18)));
+          const bFs = fitTextFontSize(b.text, bulletTextW, FS_LABEL, 10, maxLines);
           const bLineH = Math.round(bFs * 1.18);
           return (
-            <div key={b.id || i} style={{ height: SPOT_BULLET_H, display: 'flex', alignItems: 'flex-start', gap: 6, boxSizing: 'border-box', paddingTop: 2 }}>
+            <div key={b.id || i} style={{ height: bulletRowH, display: 'flex', alignItems: 'flex-start', gap: 6, boxSizing: 'border-box', paddingTop: 2 }}>
               <span style={{ color: b.kind === 'up' ? '#16a34a' : '#ef4444', fontSize: FS_AXIS, flexShrink: 0, lineHeight: `${bLineH}px` }}>{b.kind === 'up' ? '▲' : '▼'}</span>
-              {/* Wraps up to 3 lines, plain overflow:hidden past that — never an ellipsis. */}
-              <span style={{ flex: 1, minWidth: 0, fontSize: bFs, color: t.text, lineHeight: `${bLineH}px`, maxHeight: bLineH * 3, whiteSpace: 'normal', overflowWrap: 'break-word', overflow: 'hidden' }}>{b.text}</span>
+              {/* Wraps up to maxLines, plain overflow:hidden past that — never an ellipsis. */}
+              <span style={{ flex: 1, minWidth: 0, fontSize: bFs, color: t.text, lineHeight: `${bLineH}px`, maxHeight: Math.min(bulletRowH, bLineH * maxLines), whiteSpace: 'normal', overflowWrap: 'break-word', overflow: 'hidden' }}>{b.text}</span>
             </div>
           );
         }
         if (i === 0 && noBulletCandidates) return (
-          <div key={i} style={{ height: SPOT_BULLET_H, display: 'flex', alignItems: 'center', fontSize: FS_AXIS, color: t.textFaint, fontStyle: 'italic' }}>Not enough squad data for a comparison.</div>
+          <div key={i} style={{ height: bulletRowH, display: 'flex', alignItems: 'center', fontSize: FS_AXIS, color: t.textFaint, fontStyle: 'italic' }}>Not enough squad data for a comparison.</div>
         );
-        return <div key={i} style={{ height: SPOT_BULLET_H }} />;
+        return <div key={i} style={{ height: bulletRowH }} />;
       })}
       {/* A note is screen-only until someone writes one — never a sidebar-hint
           placeholder baked into the PNG. Wraps up to 2 lines, never an ellipsis.
@@ -1379,9 +1383,19 @@ function ClubFitSpotlightSection({ box, clubsInfo, roleLabel, showMode, t }) {
   const fixedNonList = SPOT_ROW1_H + SPOT_GAP + SPOT_ROW2_H + SPOT_GAP + SPOT_DIVIDER_H + SPOT_GAP
     + (hasDepthBlock ? SPOT_DEPTH_HEAD_H + SPOT_GAP_LG : 0) + SPOT_BULLETS_HEAD_H + SPOT_GAP + (spreadEvenly ? 0 : SPOT_NOTE_H);
   const remaining = Math.max(0, innerH - fixedNonList);
-  const depthRows = hasDepthBlock ? clamp(Math.min(rawMaxDepth, Math.floor((remaining * 0.55) / SPOT_DEPTH_ROW_H)), 1, 4) : 0;
-  const bulletBudget = remaining - (hasDepthBlock ? depthRows * SPOT_DEPTH_ROW_H : 0);
-  const bulletRows = clamp(Math.min(Math.max(rawMaxBullets, 1), Math.floor(bulletBudget / SPOT_BULLET_H)), 1, 4);
+  // Every ticked fit note (up to 4) and every depth row (up to 4) always
+  // gets its own slot — a note is never dropped for lack of space. Instead
+  // the two blocks split whatever vertical room a short card (a quarter
+  // panel, say) actually has, weighted so bullets (which may wrap to
+  // several lines) get roughly double a depth row's share; each block's OWN
+  // row height is what then shrinks (and, for notes, the font — see
+  // SpotlightCard's fitTextFontSize call) rather than its row count.
+  const depthRows = hasDepthBlock ? clamp(rawMaxDepth, 1, 4) : 0;
+  const bulletRows = clamp(Math.max(rawMaxBullets, 1), 1, 4);
+  const depthWeight = depthRows * 0.85, bulletWeight = bulletRows * 1.6;
+  const totalWeight = depthWeight + bulletWeight || 1;
+  const depthRowH = depthRows ? clamp((remaining * depthWeight / totalWeight) / depthRows, 12, SPOT_DEPTH_ROW_H) : 0;
+  const bulletRowH = bulletRows ? clamp((remaining * bulletWeight / totalWeight) / bulletRows, 20, 56) : SPOT_BULLET_H;
 
   return (
     <SectionFrame title="Club Fit" titleRight={<span style={{ fontSize: FS_LABEL, color: t.textFaint, fontWeight: 600 }}>Spotlight</span>} subtitle="Hand-picked clubs — fit, style, squad depth and note." style={box} t={t}>
@@ -1392,7 +1406,8 @@ function ClubFitSpotlightSection({ box, clubsInfo, roleLabel, showMode, t }) {
               lvlDiff={info.lvlDiff} styleTag={info.styleTag}
               depthList={info.depthList} depthHidden={info.depthHidden} noDepthCandidates={info.noDepthCandidates}
               bullets={info.bullets} noBulletCandidates={info.noBulletCandidates}
-              note={info.note} hasDepthBlock={hasDepthBlock} depthRows={depthRows} bulletRows={bulletRows}
+              note={info.note} hasDepthBlock={hasDepthBlock} depthRows={depthRows} depthRowH={depthRowH}
+              bulletRows={bulletRows} bulletRowH={bulletRowH}
               spreadEvenly={spreadEvenly} grade={info.grade} showMode={showMode}
               width={colW} height={innerH} t={t} />
           ))}
@@ -1511,6 +1526,19 @@ function layoutBoxes(count, bodyTop, bodyH) {
     return [
       { position: 'absolute', left: PAD, top: bodyTop, width: w, height: bodyH },
       { position: 'absolute', left: PAD + w + GAP, top: bodyTop, width: w, height: bodyH },
+    ];
+  }
+  if (count === 4) {
+    // Clean 2×2 grid, four equal quarter panels — every section already
+    // sizes its own chart/rows/fonts off its box (innerBox/fitRows/the
+    // Spotlight row budget below), so a quarter panel degrades the same way
+    // a short box already does elsewhere rather than needing a special case.
+    const w = (bodyW - GAP) / 2, h = (bodyH - GAP) / 2;
+    return [
+      { position: 'absolute', left: PAD, top: bodyTop, width: w, height: h },
+      { position: 'absolute', left: PAD + w + GAP, top: bodyTop, width: w, height: h },
+      { position: 'absolute', left: PAD, top: bodyTop + h + GAP, width: w, height: h },
+      { position: 'absolute', left: PAD + w + GAP, top: bodyTop + h + GAP, width: w, height: h },
     ];
   }
   const topH = bodyH * 0.45, botH = bodyH - topH - GAP, w2 = (bodyW - GAP) / 2;
@@ -1681,17 +1709,21 @@ function LeagueListEditor({ label, leagues, poolRows, count, setCount, onAdd, on
 function SpotlightClubEditor({
   index, base, info, edit, roleKey, players, note, onNoteChange, onPickChange,
   onToggleBullet, onFlipBullet, onEditBulletText, onRemoveBullet, onAddBullet,
-  onToggleDepth, onMoveDepth, onSetDepthCount, onSetDepthHidden, onSetStyleOverride, onSetStyleHidden, onSetGradeOverride,
+  onToggleDepth, onMoveDepth, onAddFreeDepth, onSetDepthCount, onSetDepthHidden, onSetStyleOverride, onSetStyleHidden, onSetGradeOverride,
   cfgText, cfgFaint, cfgBorder,
 }) {
   const [bulletDraft, setBulletDraft] = useState('');
   const [depthQuery, setDepthQuery] = useState('');
+  const [freeName, setFreeName] = useState('');
+  const [freeMinutes, setFreeMinutes] = useState('');
+  const [freeScore, setFreeScore] = useState('');
 
   const bulletsList = edit.bullets || defaultSpotlightBullets(base.breakdownAll, roleKey, base.autoStyle);
   const checkedCount = bulletsList.filter(b => b.checked).length;
   const depthCount = edit.depthCount ?? 3;
   const depthHidden = !!edit.depthHidden;
   const depthIds = edit.depthIds ?? base.depthAll.slice(0, depthCount).map(p => p.id);
+  const depthFreeText = edit.depthFreeText || {};
   const styleOverrideRaw = edit.styleTagOverride || '';
   const styleOptions = Object.keys(CLUB_STYLE_COLORS);
   // Searches every player in the database (any club, any minutes — a new
@@ -1748,12 +1780,14 @@ function SpotlightClubEditor({
         <>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 6, maxHeight: 130, overflowY: 'auto' }}>
             {depthIds.map((id, i) => {
-              const p = base.depthAll.find(x => x.id === id) || (players || []).find(x => x.id === id);
-              if (!p) return null;
+              const free = depthFreeText[id];
+              const p = free ? null : (base.depthAll.find(x => x.id === id) || (players || []).find(x => x.id === id));
+              const label = free ? free.name : p?.name;
+              if (!label) return null;
               return (
                 <div key={id} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                   <input type="checkbox" checked onChange={() => onToggleDepth(id)} />
-                  <span style={{ flex: 1, minWidth: 0, fontSize: FS_LABEL, color: cfgText, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
+                  <span style={{ flex: 1, minWidth: 0, fontSize: FS_LABEL, color: cfgText, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}{free ? <span style={{ color: cfgFaint }}> (typed)</span> : null}</span>
                   <button type="button" disabled={i === 0} onClick={() => onMoveDepth(id, -1)} style={{ ...tinyBtn(cfgBorder, cfgFaint), opacity: i === 0 ? 0.35 : 1 }}>↑</button>
                   <button type="button" disabled={i === depthIds.length - 1} onClick={() => onMoveDepth(id, 1)} style={{ ...tinyBtn(cfgBorder, cfgFaint), opacity: i === depthIds.length - 1 ? 0.35 : 1 }}>↓</button>
                 </div>
@@ -1772,6 +1806,23 @@ function SpotlightClubEditor({
               ))}
             </div>
           )}
+          {/* Not in the database — a free-text name, mixed into the same
+              ordered depthIds list (above) as any real player and reordered
+              the same way. Minutes/score are optional; the card shows "—"
+              for whichever is left blank. */}
+          <div style={{ marginTop: 8, padding: 8, border: `1px dashed ${cfgBorder}`, borderRadius: 6 }}>
+            <div style={{ fontSize: 10, fontWeight: 700, color: cfgFaint, marginBottom: 5, textTransform: 'uppercase', letterSpacing: '.04em' }}>Not in the database? Type a name</div>
+            <input style={qcInputStyle} value={freeName} onChange={e => setFreeName(e.target.value)} placeholder="Player name…" />
+            <div style={{ display: 'flex', gap: 5, marginTop: 5 }}>
+              <input style={{ ...qcInputStyle, flex: 1 }} value={freeMinutes} onChange={e => setFreeMinutes(e.target.value)} placeholder="Minutes (optional)" />
+              <input style={{ ...qcInputStyle, flex: 1 }} value={freeScore} onChange={e => setFreeScore(e.target.value)} placeholder="Score (optional)" />
+              <button type="button" onClick={() => {
+                if (!freeName.trim()) return;
+                onAddFreeDepth({ name: freeName, minutes: freeMinutes, score: freeScore });
+                setFreeName(''); setFreeMinutes(''); setFreeScore('');
+              }} style={tinyBtn(cfgBorder, '#93c5fd')}>+ Add</button>
+            </div>
+          </div>
           <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
             {[1, 2, 3, 4].map(n => (
               <button key={n} type="button" onClick={() => onSetDepthCount(n)} style={{ flex: 1, fontSize: FS_LABEL, padding: '4px 0', borderRadius: 5, cursor: 'pointer',
@@ -1894,7 +1945,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
   }, [data, stepUp, sameLevel, allLeagueOptionsDot, translationLeagues]);
 
   const [selected, setSelected] = useState(['nextmove']);
-  const toggleSection = (key) => setSelected(s => s.includes(key) ? s.filter(k => k !== key) : (s.length >= 3 ? s : [...s, key]));
+  const toggleSection = (key) => setSelected(s => s.includes(key) ? s.filter(k => k !== key) : (s.length >= 4 ? s : [...s, key]));
   const orderedSelected = SECTION_DEFS.filter(s => selected.includes(s.key));
   const needsLeaguePicker = orderedSelected.some(s => s.needsLeagues);
 
@@ -1968,7 +2019,10 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
     const bulletsAll = edit.bullets || defaultSpotlightBullets(base.breakdownAll, player.roleKey, base.autoStyle);
     const depthCount = edit.depthCount ?? 3;
     const depthIds = edit.depthIds ?? base.depthAll.slice(0, depthCount).map(p => p.id);
+    const depthFreeText = edit.depthFreeText || {};
     const depthList = depthIds.map(id => {
+      const free = depthFreeText[id];
+      if (free) return { id, name: free.name, minutes: free.minutes != null ? Number(free.minutes) : null, bestScore: free.score != null ? Number(free.score) : null, free: true };
       const onRoster = base.depthAll.find(p => p.id === id);
       if (onRoster) return onRoster;
       const full = (players || []).find(p => p.id === id);
@@ -2015,7 +2069,27 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
   };
   const toggleDepthPlayer = (key, id) => {
     const ids = depthIdsFor(key);
-    mergeClubEdit(key, { depthIds: ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id] });
+    if (ids.includes(id)) { mergeClubEdit(key, { depthIds: ids.filter(x => x !== id) }); return; }
+    const next = [...ids, id];
+    const curCount = (spotlightEdits[key] || {}).depthCount ?? 3;
+    mergeClubEdit(key, { depthIds: next, depthCount: next.length > curCount ? Math.min(4, next.length) : curCount });
+  };
+  // Adds a depth-chart entry for a player not in the database at all — a
+  // free-text name with optional minutes/score (shown as "—" when blank,
+  // same convention as a real player's missing bestScore). Stored separately
+  // from depthIds (which stays a flat ordered array of ids, real or free) so
+  // reorder/remove (onMoveDepth/the existing checkbox) work on it exactly
+  // like a real player, no separate code path needed there.
+  const addFreeDepthPlayer = (key, { name, minutes, score }) => {
+    if (!name || !name.trim()) return;
+    const ids = depthIdsFor(key);
+    const id = `free-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const edit = spotlightEdits[key] || {};
+    const toNum = (v) => (v === '' || v == null || Number.isNaN(Number(v)) ? null : Number(v));
+    const depthFreeText = { ...(edit.depthFreeText || {}), [id]: { name: name.trim(), minutes: toNum(minutes), score: toNum(score) } };
+    const next = [...ids, id];
+    const curCount = edit.depthCount ?? 3;
+    mergeClubEdit(key, { depthIds: next, depthFreeText, depthCount: next.length > curCount ? Math.min(4, next.length) : curCount });
   };
   const moveDepthPlayer = (key, id, dir) => {
     const ids = [...depthIdsFor(key)];
@@ -2125,11 +2199,11 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
             </label>
           )}
 
-          <div style={sectionLabel}>Sections (pick up to 3)</div>
+          <div style={sectionLabel}>Sections (pick up to 4)</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 16 }}>
             {SECTION_DEFS.map(s => {
               const checked = selected.includes(s.key);
-              const disabled = !checked && selected.length >= 3;
+              const disabled = !checked && selected.length >= 4;
               return (
                 <label key={s.key} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.45 : 1, textAlign: 'left' }}>
                   <input type="checkbox" checked={checked} disabled={disabled} onChange={() => toggleSection(s.key)} style={{ marginTop: 2 }} />
@@ -2308,6 +2382,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
                         onAddBullet={text => addCustomBullet(base.key, text)}
                         onToggleDepth={id => toggleDepthPlayer(base.key, id)}
                         onMoveDepth={(id, dir) => moveDepthPlayer(base.key, id, dir)}
+                        onAddFreeDepth={entry => addFreeDepthPlayer(base.key, entry)}
                         onSetDepthCount={n => setDepthCount(base.key, n)}
                         onSetDepthHidden={h => setDepthHidden(base.key, h)}
                         onSetStyleOverride={txt => setStyleTagOverride(base.key, txt)}

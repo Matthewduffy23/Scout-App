@@ -374,6 +374,7 @@ export async function exportPhysicalCard({
   headerPhotoUrl, headerCrestUrl, headerLeagueLogoUrl, filenamePrefix = 'physical',
   gradeCohortLabel, // optional — "vs England 1. CFs" (PlayerCard's live-pool recompute, item 6); omitted elsewhere.
   gradeLabel = 'Athletic grade', // League Profile's own metric is "Physical index", not a grade on an individual — same badge, different caption.
+  size = 'portrait', // 'portrait' (1080×1350, unchanged) | 'wide' (1920×1080, for a Canva slide — same radar/header pieces, laid out side by side instead of stacked).
 }) {
   if (!radarRows || !radarRows.length) return;
   await ensureMontserratEmbedded();
@@ -415,43 +416,88 @@ export async function exportPhysicalCard({
     age != null && stat('Age', age),
     minutes != null && stat('Minutes', minutes),
     archetypeName && archetypeStat(archetypeName)].filter(Boolean).join('');
-  const CARD_W = 1080, CARD_H = 1350, CARD_PAD = 56, EXPORT_RADIUS = 330, EXPORT_LABEL_GAP = 18, EXPORT_FONT = 22;
-  const radarBoxW = CARD_W - CARD_PAD * 2, radarBoxH = 840;
-  const radarSvg = radarRowsSvg(radarBoxW, radarBoxH, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT, benchmarks });
-  const benchmarkLegend = benchmarks.length ? `<div style="display:flex;gap:16px;justify-content:center;flex-wrap:wrap;margin-top:10px">
-    ${benchmarks.map(bm => `<div style="display:flex;align-items:center;gap:6px;font-size:14px;color:#94a3b8"><div style="width:20px;height:3px;background:${bm.color}"></div>${esc(bm.league)} avg</div>`).join('')}
-  </div>` : '';
+  const EXPORT_LABEL_GAP = 18, EXPORT_FONT = 22;
   const el = document.createElement('div');
-  el.setAttribute('style', `width:${CARD_W}px;height:${CARD_H}px;box-sizing:border-box;padding:${CARD_PAD}px;background:#09111e;color:#e2e8f4;font-family:Montserrat,sans-serif;display:flex;flex-direction:column;position:fixed;left:-10000px;top:0`);
-  el.innerHTML = `
-    <div style="display:flex;align-items:center;gap:20px;flex-shrink:0">
-      ${roundImg(headerPhotoUrl, 130)}
-      <div style="flex:1;min-width:0">
-        <div style="font-size:14px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#64748b">Physical profile</div>
-        <div style="font-size:44px;font-weight:800;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(label)}</div>
-        <div style="display:flex;align-items:center;gap:10px;margin-top:10px;font-size:20px;font-weight:500;color:#94a3b8">${iconImg(headerCrestUrl, 26)}<span>${esc(team || '')}</span></div>
-        <div style="display:flex;align-items:center;gap:10px;margin-top:6px;font-size:20px;font-weight:500;color:#94a3b8">${iconImg(headerLeagueLogoUrl, 26)}<span>${esc([league, season].filter(Boolean).join(' · '))}</span></div>
-        <div style="display:flex;align-items:flex-start;gap:20px;margin-top:18px">${stats}</div>
+  let CARD_W, CARD_H;
+  if (size === 'wide') {
+    // 1920×1080, same canvas Quick Card/Next Move Sheet export at, for
+    // dropping straight into a Canva slide: the radar takes the left side
+    // (bigger than the portrait card's — there's more height to give it),
+    // the header/grade/benchmark-legend column sits on the right. Every
+    // piece (roundImg/iconImg/gradeBadge/stats/benchmarkLine) is the exact
+    // same markup the portrait layout uses, just arranged in a row instead
+    // of stacked, so both sizes read as the same family.
+    CARD_W = 1920; CARD_H = 1080;
+    const CARD_PAD = 50, RIGHT_W = 600, COL_GAP = 48;
+    const radarBoxW = CARD_W - CARD_PAD * 2 - RIGHT_W - COL_GAP, radarBoxH = CARD_H - CARD_PAD * 2;
+    const EXPORT_RADIUS_WIDE = Math.min(radarBoxW, radarBoxH) / 2 - 70;
+    const radarSvg = radarRowsSvg(radarBoxW, radarBoxH, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS_WIDE, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT, benchmarks });
+    const benchmarkLegendWide = benchmarks.length ? `<div style="display:flex;flex-direction:column;gap:6px;margin-top:14px">
+      ${benchmarks.map(bm => `<div style="display:flex;align-items:center;gap:8px;font-size:14px;color:#94a3b8"><div style="width:20px;height:3px;background:${bm.color};flex-shrink:0"></div>${esc(bm.league)} avg</div>`).join('')}
+    </div>` : '';
+    el.setAttribute('style', `width:${CARD_W}px;height:${CARD_H}px;box-sizing:border-box;padding:${CARD_PAD}px;background:#09111e;color:#e2e8f4;font-family:Montserrat,sans-serif;display:flex;flex-direction:row;align-items:stretch;gap:${COL_GAP}px;position:fixed;left:-10000px;top:0`);
+    el.innerHTML = `
+      <div style="width:${radarBoxW}px;height:${radarBoxH}px;flex-shrink:0;position:relative;display:flex;align-items:center;justify-content:center">${radarSvg}</div>
+      <div style="width:${RIGHT_W}px;flex-shrink:0;height:${radarBoxH}px;display:flex;flex-direction:column">
+        <div style="display:flex;align-items:center;gap:16px;flex-shrink:0">
+          ${roundImg(headerPhotoUrl, 96)}
+          <div style="flex:1;min-width:0">
+            <div style="font-size:12px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#64748b">Physical profile</div>
+            <div style="font-size:32px;font-weight:800;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(label)}</div>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;margin-top:14px;font-size:17px;font-weight:500;color:#94a3b8">${iconImg(headerCrestUrl, 22)}<span>${esc(team || '')}</span></div>
+        <div style="display:flex;align-items:center;gap:8px;margin-top:6px;font-size:17px;font-weight:500;color:#94a3b8">${iconImg(headerLeagueLogoUrl, 22)}<span>${esc([league, season].filter(Boolean).join(' · '))}</span></div>
+        <div style="display:flex;align-items:flex-start;gap:16px;margin-top:18px;flex-wrap:wrap">${stats}</div>
+        <div style="margin-top:20px;flex-shrink:0">${gradeBadge}</div>
+        <div style="margin-top:auto;flex-shrink:0">
+          ${cohortLine ? `<div style="font-size:17px;font-weight:500;color:#cbd5e1">${esc(cohortLine)}</div>` : ''}
+          ${hasPer90Note ? '<div style="font-size:12px;color:#64748b;margin-top:5px">Per 90 minutes, except Top speed and High intensity %</div>' : ''}
+          ${benchmarkLegendWide}
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:18px;font-size:12px;color:#64748b;">
+            <span>Data: Sofascore</span><span>${esc(date)}</span>
+          </div>
+        </div>
+      </div>`;
+  } else {
+    CARD_W = 1080; CARD_H = 1350;
+    const CARD_PAD = 56, EXPORT_RADIUS = 330;
+    const radarBoxW = CARD_W - CARD_PAD * 2, radarBoxH = 840;
+    const radarSvg = radarRowsSvg(radarBoxW, radarBoxH, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT, benchmarks });
+    const benchmarkLegend = benchmarks.length ? `<div style="display:flex;gap:16px;justify-content:center;flex-wrap:wrap;margin-top:10px">
+      ${benchmarks.map(bm => `<div style="display:flex;align-items:center;gap:6px;font-size:14px;color:#94a3b8"><div style="width:20px;height:3px;background:${bm.color}"></div>${esc(bm.league)} avg</div>`).join('')}
+    </div>` : '';
+    el.setAttribute('style', `width:${CARD_W}px;height:${CARD_H}px;box-sizing:border-box;padding:${CARD_PAD}px;background:#09111e;color:#e2e8f4;font-family:Montserrat,sans-serif;display:flex;flex-direction:column;position:fixed;left:-10000px;top:0`);
+    el.innerHTML = `
+      <div style="display:flex;align-items:center;gap:20px;flex-shrink:0">
+        ${roundImg(headerPhotoUrl, 130)}
+        <div style="flex:1;min-width:0">
+          <div style="font-size:14px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#64748b">Physical profile</div>
+          <div style="font-size:44px;font-weight:800;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(label)}</div>
+          <div style="display:flex;align-items:center;gap:10px;margin-top:10px;font-size:20px;font-weight:500;color:#94a3b8">${iconImg(headerCrestUrl, 26)}<span>${esc(team || '')}</span></div>
+          <div style="display:flex;align-items:center;gap:10px;margin-top:6px;font-size:20px;font-weight:500;color:#94a3b8">${iconImg(headerLeagueLogoUrl, 26)}<span>${esc([league, season].filter(Boolean).join(' · '))}</span></div>
+          <div style="display:flex;align-items:flex-start;gap:20px;margin-top:18px">${stats}</div>
+        </div>
+        ${gradeBadge}
       </div>
-      ${gradeBadge}
-    </div>
-    <div style="border-top:1px solid #1e2d45;margin-top:24px;flex-shrink:0"></div>
-    <div style="position:relative;width:${radarBoxW}px;height:${radarBoxH}px;margin:32px auto 0;flex-shrink:0">${radarSvg}</div>
-    <!-- Comparison line + per-90 note + footer move as one group, pushed to the
-         card's bottom via margin-top:auto (absorbs whatever slack the fixed
-         header+radar leave, instead of the radar's old flex:1 centering
-         swallowing it and leaving this text sitting high with little room
-         under the chart) — cohortLine/note now sit just above the footer. -->
-    <div style="margin-top:auto;flex-shrink:0">
-      <div style="text-align:center;">
-        ${cohortLine ? `<div style="font-size:22px;font-weight:500;color:#cbd5e1">${esc(cohortLine)}</div>` : ''}
-        ${hasPer90Note ? '<div style="font-size:15px;color:#64748b;margin-top:6px">Per 90 minutes, except Top speed and High intensity %</div>' : ''}
-        ${benchmarkLegend}
-      </div>
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:28px;font-size:14px;color:#64748b;">
-        <span>Data: Sofascore</span><span>${esc(date)}</span>
-      </div>
-    </div>`;
+      <div style="border-top:1px solid #1e2d45;margin-top:24px;flex-shrink:0"></div>
+      <div style="position:relative;width:${radarBoxW}px;height:${radarBoxH}px;margin:32px auto 0;flex-shrink:0">${radarSvg}</div>
+      <!-- Comparison line + per-90 note + footer move as one group, pushed to the
+           card's bottom via margin-top:auto (absorbs whatever slack the fixed
+           header+radar leave, instead of the radar's old flex:1 centering
+           swallowing it and leaving this text sitting high with little room
+           under the chart) — cohortLine/note now sit just above the footer. -->
+      <div style="margin-top:auto;flex-shrink:0">
+        <div style="text-align:center;">
+          ${cohortLine ? `<div style="font-size:22px;font-weight:500;color:#cbd5e1">${esc(cohortLine)}</div>` : ''}
+          ${hasPer90Note ? '<div style="font-size:15px;color:#64748b;margin-top:6px">Per 90 minutes, except Top speed and High intensity %</div>' : ''}
+          ${benchmarkLegend}
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:28px;font-size:14px;color:#64748b;">
+          <span>Data: Sofascore</span><span>${esc(date)}</span>
+        </div>
+      </div>`;
+  }
   document.body.appendChild(el);
   try {
     const { toPng } = await import('html-to-image');
@@ -459,7 +505,7 @@ export async function exportPhysicalCard({
     await toPng(el, opts); // first pass warms the font cache (same as the other cards)
     const dataUrl = await toPng(el, opts);
     const slug = s => String(s).replace(/[^\w]+/g, '_').replace(/^_|_$/g, '');
-    if (dataUrl) await deliverPng(dataUrl, `${filenamePrefix}_${slug(label)}_${slug(season || '')}.png`);
+    if (dataUrl) await deliverPng(dataUrl, `${filenamePrefix}_${slug(label)}_${slug(season || '')}${size === 'wide' ? '_16x9' : ''}.png`);
   } finally { el.remove(); }
 }
 

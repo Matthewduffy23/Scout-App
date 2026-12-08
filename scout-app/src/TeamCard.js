@@ -265,6 +265,11 @@ export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onO
     return buildBenchmarkOverlays(teamBenchmarkLeagues, PHYSICAL_METRICS.map(m => m.key), teamBenchPool.raw, teamLeagueAvgFn(teamPhysicalAverages, activeTeam.season));
   }, [teamBenchPool, teamBenchmarkLeagues, teamPhysicalAverages, activeTeam.season]);
 
+  // Download size (item 5): 'portrait' (1080×1350, unchanged) or 'wide'
+  // (1920×1080, same canvas as Quick Card/Next Move Sheet, for a Canva slide)
+  // — exportPhysicalCard is the one shared implementation players/teams/
+  // leagues all call, so this option is just threaded through.
+  const [teamPhysExportSize, setTeamPhysExportSize] = useState('portrait');
   const exportTeamPhysicalPng = async () => {
     if (!teamPhysComparison) return;
     setTeamPhysExportBusy(true);
@@ -280,6 +285,7 @@ export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onO
         // no separate club to badge — the team already owns the big circle).
         headerPhotoUrl: activeTeam.crest, headerCrestUrl: leagueFlag(activeTeam.league), headerLeagueLogoUrl: leagueLogo(activeTeam.league),
         filenamePrefix: 'team_physical',
+        size: teamPhysExportSize,
       });
     } finally { setTeamPhysExportBusy(false); }
   };
@@ -468,6 +474,10 @@ export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onO
                   <button onClick={() => { setTeamCompareLeagues(new Set(physCompareOptions)); setTeamComparePreset('all'); }} style={physBtn(teamComparePreset === 'all')}>All leagues</button>
                   <button onClick={() => setTeamCompareOpen(v => !v)} style={physBtn(teamComparePreset === 'custom')}>Custom ▾</button>
                   <button onClick={() => setTeamBenchmarkOpen(v => !v)} style={physBtn(teamBenchmarkLeagues.size > 0, '#f472b6', '#f9a8d4')}>Benchmark ▾</button>
+                  <div style={{ display: 'flex', border: '1px solid #1e2d45', borderRadius: 6, overflow: 'hidden' }}>
+                    <button onClick={() => setTeamPhysExportSize('portrait')} style={{ background: teamPhysExportSize === 'portrait' ? '#0e2040' : 'transparent', color: teamPhysExportSize === 'portrait' ? '#60a5fa' : '#64748b', border: 'none', padding: '3px 7px', fontSize: 9.5, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>Portrait</button>
+                    <button onClick={() => setTeamPhysExportSize('wide')} style={{ background: teamPhysExportSize === 'wide' ? '#0e2040' : 'transparent', color: teamPhysExportSize === 'wide' ? '#60a5fa' : '#64748b', border: 'none', padding: '3px 7px', fontSize: 9.5, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>16:9</button>
+                  </div>
                   <button onClick={exportTeamPhysicalPng} disabled={teamPhysExportBusy} style={{ background: '#0e2040', border: '1px solid #3b7de8', color: '#93c5fd', borderRadius: 6, padding: '3px 9px', fontSize: 10, fontWeight: 700, cursor: 'pointer', opacity: teamPhysExportBusy ? 0.6 : 1, whiteSpace: 'nowrap' }}>{teamPhysExportBusy ? 'Exporting…' : '⬇ PNG'}</button>
                   {teamCompareOpen && (
                     <div style={physDropdown}>

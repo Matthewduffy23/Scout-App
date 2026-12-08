@@ -1258,6 +1258,9 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   const physHeaderCrestUrl=React.useMemo(()=>teamCrest(player.team)||'',[player.team]);
   const physHeaderLeagueLogoUrl=React.useMemo(()=>leagueLogo(player.league)||'',[player.league]);
   const [physExportBusy,setPhysExportBusy]=useState(false);
+  // Download size (item 5): 'portrait' (1080×1350, unchanged) or 'wide'
+  // (1920×1080, same canvas as Quick Card/Next Move Sheet, for a Canva slide).
+  const [physExportSize,setPhysExportSize]=useState('portrait');
   // Same card Custom Scatter's own Download button produces — one
   // implementation (exportPhysicalCard), not a second hand-synced copy. Only
   // the running archetype (never paired with anything else) goes on this card.
@@ -1271,9 +1274,10 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
         athleticGrade:displayGrade,archetypeName:displayArch,gradeCohortLabel,radarRows:physComparison.rows,
         cohortLine:physComparison.label,hasPer90Note:physHasPer90Note,benchmarks:physBenchmarks,
         headerPhotoUrl:physHeaderPhotoUrl,headerCrestUrl:physHeaderCrestUrl,headerLeagueLogoUrl:physHeaderLeagueLogoUrl,
+        size:physExportSize,
       });
     }finally{ setPhysExportBusy(false); }
-  },[physRecord,physComparison,physBenchmarks,displayGrade,displayArch,gradeCohortLabel,physHasPer90Note,physHeaderPhotoUrl,physHeaderCrestUrl,physHeaderLeagueLogoUrl,player]);
+  },[physRecord,physComparison,physBenchmarks,displayGrade,displayArch,gradeCohortLabel,physHasPer90Note,physHeaderPhotoUrl,physHeaderCrestUrl,physHeaderLeagueLogoUrl,physExportSize,player]);
   const strengths=sd.strengths||player.latestStrengths||[];
   const weaknesses=sd.weaknesses||player.latestWeaknesses||[];
   const styles=sd.styles||player.latestStyles||[];
@@ -1586,6 +1590,10 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                     <div style={{display:'flex',border:'1px solid #1e2d45',borderRadius:6,overflow:'hidden'}}>
                       <button onClick={()=>setAllOutfield(false)} style={{background:!allOutfield?'#0e2040':'transparent',color:!allOutfield?'#60a5fa':'#64748b',border:'none',padding:'3px 7px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>Same position</button>
                       <button onClick={()=>setAllOutfield(true)} style={{background:allOutfield?'#0e2040':'transparent',color:allOutfield?'#60a5fa':'#64748b',border:'none',padding:'3px 7px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>All outfield</button>
+                    </div>
+                    <div style={{display:'flex',border:'1px solid #1e2d45',borderRadius:6,overflow:'hidden'}}>
+                      <button onClick={()=>setPhysExportSize('portrait')} style={{background:physExportSize==='portrait'?'#0e2040':'transparent',color:physExportSize==='portrait'?'#60a5fa':'#64748b',border:'none',padding:'3px 7px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>Portrait</button>
+                      <button onClick={()=>setPhysExportSize('wide')} style={{background:physExportSize==='wide'?'#0e2040':'transparent',color:physExportSize==='wide'?'#60a5fa':'#64748b',border:'none',padding:'3px 7px',fontSize:9.5,fontWeight:700,cursor:'pointer',whiteSpace:'nowrap'}}>16:9</button>
                     </div>
                     <button onClick={exportPhysicalPng} disabled={physExportBusy} style={{background:'#0e2040',border:'1px solid #3b7de8',color:'#93c5fd',borderRadius:6,padding:'3px 9px',fontSize:10,fontWeight:700,cursor:'pointer',opacity:physExportBusy?0.6:1,whiteSpace:'nowrap'}}>{physExportBusy?'Exporting…':'⬇ PNG'}</button>
                     {physCompareOpen&&(

@@ -1134,14 +1134,19 @@ export function buildQuickCardElement(player, players, manual = {}, physicalData
   // Season / club / stats-row choice: quickCardSeason (exported so the choice can be
   // checked for every player without building cards).
   const { seasonsDetailObj, seasonsDetailAllArr, allSummary, chosenSeasonKey, chosenLeagueKey, sd, sdLeague, statsRow } = quickCardSeason(player, manual);
-  // Physical bottom-tile (item 4): whichever season the card is already
-  // showing (chosenSeasonKey) if physical.json has it, else the newest season
-  // that does — same fallback PlayerCard.js's own physical section uses.
+  // Physical bottom-tile season: an explicit sidebar pick (manual.physSeason)
+  // wins outright whenever it actually has physical.json coverage; with no
+  // pick (or a pick that turns out to have none), default to the newest
+  // season with any physical data at all — NOT necessarily chosenSeasonKey,
+  // which is just whichever season the rest of the card happens to be
+  // showing and may have no physical.json row of its own.
   let qcPhysSeason = null;
   const qcPhysRecord = (() => {
     if (!physicalData) return null;
-    const direct = physicalFor(physicalData, player.id, chosenSeasonKey);
-    if (direct) { qcPhysSeason = chosenSeasonKey; return direct; }
+    if (manual.physSeason) {
+      const picked = physicalFor(physicalData, player.id, manual.physSeason);
+      if (picked) { qcPhysSeason = manual.physSeason; return picked; }
+    }
     for (const s of [...SEASON_ORDER].reverse()) {
       const r = physicalFor(physicalData, player.id, s);
       if (r) { qcPhysSeason = s; return r; }
@@ -1454,7 +1459,7 @@ export function buildQuickCardElement(player, players, manual = {}, physicalData
   // STYLE_PANEL_W, even though every current caller happens to pass that.
   const boxAt = (box1W, innerHtml) => `<div style="position:absolute;top:${ROW2_TOP}px;left:${984 + box1W + PANEL_GAP_H}px;width:${920 - box1W - PANEL_GAP_H}px;height:${ROW2_PANEL_H}px;background:${PANEL_BG};border:1px solid ${PANEL_BORDER};border-radius:${PANEL_RADIUS}px;padding:${PANEL_PAD}px;box-sizing:border-box;overflow:hidden;box-shadow:${PANEL_SHADOW};">${innerHtml}</div>`;
   const physicalTileHtml = (w, h) => `
-    <div style="font-size:22px;font-weight:700;color:${ACCENT_PINK};margin-bottom:4px;">Physical</div>
+    <div style="font-size:22px;font-weight:700;color:${ACCENT_PINK};margin-bottom:4px;">Physical${qcPhysSeason ? ` · ${qcPhysSeason}` : ''}</div>
     <!-- Archetype name has no fixed length (up to "Recovery Defender") — never
          truncated: its own full-width line, wraps instead of ellipsis. -->
     <div style="font-size:14px;font-weight:600;color:#9aa3b8;line-height:1.3;margin-bottom:8px;">
@@ -1676,6 +1681,10 @@ export default function QuickCardModal({ player, players, onClose, styleScoreMod
   // outright; Biography doesn't apply in this mode, per spec).
   const [physicalTileMode, setPhysicalTileMode] = useState('off');
   const [physAllOutfield, setPhysAllOutfield] = useState(false); // item 2: Same position (default) vs All outfield
+  // Physical tile season — '' = auto (newest season with any physical.json
+  // data for this player, resolved in buildQuickCardElement); otherwise one
+  // of availablePhysSeasons below.
+  const [physSeason, setPhysSeason] = useState('');
   const [showForecast, setShowForecast] = useState(false);
   const [useBestRoleCareer, setUseBestRoleCareer] = useState(false);
   // Was a checkbox that jumped the club block 20px right for wide badges. Same
@@ -1719,6 +1728,15 @@ export default function QuickCardModal({ player, players, onClose, styleScoreMod
         label: row.team ? `${row.s} — ${row.team}${row.l ? ` (${row.l})` : ''}` : row.s,
       }));
   })();
+
+  // Every season this player has a physical.json row for, newest first —
+  // feeds the Physical tile's season selector (item 4). Empty when there's
+  // no physicalData at all or none for this player; the selector itself
+  // only renders once this has more than one option.
+  const availablePhysSeasons = useMemo(() => {
+    if (!physicalData) return [];
+    return [...SEASON_ORDER].reverse().filter(s => physicalFor(physicalData, player.id, s));
+  }, [physicalData, player.id]);
 
   // Diacritic-folded search over every distinct club in the loaded pool, so
   // "plzen" finds "Viktoria Plzeň". On mobile the pool is one position chunk;
@@ -1765,7 +1783,7 @@ export default function QuickCardModal({ player, players, onClose, styleScoreMod
       const ok = await fetch(real).then(r => r.ok).catch(() => false);
       resolvedPhotoUrl = ok ? real : PHOTO_FALLBACK;
     }
-    const el = buildQuickCardElement(player, players, { resolvedPhotoUrl, footOverride, agentOverride, nameOverride, valueOverride, heightOverride, contractOverride, teamOverride, teamPick, posLabelOverride, uploadedPhotoDataUrl, biography, halfTeamContext, showForecast, scoutStatus, showScorePills, headerColorOverride, showPitchPosition, pitchStyle, heatmapDataUrl, heatOpacity: Number(heatOpacity) / 100, useBestRoleCareer, seasonOverride, headerTextNudge, badgeNudge, escOverride, escReason, positionColors, gbeOv, styleScoreMode, showSeasonContext, physicalTileMode, physAllOutfield }, physicalData);
+    const el = buildQuickCardElement(player, players, { resolvedPhotoUrl, footOverride, agentOverride, nameOverride, valueOverride, heightOverride, contractOverride, teamOverride, teamPick, posLabelOverride, uploadedPhotoDataUrl, biography, halfTeamContext, showForecast, scoutStatus, showScorePills, headerColorOverride, showPitchPosition, pitchStyle, heatmapDataUrl, heatOpacity: Number(heatOpacity) / 100, useBestRoleCareer, seasonOverride, headerTextNudge, badgeNudge, escOverride, escReason, positionColors, gbeOv, styleScoreMode, showSeasonContext, physicalTileMode, physAllOutfield, physSeason }, physicalData);
     try {
       const cardNode = el.querySelector('#qc-card-root') || el;
       const opts = {
@@ -1857,6 +1875,14 @@ export default function QuickCardModal({ player, players, onClose, styleScoreMod
               {[[false,'Same position'],[true,'All outfield']].map(([v,lbl])=>(
                 <button key={String(v)} type="button" onClick={()=>setPhysAllOutfield(v)} style={{flex:1,padding:'4px 4px',borderRadius:5,border:`1px solid ${physAllOutfield===v?'#3b7de8':'#1e2d4a'}`,background:physAllOutfield===v?'#13284a':'transparent',color:physAllOutfield===v?'#93c5fd':'#9ca3af',fontSize:10,fontWeight:600,cursor:'pointer'}}>{lbl}</button>
               ))}
+            </div>
+          )}
+          {physicalTileMode!=='off'&&availablePhysSeasons.length>1&&(
+            <div style={{marginTop:7}}>
+              <select style={{...qcInputStyle,fontSize:10.5}} value={physSeason} onChange={e=>setPhysSeason(e.target.value)}>
+                <option value="">Season: Default (most recent: {availablePhysSeasons[0]})</option>
+                {availablePhysSeasons.map(s=><option key={s} value={s}>Season: {s}</option>)}
+              </select>
             </div>
           )}
         </div>

@@ -305,6 +305,9 @@ export default function LeagueProfile({ leagueName, data, teams = [], players = 
   // physical cards use: league badge (or flag) in the big circle, country
   // flag next to the name line, league logo next to the league+season line,
   // no archetype, a "vs <comparison>" line, benchmark legend.
+  // Download size (item 5): 'portrait' (1080×1350, unchanged) or 'wide'
+  // (1920×1080, same canvas as Quick Card/Next Move Sheet, for a Canva slide).
+  const [physExportSize, setPhysExportSize] = useState('portrait');
   const exportLeaguePhysicalPng = async () => {
     if (!physRows.length) return;
     setPhysExportBusy(true);
@@ -316,6 +319,7 @@ export default function LeagueProfile({ leagueName, data, teams = [], players = 
         radarRows: physRows, cohortLine: physCohortLine, hasPer90Note: true, benchmarks,
         headerPhotoUrl: logo || flag, headerCrestUrl: flag, headerLeagueLogoUrl: logo || flag,
         filenamePrefix: 'league_physical',
+        size: physExportSize,
       });
     } finally { setPhysExportBusy(false); }
   };
@@ -380,6 +384,10 @@ export default function LeagueProfile({ leagueName, data, teams = [], players = 
                   <button onClick={() => { setPhysCompareLeagues(new Set(BARE_TOP9_EUROPE.filter(l => physCompareOptions.includes(l)))); setPhysComparePreset('top9'); }} style={physBtn(physComparePreset === 'top9')}>Top 9 Europe</button>
                   <button onClick={() => setPhysCompareOpen(v => !v)} style={physBtn(physComparePreset === 'custom')}>Custom ▾</button>
                   <button onClick={() => setBenchmarkOpen(v => !v)} style={physBtn(benchmarkLeagues.size > 0, '#f472b6', '#f9a8d4')}>Benchmark ▾</button>
+                  <div style={{ display: 'flex', border: '1px solid #1e2d45', borderRadius: 6, overflow: 'hidden' }}>
+                    <button onClick={() => setPhysExportSize('portrait')} style={{ background: physExportSize === 'portrait' ? '#0e2040' : 'transparent', color: physExportSize === 'portrait' ? '#60a5fa' : '#64748b', border: 'none', padding: '3px 7px', fontSize: 9.5, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>Portrait</button>
+                    <button onClick={() => setPhysExportSize('wide')} style={{ background: physExportSize === 'wide' ? '#0e2040' : 'transparent', color: physExportSize === 'wide' ? '#60a5fa' : '#64748b', border: 'none', padding: '3px 7px', fontSize: 9.5, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>16:9</button>
+                  </div>
                   <button onClick={exportLeaguePhysicalPng} disabled={physExportBusy} style={{ background: '#0e2040', border: '1px solid #3b7de8', color: '#93c5fd', borderRadius: 6, padding: '3px 9px', fontSize: 10, fontWeight: 700, cursor: 'pointer', opacity: physExportBusy ? 0.6 : 1, whiteSpace: 'nowrap' }}>{physExportBusy ? 'Exporting…' : '⬇ PNG'}</button>
                   {physCompareOpen && (
                     <div style={physDropdown}>
