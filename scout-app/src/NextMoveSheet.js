@@ -99,6 +99,16 @@ const toBareLeague = (dot) => String(dot || '').trim().replace(/^Saudi Arabia(?=
 const toDotLeague = (bare) => String(bare || '').trim().replace(/^Saudi(?=\s\d)/, 'Saudi Arabia') + '.';
 const countryOf = (league) => String(league || '').replace(/\s+\d+\.?\s*$/, '').trim();
 const normTeamKey = (t) => String(t || '').trim().toLowerCase();
+// Some leagues in league_styles.json only cleared the PHYSICAL coverage
+// threshold (build_league_styles.py's MIN_TEAMS/MIN_EFFECTIVE_MATCHES), not
+// the style/level one — their `leagues[bare]` record exists (physicalScore
+// only) but carries no `level` and is absent from styleOrder/blendOrder
+// entirely, so every dist comes back null and Next Move looks "broken"
+// (empty lists, lone pivot dot) rather than genuinely empty. Verified
+// against the live data (2026-12-08): Greece 1, Denmark 2, Ireland 1,
+// Israel 1, Portugal 2 — not a league_styles.json/player.league naming
+// mismatch (toBareLeague resolves all of them to the right key).
+const hasStyleData = (data, bare) => !!(data && data.leagues && data.leagues[bare] && data.leagues[bare].level != null);
 
 // Season label order (duplicated from constants.js's own ALL_SEASONS/SEASON_ORDER
 // lists — same season-transition gotcha flagged everywhere else that keeps a
@@ -672,6 +682,20 @@ function NextMoveSection({ box, data, pivotDot, rows, stepUp, sameLevel, t }) {
   const cutoffs = data?.meta?.levelBandCutoffs;
   const highlightSet = useMemo(() => new Set([...stepUp, ...sameLevel].map(r => r.league)), [stepUp, sameLevel]);
   if (!data) return <SectionFrame title="Next Move" subtitle="Loading league styles…" style={box} t={t} />;
+  if (!hasStyleData(data, pivotBare)) {
+    return (
+      <SectionFrame title="Next Move" subtitle={`Not enough match data yet to place ${pivotBare} by style/level.`} style={box} t={t}>
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 40 }}>
+          <div style={{ textAlign: 'center', maxWidth: 560 }}>
+            <div style={{ fontSize: FS_LIST, fontWeight: 700, color: t.text, marginBottom: 8 }}>{pivotBare} hasn't cleared the coverage threshold yet</div>
+            <div style={{ fontSize: FS_LABEL, color: t.textFaint, lineHeight: 1.5 }}>
+              Style/level comparisons need a minimum amount of tracked match data per league. {pivotBare} isn't there yet, so a step-up/same-level list can't be calculated reliably. It will appear automatically once enough matches are tracked.
+            </div>
+          </div>
+        </div>
+      </SectionFrame>
+    );
+  }
   const { w: innerW, h: innerH } = innerBox(box);
   const wide = box.width / box.height > 1.3;
   const gap = 16;
