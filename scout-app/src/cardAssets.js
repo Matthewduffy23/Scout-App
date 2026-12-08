@@ -115,7 +115,10 @@ export const LEAGUE_LOGOS = {
   "England 4.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/50.png",
   "France 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/53.png",
   "France 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/54.png",
-  "Germany 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/55.png",
+  // "Germany 1." (Bundesliga) left out on purpose: id 55 is the same asset
+  // that was wrongly serving as Italy 1.'s crest (see note below), so it's
+  // not trustworthy as a confirmed Bundesliga crest either. Falls back to
+  // the (correct) Germany flag via LeagueBadge, same as Italy 1.
   "Germany 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/56.png",
   "Germany 3.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/57.png",
   "Greece 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/63.png",
@@ -124,11 +127,12 @@ export const LEAGUE_LOGOS = {
   "Ireland 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/285.png",
   "Israel 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/64.png",
   // "Italy 1." (Serie A) had no logo asset of its own and was wrongly given
-  // Germany 1.'s id (55 — the actual Bundesliga crest, confirmed by eye).
-  // There's no correct Serie A id in this asset set, so this is left out
-  // rather than pointed at the wrong crest again — LeagueBadge already
-  // renders the (correct) Italy flag instead whenever leagueLogo() has no
-  // entry for a league, same as any other league not in this list.
+  // Germany 1.'s id (55). There's no correct Serie A id in this asset set,
+  // so this is left out rather than pointed at the wrong crest again —
+  // LeagueBadge already renders the (correct) Italy flag instead whenever
+  // leagueLogo() has no entry for a league, same as any other league not
+  // in this list. Germany 1. itself is left out too, just below — same id,
+  // so not trustworthy as a confirmed Bundesliga crest either.
   "Italy 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/66.png",
   "Japan 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/98.png",
   "Japan 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/99.png",

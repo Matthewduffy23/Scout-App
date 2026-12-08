@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { YOUTH_LEAGUES, scoreBandColor, formatMV, valueGapPct, formatFoot, ROLE_KEY_LABELS, divColor, LEAGUE_STRENGTHS, scoreLabel, scoreToStars, POSITION_ATTRIBUTES, playerHasAttribute, GBE_LEAGUE_BANDS, CURRENT_SEASON, latestSeasonDetail, POS_COLORS, metricLabel, SCORE_TIERS, tierLineColor } from './constants';
+import { inp as simInp } from './TeamSimilarCalc';
 
 const APP_ROLES = {
   GK:  ['Shot Stopper GK','Ball Playing GK','Sweeper GK'],
@@ -340,7 +341,7 @@ function simVector(sd, feats, labelMap){
   });
 }
 
-function getSimilar(player, allPlayers, ukOnly){
+function getSimilar(player, allPlayers, ukOnly, footFilter='any'){
   if(!allPlayers?.length) return [];
   const rk=player.roleKey;
   const feats=SIM_FEATURES[rk];
@@ -354,6 +355,11 @@ function getSimilar(player, allPlayers, ukOnly){
 
   let pool=allPlayers.filter(c=>c.id!==player.id&&c.roleKey===rk);
   if(ukOnly) pool=pool.filter(c=>UK_LEAGUES.includes(c.league));
+  if(footFilter==='same'){
+    if(player.foot&&player.foot!=='unknown'&&player.foot!=='nan') pool=pool.filter(c=>c.foot===player.foot);
+  } else if(footFilter==='left'||footFilter==='right'||footFilter==='both'){
+    pool=pool.filter(c=>c.foot===footFilter);
+  }
 
   const scored=[];
   for(const c of pool){
@@ -1036,6 +1042,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   // selS = "season||league" e.g. "2025-26||Czech1."
   const defaultSelS=firstScoredStdRow?`${firstScoredStdRow.s}||${firstScoredStdRow.l}`:(allStdRows.length>0?`${allStdRows[0].s}||${allStdRows[0].l}`:'');
   const [selS,setSelS]=useState(defaultSelS);
+  const [simFootFilter,setSimFootFilter]=useState('any');
   const selSParts=selS.split('||');
   const selSKey=selSParts[0]||'';
   const selSLeague=selSParts[1]||'';
@@ -1668,9 +1675,23 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
 
             {/* Similar Players */}
             {(()=>{
-              const globalSim=getSimilar(player,players,false);
-              const ukSim=getSimilar(player,players,true);
-              if(!globalSim.length&&!ukSim.length) return null;
+              const globalSim=getSimilar(player,players,false,simFootFilter);
+              const ukSim=getSimilar(player,players,true,simFootFilter);
+              const FOOT_OPTS=[['any','Any'],['same','Same as player'],['left','Left'],['right','Right'],['both','Both']];
+              const FootControl=(
+                <div style={{display:'flex',alignItems:'center',gap:6,marginBottom:10}}>
+                  <span style={{fontSize:9,fontWeight:700,color:'#64748b',letterSpacing:'0.08em',textTransform:'uppercase'}}>Foot</span>
+                  <select aria-label="Similar players foot filter" value={simFootFilter} onChange={e=>setSimFootFilter(e.target.value)} style={{...simInp,width:'auto'}}>
+                    {FOOT_OPTS.map(([v,l])=><option key={v} value={v}>{l}</option>)}
+                  </select>
+                </div>
+              );
+              if(!globalSim.length&&!ukSim.length) return (
+                <div>
+                  {FootControl}
+                  <div style={{fontSize:11,color:'#475569',padding:'8px 0'}}>No matches found</div>
+                </div>
+              );
               const Row=(p,i)=>(
                 <div key={p.id||p.name} style={{display:'flex',alignItems:'center',gap:10,background:'#07090f',border:'1px solid #131c2e',borderRadius:8,padding:'8px 12px'}}>
                   <div style={{width:18,fontSize:10,fontWeight:700,color:'#475569',textAlign:'center',flexShrink:0}}>#{i+1}</div>
@@ -1691,7 +1712,9 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                 </div>
               );
               return(
-                <div style={{display:'grid',gridTemplateColumns:isMobile?'1fr':'1fr 1fr',gap:14}}>
+                <div>
+                  {FootControl}
+                  <div style={{display:'grid',gridTemplateColumns:isMobile?'1fr':'1fr 1fr',gap:14}}>
                   <div>
                     <div style={SEC}>Similar Players — Global</div>
                     {globalSim.length
@@ -1703,6 +1726,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                     {ukSim.length
                       ? <div style={{display:'flex',flexDirection:'column',gap:6}}>{ukSim.map(Row)}</div>
                       : <div style={{fontSize:11,color:'#475569',padding:'8px 0'}}>No matches found</div>}
+                  </div>
                   </div>
                 </div>
               );
