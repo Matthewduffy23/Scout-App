@@ -27,7 +27,7 @@ import {
   seasonBucketMatch, CURRENT_SEASON, formatFoot,
   PRESET_LEAGUES, leagueToRegion, leagueToBand,
 } from './constants';
-import { useIsMobile, deliverPng } from './utils';
+import { useIsMobile, deliverPng, preloadCardImages, withExportTimeout, showExportError } from './utils';
 import {
   MONTSERRAT_EMBED_CSS, CREST_BASE, countryToIso2, leagueLogo, leagueFlag,
   photoUrl, LEAGUE_DISPLAY_NAMES, TEAM_FOTMOB_MAP, leagueLabel, leagueDisplayName,
@@ -2090,7 +2090,7 @@ function SpotlightClubEditor({
 }
 
 // ─── Main modal ─────────────────────────────────────────────────────────────
-function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
+function NextMoveSheetModal({ player, players, onClose, physicalData = null, onNeedFullGroup = null }) {
   const isMobile = useIsMobile();
   const data = useLeagueStyles();
   const teamsFinal = useTeamsFinal();
@@ -2177,6 +2177,12 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
 
   const [selected, setSelected] = useState(['nextmove']);
   const toggleSection = (key) => setSelected(s => s.includes(key) ? s.filter(k => k !== key) : (s.length >= 4 ? s : [...s, key]));
+  // Similar Players / Club Fit / Projection compare the subject against every
+  // other player in the group — same full-tier need as PlayerCard's own
+  // Similar Players section (see App.js's wantsCrossPlayerData).
+  useEffect(() => {
+    if (onNeedFullGroup && selected.some(k => k === 'similar' || k === 'clubfit' || k === 'projection')) onNeedFullGroup();
+  }, [selected, onNeedFullGroup]);
   const orderedSelected = SECTION_DEFS.filter(s => selected.includes(s.key));
   const needsLeaguePicker = orderedSelected.some(s => s.needsLeagues);
 
@@ -2473,25 +2479,28 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
     if (!cardRef.current) return;
     setDownloading(true);
     try {
-      await ensureMontserratEmbedded();
-      const { toPng } = await import('html-to-image');
-      // imagePlaceholder matters here more than it does for QuickCard: this
-      // sheet embeds dozens of small player/crest/badge thumbnails, several
-      // of which 404 in the ordinary course of things — without it, a
-      // failed img load can reject the WHOLE render instead of swapping in
-      // a blank pixel (see Photo/Crest/LeagueBadge's own onError fallbacks,
-      // the first line of defence; this is the second).
-      const opts = {
-        width: CANVAS_W, height: CANVAS_H, pixelRatio: 1, cacheBust: true, fontEmbedCSS: MONTSERRAT_EMBED_CSS,
-        imagePlaceholder: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-      };
-      // Double render — the clone's computed-style bake needs Montserrat
-      // already loaded (same root cause QuickCard.js's own handleDownload
-      // comment explains); the first call is thrown away on purpose.
-      await toPng(cardRef.current, opts);
-      const dataUrl = await toPng(cardRef.current, opts);
-      await deliverPng(dataUrl, `${player.name.replace(/\s+/g, '_')}_next_move_sheet.png`);
-    } catch (e) { console.error(e); }
+      await withExportTimeout((async () => {
+        await ensureMontserratEmbedded();
+        const { toPng } = await import('html-to-image');
+        // Every remote thumbnail (dozens of them — players, crests, badges, several
+        // of which 404 in the ordinary course of things) resolved or swapped for a
+        // local fallback within a timeout BEFORE toPng runs, so a stalled mobile
+        // connection can no longer hang the whole export forever. imagePlaceholder
+        // stays as the second line of defence for anything that still 404s outright.
+        await preloadCardImages(cardRef.current, { timeoutMs: isMobile ? 8000 : 15000 });
+        const opts = {
+          width: CANVAS_W, height: CANVAS_H, pixelRatio: 1, cacheBust: true, fontEmbedCSS: MONTSERRAT_EMBED_CSS,
+          imagePlaceholder: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+        };
+        const dataUrl = await toPng(cardRef.current, opts);
+        await deliverPng(dataUrl, `${player.name.replace(/\s+/g, '_')}_next_move_sheet.png`);
+      })(), 20000);
+    } catch (e) {
+      console.error(e);
+      showExportError(e && e.message === 'timeout'
+        ? "This is taking too long — check your connection and try again."
+        : "Couldn't generate the sheet. Check your connection and try again.");
+    }
     finally { setDownloading(false); }
   };
 

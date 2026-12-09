@@ -20,7 +20,7 @@ import { TOP5_LEAGUES, TOP9_EUROPE_LEAGUES, buildBenchmarkOverlays } from './phy
 import { radarRowsSvg } from './TeamReport';
 import { teamPhysicalKey } from './teamPhysical';
 import PlayerCard from './PlayerCard';
-import { Photo, useIsMobile, deliverPng } from './utils';
+import { Photo, useIsMobile, deliverPng, preloadCardImages, withExportTimeout, showExportError } from './utils';
 import { ensureMontserratEmbedded, MONTSERRAT_EMBED_CSS } from './CoachCard';
 
 function Stars({ score, size = 13 }) {
@@ -292,12 +292,25 @@ export default function LeagueProfile({ leagueName, data, teams = [], players = 
     if (!cardRef.current) return;
     setExportBusy(true);
     try {
-      await ensureMontserratEmbedded();
-      const { toPng } = await import('html-to-image');
-      const opts = { pixelRatio: 2, fontEmbedCSS: MONTSERRAT_EMBED_CSS, backgroundColor: '#09111e' };
-      await toPng(cardRef.current, opts);
-      const dataUrl = await toPng(cardRef.current, opts);
-      if (dataUrl) await deliverPng(dataUrl, `${leagueName.replace(/\W+/g, '_')}_profile.png`);
+      await withExportTimeout((async () => {
+        await ensureMontserratEmbedded();
+        const { toPng } = await import('html-to-image');
+        // Every remote crest/flag this card references resolved or swapped for a
+        // local fallback within a timeout first, so a stalled mobile connection
+        // can't hang the export forever the way it used to.
+        await preloadCardImages(cardRef.current, { timeoutMs: isMobile ? 8000 : 15000 });
+        // pixelRatio 2 on a league-wide table (every team's crest/flag) could
+        // multiply well past a comfortable mobile canvas size; capped at 1 there,
+        // same 1920-ish output either way since this card isn't a fixed px size.
+        const opts = { pixelRatio: isMobile ? 1 : 2, fontEmbedCSS: MONTSERRAT_EMBED_CSS, backgroundColor: '#09111e' };
+        const dataUrl = await toPng(cardRef.current, opts);
+        if (dataUrl) await deliverPng(dataUrl, `${leagueName.replace(/\W+/g, '_')}_profile.png`);
+      })(), 20000);
+    } catch (e) {
+      console.error(e);
+      showExportError(e && e.message === 'timeout'
+        ? "This is taking too long — check your connection and try again."
+        : "Couldn't generate the image. Check your connection and try again.");
     } finally { setExportBusy(false); }
   };
 

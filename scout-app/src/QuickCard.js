@@ -1,7 +1,7 @@
 // QuickCard v69 - Heat-style pitch option (Player Pager pitch + heatmap upload); Team Context follows selected season.
 import React, { useState, useMemo } from 'react';
 import { scoreLabel, formatFoot, formatMV, GBE_LEAGUE_BANDS, METRIC_DISPLAY, seasonXgXa, defaultSeasonLeague, seasonDetailExact, CURRENT_SEASON, seasonBucketMatch, hasMetrics, leagueShortCode, seasonTeamContext, SCORE_TIERS } from './constants';
-import { useIsMobile, deliverPng } from './utils';
+import { useIsMobile, deliverPng, preloadCardImages, withExportTimeout, showExportError } from './utils';
 import { leagueDisplayName as sharedLeagueDisplayName } from './cardAssets';
 
 // Player photo naming lives in photoName.js — a character-for-character port of
@@ -1738,42 +1738,67 @@ export default function QuickCardModal({ player, players, onClose, styleScoreMod
 
   const handleDownload = async () => {
     setDownloading(true);
-    // Montserrat must actually be loaded in the browser BEFORE the live card is
-    // built and cloned for export — html-to-image's clone step bakes each
-    // element's getComputedStyle().cssText (including its computed width) onto
-    // the clone. If Montserrat hasn't loaded yet, the live position/foot spans
-    // get measured in the fallback font, baking a width that doesn't match how
-    // wide the text actually paints once fontEmbedCSS renders it in Montserrat
-    // — producing a foot-label gap that drifts by a different amount per
-    // position label (longer/shorter labels have different fallback-vs-
-    // Montserrat width deltas). This file defined ensureMontserratEmbedded()
-    // but never called it, unlike every other card's download handler
-    // (PlayerScoutingCard.js, CoachCard.js, ScatterChart.js's PNG export) —
-    // that's the actual root cause the earlier live-DOM-only investigation
-    // missed.
-    await ensureMontserratEmbedded();
-    const { toPng } = await import('html-to-image');
-    // Never a blank photo: check the real photo loads (the same fetch html-to-image
-    // will make); if it doesn't, use the app's silhouette.
-    let resolvedPhotoUrl = '';
-    if (!uploadedPhotoDataUrl) {
-      const real = photoUrl(player.name, player.team);
-      const ok = await fetch(real).then(r => r.ok).catch(() => false);
-      resolvedPhotoUrl = ok ? real : PHOTO_FALLBACK;
-    }
-    const el = buildQuickCardElement(player, players, { resolvedPhotoUrl, footOverride, agentOverride, nameOverride, valueOverride, heightOverride, contractOverride, teamOverride, teamPick, posLabelOverride, uploadedPhotoDataUrl, biography, halfTeamContext, showForecast, scoutStatus, showScorePills, headerColorOverride, showPitchPosition, pitchStyle, heatmapDataUrl, heatOpacity: Number(heatOpacity) / 100, useBestRoleCareer, seasonOverride, headerTextNudge, badgeNudge, escOverride, escReason, positionColors, gbeOv, styleScoreMode, showSeasonContext, physicalTileMode, physAllOutfield, physSeason }, physicalData);
+    let el = null;
     try {
-      const cardNode = el.querySelector('#qc-card-root') || el;
-      const opts = {
-        width: 1920, height: 1080, pixelRatio: 1, backgroundColor: BG,
-        cacheBust: true, fontEmbedCSS: MONTSERRAT_EMBED_CSS,
-        imagePlaceholder: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-      };
-      await toPng(cardNode, opts);
-      const dataUrl = await toPng(cardNode, opts);
-      await deliverPng(dataUrl, `${player.name.replace(/\s+/g,'_')}_quick_card.png`);
-    } catch(e) { console.error(e); }
-    finally { document.body.removeChild(el); setDownloading(false); }
+      await withExportTimeout((async () => {
+        // Montserrat must actually be loaded in the browser BEFORE the live card is
+        // built and cloned for export — html-to-image's clone step bakes each
+        // element's getComputedStyle().cssText (including its computed width) onto
+        // the clone. If Montserrat hasn't loaded yet, the live position/foot spans
+        // get measured in the fallback font, baking a width that doesn't match how
+        // wide the text actually paints once fontEmbedCSS renders it in Montserrat
+        // — producing a foot-label gap that drifts by a different amount per
+        // position label (longer/shorter labels have different fallback-vs-
+        // Montserrat width deltas). This file defined ensureMontserratEmbedded()
+        // but never called it, unlike every other card's download handler
+        // (PlayerScoutingCard.js, CoachCard.js, ScatterChart.js's PNG export) —
+        // that's the actual root cause the earlier live-DOM-only investigation
+        // missed.
+        await ensureMontserratEmbedded();
+        const { toPng } = await import('html-to-image');
+        // Never a blank photo: check the real photo loads (the same fetch html-to-image
+        // will make); if it doesn't, use the app's silhouette. Capped at 4s — on a slow
+        // or dropped mobile connection this used to hang forever with no fallback.
+        let resolvedPhotoUrl = '';
+        if (!uploadedPhotoDataUrl) {
+          const real = photoUrl(player.name, player.team);
+          const ok = await Promise.race([
+            fetch(real).then(r => r.ok).catch(() => false),
+            new Promise(r => setTimeout(() => r(false), 4000)),
+          ]);
+          resolvedPhotoUrl = ok ? real : PHOTO_FALLBACK;
+        }
+        el = buildQuickCardElement(player, players, { resolvedPhotoUrl, footOverride, agentOverride, nameOverride, valueOverride, heightOverride, contractOverride, teamOverride, teamPick, posLabelOverride, uploadedPhotoDataUrl, biography, halfTeamContext, showForecast, scoutStatus, showScorePills, headerColorOverride, showPitchPosition, pitchStyle, heatmapDataUrl, heatOpacity: Number(heatOpacity) / 100, useBestRoleCareer, seasonOverride, headerTextNudge, badgeNudge, escOverride, escReason, positionColors, gbeOv, styleScoreMode, showSeasonContext, physicalTileMode, physAllOutfield, physSeason }, physicalData);
+        const cardNode = el.querySelector('#qc-card-root') || el;
+        // Every remote image (photo/crest/flags) resolved or swapped for a local
+        // fallback BEFORE toPng runs, so its own embedding fetch can never stall —
+        // this, not pixelRatio, was always 1 (1920x1080 output, well under any
+        // iOS canvas limit regardless of device).
+        await preloadCardImages(cardNode, { timeoutMs: isMobile ? 8000 : 15000 });
+        const opts = {
+          width: 1920, height: 1080, pixelRatio: 1, backgroundColor: BG,
+          cacheBust: true, fontEmbedCSS: MONTSERRAT_EMBED_CSS,
+          imagePlaceholder: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+        };
+        // Was called twice in a row (the first result discarded) — pure wasted
+        // render time, worst on exactly the slow mobile connections most likely
+        // to stall mid-render.
+        const dataUrl = await toPng(cardNode, opts);
+        // The share sheet (inside deliverPng) needs a FRESH tap to fire — not this
+        // async render, which has long since spent the gesture that started it.
+        // deliverPng already does this: it shows a Save button once the PNG is
+        // ready, and only calls navigator.share from that tap.
+        await deliverPng(dataUrl, `${player.name.replace(/\s+/g,'_')}_quick_card.png`);
+      })(), 20000);
+    } catch(e) {
+      console.error(e);
+      showExportError(e && e.message === 'timeout'
+        ? "This is taking too long — check your connection and try again."
+        : "Couldn't generate the card. Check your connection and try again.");
+    } finally {
+      if (el) document.body.removeChild(el);
+      setDownloading(false);
+    }
   };
 
   const handlePhotoUpload = (e) => {

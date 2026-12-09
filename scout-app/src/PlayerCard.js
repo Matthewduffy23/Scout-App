@@ -1006,7 +1006,7 @@ function CareerTab({ player, players }) {
 }
 
 
-export default function PlayerCard({player,players,onClose,onOpenPlayer=null,rawMode:rawModeProp=false,styleScoreMode='career',seasonRankFor=null,rankMinMins=500,physicalData=null,physPoolMode='own',physBenchmarkMode=null,physBenchmarkLeagues=null,physAllOutfield=false}) {
+export default function PlayerCard({player,players,onClose,onOpenPlayer=null,rawMode:rawModeProp=false,styleScoreMode='career',seasonRankFor=null,rankMinMins=500,physicalData=null,physPoolMode='own',physBenchmarkMode=null,physBenchmarkLeagues=null,physAllOutfield=false,onNeedFullGroup=null}) {
   const isMobile=useIsMobile();
   // Duplicates build_players.py's SEASON_ORDER (backend source of truth) — keep in sync
   // each season transition, same as the lists in PlayerScoutingCard.js/QuickCard.js.
@@ -1043,6 +1043,14 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   const defaultSelS=firstScoredStdRow?`${firstScoredStdRow.s}||${firstScoredStdRow.l}`:(allStdRows.length>0?`${allStdRows[0].s}||${allStdRows[0].l}`:'');
   const [selS,setSelS]=useState(defaultSelS);
   const [simFootFilter,setSimFootFilter]=useState('any');
+  // Similar Players / PlayerSimilarCalc both compare the subject against every
+  // other player in the group, which on mobile forces a ~140-230MB full-tier
+  // group fetch (see App.js's wantsCrossPlayerData) — unlike every other tab
+  // here, which only ever needs the subject's own (now cheaply bucket-fetched)
+  // data. Collapsed by default on mobile so a plain profile glance never pays
+  // for it; desktop is unchanged (always expanded, matching prior behaviour).
+  const [simExpanded,setSimExpanded]=useState(!isMobile);
+  const expandSim=()=>{ setSimExpanded(true); onNeedFullGroup&&onNeedFullGroup(); };
   const selSParts=selS.split('||');
   const selSKey=selSParts[0]||'';
   const selSLeague=selSParts[1]||'';
@@ -1701,7 +1709,11 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
             )}
 
             {/* Similar Players */}
-            {(()=>{
+            {!simExpanded ? (
+              <button onClick={expandSim} style={{background:'#0d1624',border:'1px solid #1e2d45',borderRadius:9,padding:'12px 14px',color:'#93c5fd',fontSize:12,fontWeight:700,cursor:'pointer',textAlign:'left',width:'100%'}}>
+                Show Similar Players ▸
+              </button>
+            ) : (()=>{
               const globalSim=getSimilar(player,players,false,simFootFilter);
               const ukSim=getSimilar(player,players,true,simFootFilter);
               const FOOT_OPTS=[['any','Any'],['same','Same as player'],['left','Left'],['right','Right'],['both','Both']];
@@ -1760,7 +1772,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
             })()}
 
             {/* Similar Players calculator — every player-season on file, filterable (PlayerSimilarCalc.js) */}
-            <PlayerSimilarCalc player={player} players={players||[]} onOpenPlayer={onOpenPlayer}/>
+            {simExpanded&&<PlayerSimilarCalc player={player} players={players||[]} onOpenPlayer={onOpenPlayer}/>}
 
             {/* Trajectory */}
             {player.sh&&player.sh.length>=2&&(
@@ -1891,7 +1903,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
       </div>
       {showScoutingCard&&<ScoutingCardModal player={player} players={players} onClose={()=>setShowScoutingCard(false)}/>}
       {showQuickCard&&<QuickCardModal player={player} players={players} onClose={()=>setShowQuickCard(false)} styleScoreMode={styleScoreMode} physicalData={physicalData}/>}
-      {showNextMoveSheet&&<NextMoveSheetModal player={player} players={players} onClose={()=>setShowNextMoveSheet(false)} physicalData={physicalData}/>}
+      {showNextMoveSheet&&<NextMoveSheetModal player={player} players={players} onClose={()=>setShowNextMoveSheet(false)} physicalData={physicalData} onNeedFullGroup={onNeedFullGroup}/>}
       {showPlayerPager&&<PlayerPagerModal player={player} players={players} onClose={()=>setShowPlayerPager(false)}/>}
     </div>
   );

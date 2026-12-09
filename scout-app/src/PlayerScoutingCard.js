@@ -4,7 +4,7 @@
 // Uses html2canvas to screenshot an offscreen DOM node and trigger a PNG download.
 
 import { scoreBandColor, scoreLabel, scoreToStars, ROLE_KEY_LABELS, formatMV, formatFoot, LEAGUE_STRENGTHS, METRIC_DISPLAY, seasonXgXa, seasonRowsFor, seasonEntryFor, defaultSeasonLeague, seasonDetailExact } from './constants';
-import { deliverPng, isTouchDevice } from './utils';
+import { deliverPng, isTouchDevice, preloadCardImages, withExportTimeout } from './utils';
 import { leagueDisplayName as sharedLeagueDisplayName, bareLeague } from './cardAssets';
 
 // Player photo naming lives in photoName.js — a character-for-character port of
@@ -1172,84 +1172,97 @@ function svgUrlToPng(svgUrl, opts) {
 }
 
 export async function downloadScoutingCardPNG(player, manual = {}) {
-  await ensureMontserratReady();
-
-  const el = buildCardElement(player, manual);
-  fitNotesSection(el);
-
-  // background-image has no onerror — preload the real photo URL manually and
-  // swap to the fallback image if it 404s, before html2canvas captures the card.
-  // A pasted external URL (manual.playerPhotoUrl) is fetched and converted to a
-  // data URL here, since cross-origin images without CORS headers (like fotmob's
-  // player photo CDN) will silently blank out during toPng() capture otherwise -
-  // same root cause that required mirroring crests/league logos to GitHub.
-  const photoDiv = el.querySelector('#scc-photo');
-  if (photoDiv) {
-    if (manual.playerPhotoDataUrl) {
-      // uploaded file -> already a local data URL, no fetch needed
-      photoDiv.style.backgroundImage = `url('${manual.playerPhotoDataUrl}')`;
-    } else if (manual.playerPhotoUrl) {
-      try {
-        const resp = await fetch(manual.playerPhotoUrl);
-        if (!resp.ok) throw new Error('fetch failed');
-        const blob = await resp.blob();
-        const dataUrl = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result);
-          reader.onerror = reject;
-          reader.readAsDataURL(blob);
-        });
-        photoDiv.style.backgroundImage = `url('${dataUrl}')`;
-      } catch (err) {
-        // pasted URL is broken, blocked, or CORS-restricted even for fetch -> fallback
-        photoDiv.style.backgroundImage = "url('/fallback.png')";
-      }
-    } else {
-      const bgUrl = photoUrl(player.name, player.team);
-      await new Promise((resolve) => {
-        const testImg = new Image();
-        testImg.onload = () => resolve();
-        testImg.onerror = () => {
-          photoDiv.style.backgroundImage = "url('/fallback.png')";
-          resolve();
-        };
-        testImg.src = bgUrl;
-      });
-    }
-  }
-
+  let el = null;
   try {
-    // Capture the actual 1920x1080 card, NOT the offscreen wrapper (which sits
-    // at left:-9999px and would render the content out of frame -> blank).
-    const cardNode = el.querySelector('#scc-card-root') || el;
+    await withExportTimeout((async () => {
+      await ensureMontserratReady();
 
-    // html-to-image renders via SVG <foreignObject> using the browser's own
-    // text engine, so the embedded Montserrat is applied natively (html2canvas
-    // could not). fontEmbedCSS injects the font straight into the SVG; the
-    // transparent imagePlaceholder stops the CORS-blocked fotmob crest from
-    // failing the whole export.
-    const opts = {
-      width: 1920,
-      height: 1080,
-      pixelRatio: 1,
-      backgroundColor: BG,
-      cacheBust: true,
-      fontEmbedCSS: MONTSERRAT_EMBED_CSS,
-      imagePlaceholder:
-        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-    };
+      el = buildCardElement(player, manual);
+      fitNotesSection(el);
 
-    const { toSvg } = await import('html-to-image');
+      // background-image has no onerror — preload the real photo URL manually and
+      // swap to the fallback image if it 404s, before html2canvas captures the card.
+      // A pasted external URL (manual.playerPhotoUrl) is fetched and converted to a
+      // data URL here, since cross-origin images without CORS headers (like fotmob's
+      // player photo CDN) will silently blank out during toPng() capture otherwise -
+      // same root cause that required mirroring crests/league logos to GitHub.
+      // Both the fetch and the plain Image() check are capped at 4s — neither had a
+      // timeout before, so a stalled mobile connection could hang the whole export.
+      const photoDiv = el.querySelector('#scc-photo');
+      if (photoDiv) {
+        if (manual.playerPhotoDataUrl) {
+          // uploaded file -> already a local data URL, no fetch needed
+          photoDiv.style.backgroundImage = `url('${manual.playerPhotoDataUrl}')`;
+        } else if (manual.playerPhotoUrl) {
+          try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 4000);
+            const resp = await fetch(manual.playerPhotoUrl, { signal: controller.signal });
+            clearTimeout(timer);
+            if (!resp.ok) throw new Error('fetch failed');
+            const blob = await resp.blob();
+            const dataUrl = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result);
+              reader.onerror = reject;
+              reader.readAsDataURL(blob);
+            });
+            photoDiv.style.backgroundImage = `url('${dataUrl}')`;
+          } catch (err) {
+            // pasted URL is broken, blocked, or CORS-restricted even for fetch -> fallback
+            photoDiv.style.backgroundImage = "url('/fallback.png')";
+          }
+        } else {
+          const bgUrl = photoUrl(player.name, player.team);
+          await new Promise((resolve) => {
+            const testImg = new Image();
+            let done = false;
+            const finish = () => { if (done) return; done = true; resolve(); };
+            testImg.onload = finish;
+            testImg.onerror = () => { photoDiv.style.backgroundImage = "url('/fallback.png')"; finish(); };
+            testImg.src = bgUrl;
+            setTimeout(() => { photoDiv.style.backgroundImage = "url('/fallback.png')"; finish(); }, 4000);
+          });
+        }
+      }
 
-    // First pass can come back blank before fonts/images are inlined into the
-    // clone, so render once to warm up, then capture for real.
-    await toSvg(cardNode, opts);
-    const svgUrl = await toSvg(cardNode, opts);
-    const fixedSvgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(stripNotesBakedHeights(decodeURIComponent(svgUrl.split(',')[1])))}`;
-    const dataUrl = await svgUrlToPng(fixedSvgUrl, opts);
+      // Capture the actual 1920x1080 card, NOT the offscreen wrapper (which sits
+      // at left:-9999px and would render the content out of frame -> blank).
+      const cardNode = el.querySelector('#scc-card-root') || el;
 
-    await deliverPng(dataUrl, `${player.name.replace(/\s+/g, '_')}_scouting_card.png`);
+      // Every other remote reference on the card (birth-country flag, header
+      // crest, league flag/logo) resolved or swapped for a local fallback within
+      // a timeout before toSvg runs, so none of them can hang the export either.
+      await preloadCardImages(cardNode, { timeoutMs: isTouchDevice() ? 8000 : 15000 });
+
+      // html-to-image renders via SVG <foreignObject> using the browser's own
+      // text engine, so the embedded Montserrat is applied natively (html2canvas
+      // could not). fontEmbedCSS injects the font straight into the SVG; the
+      // transparent imagePlaceholder stops the CORS-blocked fotmob crest from
+      // failing the whole export.
+      const opts = {
+        width: 1920,
+        height: 1080,
+        pixelRatio: 1,
+        backgroundColor: BG,
+        cacheBust: true,
+        fontEmbedCSS: MONTSERRAT_EMBED_CSS,
+        imagePlaceholder:
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+      };
+
+      const { toSvg } = await import('html-to-image');
+
+      // First pass can come back blank before fonts/images are inlined into the
+      // clone, so render once to warm up, then capture for real.
+      await toSvg(cardNode, opts);
+      const svgUrl = await toSvg(cardNode, opts);
+      const fixedSvgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(stripNotesBakedHeights(decodeURIComponent(svgUrl.split(',')[1])))}`;
+      const dataUrl = await svgUrlToPng(fixedSvgUrl, opts);
+
+      await deliverPng(dataUrl, `${player.name.replace(/\s+/g, '_')}_scouting_card.png`);
+    })(), 20000);
   } finally {
-    document.body.removeChild(el);
+    if (el && el.parentNode) document.body.removeChild(el);
   }
 }

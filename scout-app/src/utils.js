@@ -169,6 +169,86 @@ async function dataUrlToBlob(dataUrl){
   return await res.blob();
 }
 
+// ---------------------------------------------------------------------------
+// Export hardening (mobile Quick Card got stuck on "Generating" forever).
+//
+// html-to-image/html2canvas fetch every remote image a card references to
+// embed it in the exported PNG, with no timeout of their own — one stalled
+// request (a flaky mobile connection, a CDN that doesn't answer) hangs the
+// whole export, and the caller's await never returns. This resolves every
+// background-image/<img> reference under `root` within `timeoutMs` first —
+// a success warms the browser cache so the later embedding fetch is instant;
+// a failure/timeout rewrites the element to a same-origin fallback (or no
+// image at all) that cannot hang — so by the time toPng/html2canvas runs,
+// nothing it touches can stall.
+// ---------------------------------------------------------------------------
+function loadImageWithTimeout(url, timeoutMs){
+  return new Promise(resolve=>{
+    let done=false;
+    const finish=ok=>{ if(done) return; done=true; resolve(ok); };
+    const img=new Image();
+    img.onload=()=>finish(true);
+    img.onerror=()=>finish(false);
+    img.src=url;
+    setTimeout(()=>finish(false), timeoutMs);
+  });
+}
+const BG_URL_RE=/background-image:\s*url\((['"]?)([^'")]+)\1\)/;
+export async function preloadCardImages(root, {timeoutMs=8000, photoFallback='/fallback.png'}={}){
+  if(!root) return;
+  const els=[root, ...root.querySelectorAll('*')];
+  const jobs=[];
+  for(const el of els){
+    const style=el.getAttribute && el.getAttribute('style');
+    const m=style && style.match(BG_URL_RE);
+    if(m && /^https?:/.test(m[2])){
+      const url=m[2];
+      jobs.push(loadImageWithTimeout(url,timeoutMs).then(ok=>{
+        if(ok) return;
+        // A player photo still gets the app's silhouette; anything else
+        // (crest, flag) just drops rather than guess at a fallback image.
+        const isPhoto=/scouting-photos\/[^/]+\/photos\//.test(url);
+        el.setAttribute('style', isPhoto
+          ? style.replace(BG_URL_RE, `background-image:url('${photoFallback}')`)
+          : style.replace(BG_URL_RE, 'background-image:none'));
+      }));
+    }
+    if(el.tagName==='IMG' && el.src && /^https?:/.test(el.src)){
+      const url=el.src;
+      jobs.push(loadImageWithTimeout(url,timeoutMs).then(ok=>{ if(!ok) el.src=photoFallback; }));
+    }
+  }
+  await Promise.all(jobs);
+}
+
+// Races any export's render/delivery promise against a hard ceiling so a
+// stall nothing above could anticipate still ends in a clear error instead
+// of a button stuck on "Generating" forever.
+export async function withExportTimeout(promise, ms=20000){
+  let timer;
+  const timeout=new Promise((_,reject)=>{ timer=setTimeout(()=>reject(new Error('timeout')),ms); });
+  try{ return await Promise.race([promise, timeout]); }
+  finally{ clearTimeout(timer); }
+}
+
+// Plain DOM, like deliverPng's overlay — works from the non-component export
+// functions (CoachCard.js, CoachQuickCard.js) too.
+export function showExportError(message){
+  const wrap=document.createElement('div');
+  wrap.setAttribute('style','position:fixed;inset:0;z-index:100000;background:rgba(2,4,10,.96);'+
+    'display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;'+
+    'box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif;text-align:center;');
+  const text=document.createElement('div');
+  text.textContent=message||'Export failed — check your connection and try again.';
+  text.setAttribute('style','color:#f87171;font-size:14px;line-height:1.5;max-width:320px;margin-bottom:18px;');
+  const btn=document.createElement('button');
+  btn.textContent='Close';
+  btn.setAttribute('style','padding:12px 28px;border-radius:8px;border:1px solid #1e2d45;background:transparent;color:#94a3b8;font-size:13px;font-weight:700;cursor:pointer;');
+  btn.onclick=()=>{ if(wrap.parentNode) wrap.parentNode.removeChild(wrap); };
+  wrap.appendChild(text); wrap.appendChild(btn);
+  document.body.appendChild(wrap);
+}
+
 export async function deliverPng(dataUrl, filename){
   // Desktop: unchanged from what every card did before.
   if(!isTouchDevice()){

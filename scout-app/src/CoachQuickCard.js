@@ -29,7 +29,7 @@
 // bottom-right Impact tile. Independent of CoachCard.js apart from a few
 // functional helpers imported below.
 import { computeCoachMetricGroups } from './coachMetrics';
-import { deliverPng } from './utils';
+import { deliverPng, preloadCardImages, withExportTimeout, showExportError, isTouchDevice } from './utils';
 import { SCORE_TIERS } from './constants';
 // TeamReport owns the league table — same columns, same row chrome, same highlight of
 // the subject's row — so the quick card imports it rather than drawing a second one.
@@ -1026,45 +1026,63 @@ export function buildCoachQuickCardElement(coach, tenureRows, traits, overrides 
 }
 
 export async function downloadCoachQuickCardPNG(coach, tenureRows, traits, overrides = {}) {
-  await ensureMontserratEmbedded();
-  // The league table draws a crest per row from a remote URL, and html-to-image can
-  // only rasterise what is already a data URL — every other card preloads for exactly
-  // this reason. Only done when the table is actually on the card.
-  if (overrides.rightMid === 'table' || overrides.leftMid === 'table') {
-    try {
-      const rows = (tenureRows || []).slice()
-        .sort((a, b) => (a.season < b.season ? 1 : -1));
-      const subject = resolveStatsRow(rows, tenureRows, overrides.statsSeasonKey) || rows[0];
-      if (subject) {
-        const pool = (overrides.allTeams && overrides.allTeams.length) ? overrides.allTeams : tenureRows;
-        setSharedImageMap(await preloadImages(cardImageUrls(subject, [], null, pool)));
-      }
-    } catch (e) { /* crest-less rows beat no card at all */ }
-  }
-  const el = buildCoachQuickCardElement(coach, tenureRows, traits, overrides);
-  document.body.appendChild(el);
-
-  const photoDiv = el.querySelector('#cqc-photo');
-  if (photoDiv) {
-    const rawId = coach.fotmobId || '';
-    const fmId = typeof rawId === 'string' && rawId.includes('fotmob.com') ? (rawId.match(/\/(\d+)\.png/) || [])[1] || null : (rawId || null);
-    const pUrl = fmId ? `${FOTMOB_PHOTO_BASE}${fmId}.png` : (coach.photoDataUrl || coach.photoUrl || null);
-    if (pUrl) {
-      try {
-        const resp = await fetch(pUrl);
-        if (!resp.ok) throw new Error('fetch failed');
-        const blob = await resp.blob();
-        const dataUrl = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(blob); });
-        photoDiv.style.backgroundImage = `url('${dataUrl}')`;
-      } catch (_e) { photoDiv.style.backgroundImage = "url('/fallback.png')"; }
-    }
-  }
-
+  let el = null;
   try {
-    const { toPng } = await import('html-to-image');
-    const dataUrl = await toPng(el, { width: 1920, height: 1080, pixelRatio: 1, fontEmbedCSS: MONTSERRAT_EMBED_CSS });
-    await deliverPng(dataUrl, `${(overrides.nameOverride || coach.name || 'coach').replace(/\s+/g, '_')}_quickcard.png`);
+    await withExportTimeout((async () => {
+      await ensureMontserratEmbedded();
+      // The league table draws a crest per row from a remote URL, and html-to-image can
+      // only rasterise what is already a data URL — every other card preloads for exactly
+      // this reason. Only done when the table is actually on the card.
+      if (overrides.rightMid === 'table' || overrides.leftMid === 'table') {
+        try {
+          const rows = (tenureRows || []).slice()
+            .sort((a, b) => (a.season < b.season ? 1 : -1));
+          const subject = resolveStatsRow(rows, tenureRows, overrides.statsSeasonKey) || rows[0];
+          if (subject) {
+            const pool = (overrides.allTeams && overrides.allTeams.length) ? overrides.allTeams : tenureRows;
+            setSharedImageMap(await preloadImages(cardImageUrls(subject, [], null, pool)));
+          }
+        } catch (e) { /* crest-less rows beat no card at all */ }
+      }
+      el = buildCoachQuickCardElement(coach, tenureRows, traits, overrides);
+      document.body.appendChild(el);
+
+      // Capped at 4s — on a slow or dropped mobile connection this had no timeout
+      // and could hang the whole export forever.
+      const photoDiv = el.querySelector('#cqc-photo');
+      if (photoDiv) {
+        const rawId = coach.fotmobId || '';
+        const fmId = typeof rawId === 'string' && rawId.includes('fotmob.com') ? (rawId.match(/\/(\d+)\.png/) || [])[1] || null : (rawId || null);
+        const pUrl = fmId ? `${FOTMOB_PHOTO_BASE}${fmId}.png` : (coach.photoDataUrl || coach.photoUrl || null);
+        if (pUrl) {
+          try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 4000);
+            const resp = await fetch(pUrl, { signal: controller.signal });
+            clearTimeout(timer);
+            if (!resp.ok) throw new Error('fetch failed');
+            const blob = await resp.blob();
+            const dataUrl = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(blob); });
+            photoDiv.style.backgroundImage = `url('${dataUrl}')`;
+          } catch (_e) { photoDiv.style.backgroundImage = "url('/fallback.png')"; }
+        }
+      }
+
+      // The header crest/flag/league-logo (outside the table, not covered by the
+      // preload above) resolved or swapped for a local fallback within a timeout
+      // before toPng runs.
+      await preloadCardImages(el, { timeoutMs: isTouchDevice() ? 8000 : 15000 });
+
+      const { toPng } = await import('html-to-image');
+      const dataUrl = await toPng(el, { width: 1920, height: 1080, pixelRatio: 1, fontEmbedCSS: MONTSERRAT_EMBED_CSS });
+      await deliverPng(dataUrl, `${(overrides.nameOverride || coach.name || 'coach').replace(/\s+/g, '_')}_quickcard.png`);
+    })(), 20000);
+  } catch (e) {
+    console.error(e);
+    showExportError(e && e.message === 'timeout'
+      ? "This is taking too long — check your connection and try again."
+      : "Couldn't generate the card. Check your connection and try again.");
   } finally {
-    document.body.removeChild(el);
+    if (el && el.parentNode) document.body.removeChild(el);
   }
 }

@@ -697,21 +697,65 @@ export default function App(){
     const groupKeyForMerge = rk || null;
     (manifestRef.current?Promise.resolve(manifestRef.current):fetch('/players_manifest.json').then(r=>r.ok?r.json():null).catch(()=>null))
       .then(manifest=>{manifestRef.current=manifest;return loadGroup(manifest);})
-      .then(data=>{if(!cancelled){setAll(withFullTier(data,groupKeyForMerge));setLoading(false);}})
+      .then(data=>{if(!cancelled){
+        setAll(withFullTier(data,groupKeyForMerge));
+        setSel(prev=>{
+          if(!prev) return prev;
+          const fullMap=fullGroupCacheRef.current[groupKeyForMerge];
+          return fullMap?(fullMap.get(prev.id)||prev):prev;
+        });
+        setLoading(false);
+      }})
       .catch(()=>{if(!cancelled)setLoading(false);});
     return ()=>{cancelled=true;};
   },[isMobile,rk,withFullTier]);
 
-  // Mobile: upgrade the current group from lite to full tier — fetches the real
-  // (non-.lite) chunk files for just the group on screen and merges the heavy
-  // seasonsDetail/seasonsDetailAll/allSeasonsSummary fields back in by id. Only
-  // runs when something that actually reads them turns on: a metric filter, a
-  // "This season" style filter, the Custom Scatter tab (per-season plotting), or
-  // opening a player's profile (PlayerCard/QuickCard/Next Move all read `player`
-  // and `players` straight from `all`, and physical.json is fetched alongside for
-  // the same reason). Desktop never lite-loads in the first place, so this is a
-  // no-op there.
-  const needsFullTier = (metricFilters.length>0) || (styleFilters.length>0 && styleScoreMode==='season') || activeTab==='custom' || !!sel;
+  // Mobile: a profile's OWN season detail (Quick Card, Next Move's own chart,
+  // Forecast, Career tab) comes from a small id-bucketed file (~1-2MB — see
+  // scripts/build-detail-buckets.js), not the whole position group. Only
+  // Similar Players / PlayerSimilarCalc (every OTHER player's season detail,
+  // to compare against) still need the full group — see wantsCrossPlayerData
+  // below, set by PlayerCard only once the user actually expands that section,
+  // not merely by opening a profile. Reset whenever a different player opens:
+  // an upgrade already granted to the previous player must not leak into the
+  // next one's render before PlayerCard decides it wants it again.
+  const [wantsCrossPlayerData,setWantsCrossPlayerData]=useState(false);
+  useEffect(()=>{setWantsCrossPlayerData(false);},[sel?.id]);
+  const detailBucketCacheRef=React.useRef(new Map()); // bucket index -> {id: {seasonsDetail,...}}
+  useEffect(()=>{
+    if(!isMobile||!sel||sel.seasonsDetailAll||sel.seasonsDetail) return;
+    const id=sel.id;
+    const NUM_BUCKETS=500;
+    const bucket=((id%NUM_BUCKETS)+NUM_BUCKETS)%NUM_BUCKETS;
+    let cancelled=false;
+    const apply=entries=>{
+      if(cancelled) return;
+      const detail=entries[id];
+      if(!detail) return;
+      setSel(prev=>(prev&&prev.id===id)?{...prev,...detail}:prev);
+      setAll(prev=>prev.map(p=>p.id===id?{...p,...detail}:p));
+    };
+    const cached=detailBucketCacheRef.current.get(bucket);
+    if(cached){ apply(cached); return; }
+    fetch(`/detail_buckets/bucket_${bucket}.json`).then(r=>r.ok?r.json():null).then(entries=>{
+      if(!entries) return;
+      detailBucketCacheRef.current.set(bucket,entries);
+      apply(entries);
+    }).catch(()=>{});
+    return ()=>{cancelled=true;};
+  },[isMobile,sel]);
+
+  // Mobile: upgrade the WHOLE current group from lite to full tier — fetches the
+  // real (non-.lite) chunk files for just the group on screen and merges the
+  // heavy seasonsDetail/seasonsDetailAll/allSeasonsSummary fields back in by id.
+  // Only runs when something that actually compares many players at once turns
+  // on: a metric filter, a "This season" style filter, the Custom Scatter tab
+  // (per-season plotting), or the user expanding Similar Players on an open
+  // profile (wantsCrossPlayerData) — NOT merely opening a profile, which used to
+  // force this same ~140-230MB fetch on every single tap before a single bucket
+  // existed to serve the subject's own data instead. Desktop never lite-loads in
+  // the first place, so this is a no-op there.
+  const needsFullTier = (metricFilters.length>0) || (styleFilters.length>0 && styleScoreMode==='season') || activeTab==='custom' || wantsCrossPlayerData;
   useEffect(()=>{
     if(!isMobile||!needsFullTier) return;
     ensurePhysicalData();
@@ -719,6 +763,7 @@ export default function App(){
     if(fullGroupCacheRef.current[groupKey]){
       const fullMap=fullGroupCacheRef.current[groupKey];
       setAll(prev=>prev.map(p=>fullMap.get(p.id)||p));
+      setSel(prev=>prev?(fullMap.get(prev.id)||prev):prev);
       return;
     }
     let cancelled=false;
@@ -736,6 +781,15 @@ export default function App(){
         const fullMap=new Map(flat.map(p=>[p.id,p]));
         fullGroupCacheRef.current[groupKey]=fullMap;
         setAll(prev=>prev.map(p=>fullMap.get(p.id)||p));
+        // Without this, `sel` (the open profile) keeps pointing at the stale lite
+        // object forever — PlayerCard/QuickCard/Next Move all read `player` from
+        // `sel` directly, not from `all`, so they'd never see the upgrade at all,
+        // not even after the fetch above completes. Confirmed live: QuickCard's
+        // season resolution (quickCardSeason -> seasonBucketMatch) throws on a
+        // lite player missing seasonsDetailAll — this is what was actually behind
+        // "stuck on Generating" surfacing for any export opened from a mobile
+        // profile, independent of the image-preload hardening in utils.js.
+        setSel(prev=>prev?(fullMap.get(prev.id)||prev):prev);
       })
       .catch(()=>{});
     return ()=>{cancelled=true;};
@@ -2016,7 +2070,7 @@ export default function App(){
         </main>
       </div>)}
 
-      {sel&&<PlayerCard key={sel.id} player={sel} players={all} onClose={()=>setSel(null)} onOpenPlayer={p=>setSel(p)} rawMode={rawMode} styleScoreMode={styleScoreMode} seasonRankFor={seasonRankFor} rankMinMins={minMins} physicalData={physicalData} physPoolMode={physPoolMode} physBenchmarkMode={physBenchmarkMode} physBenchmarkLeagues={physBenchmarkLeagues} physAllOutfield={physAllOutfield}/>}
+      {sel&&<PlayerCard key={sel.id} player={sel} players={all} onClose={()=>setSel(null)} onOpenPlayer={p=>setSel(p)} rawMode={rawMode} styleScoreMode={styleScoreMode} seasonRankFor={seasonRankFor} rankMinMins={minMins} physicalData={physicalData} physPoolMode={physPoolMode} physBenchmarkMode={physBenchmarkMode} physBenchmarkLeagues={physBenchmarkLeagues} physAllOutfield={physAllOutfield} onNeedFullGroup={()=>setWantsCrossPlayerData(true)}/>}
     </div>
   );
 }

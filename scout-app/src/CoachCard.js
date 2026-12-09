@@ -1,5 +1,5 @@
 import { computeCoachMetricGroups } from "./coachMetrics";
-import { deliverPng } from './utils';
+import { deliverPng, preloadCardImages, withExportTimeout, showExportError, isTouchDevice } from './utils';
 
 // CoachCard.js — generates a Coach Card PNG using the same export pattern and
 // visual system as PlayerScoutingCard.js. The header, percentile bars (barRow),
@@ -4417,55 +4417,73 @@ export function buildCoachCardElement(coach, tenureRows, traits, overrides = {})
 }
 
 export async function downloadCoachCardPNG(coach, tenureRows, traits, overrides = {}) {
-  await ensureMontserratEmbedded();
-  const el = buildCoachCardElement(coach, tenureRows, traits, overrides);
-  document.body.appendChild(el);
-
-  // Pre-fetch photo and convert to data URL — Fotmob CDN is CORS-restricted so
-  // html-to-image would silently blank it out without this conversion step.
-  const photoDiv = el.querySelector("#ccc-photo");
-  if (photoDiv) {
-    const _rawId2 = coach.fotmobId || "";
-    const _fotmobId2 = typeof _rawId2 === "string" && _rawId2.includes("fotmob.com")
-      ? (_rawId2.match(/\/(\d+)\.png/) || [])[1] || null
-      : (_rawId2 || null);
-    const _pUrl = _fotmobId2
-      ? `${FOTMOB_PHOTO_BASE}${_fotmobId2}.png`
-      : (coach.photoDataUrl || coach.photoUrl || null);
-    if (_pUrl) {
-      try {
-        const resp = await fetch(_pUrl);
-        if (!resp.ok) throw new Error("fetch failed");
-        const blob = await resp.blob();
-        const dataUrl = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result);
-          reader.onerror = reject;
-          reader.readAsDataURL(blob);
-        });
-        photoDiv.style.backgroundImage = `url('${dataUrl}')`;
-      } catch (_err) {
-        photoDiv.style.backgroundImage = "url('/fallback.png')";
-      }
-    }
-  }
-
+  let el = null;
   try {
-    const { toPng } = await import("html-to-image");
-    // fontEmbedCSS explicitly provided -> tells html-to-image to use OUR already-embedded
-    // Montserrat CSS instead of auto-scanning every stylesheet on the page. Without this,
-    // it was finding a cross-origin Google Fonts <link> elsewhere in the app and throwing
-    // a SecurityError trying to read its cssRules (blocked by CORS) — that was the actual
-    // cause of "Could not generate the card", not a problem with the card content itself.
-    const dataUrl = await toPng(el, {
-      width: 1920,
-      height: 1080,
-      pixelRatio: 1,
-      fontEmbedCSS: MONTSERRAT_EMBED_CSS,
-    });
-    await deliverPng(dataUrl, `${(coach.name || "coach").replace(/\s+/g, "_")}_card.png`);
+    await withExportTimeout((async () => {
+      await ensureMontserratEmbedded();
+      el = buildCoachCardElement(coach, tenureRows, traits, overrides);
+      document.body.appendChild(el);
+
+      // Pre-fetch photo and convert to data URL — Fotmob CDN is CORS-restricted so
+      // html-to-image would silently blank it out without this conversion step.
+      // Capped at 4s — on a slow or dropped mobile connection this had no timeout
+      // and could hang the whole export forever.
+      const photoDiv = el.querySelector("#ccc-photo");
+      if (photoDiv) {
+        const _rawId2 = coach.fotmobId || "";
+        const _fotmobId2 = typeof _rawId2 === "string" && _rawId2.includes("fotmob.com")
+          ? (_rawId2.match(/\/(\d+)\.png/) || [])[1] || null
+          : (_rawId2 || null);
+        const _pUrl = _fotmobId2
+          ? `${FOTMOB_PHOTO_BASE}${_fotmobId2}.png`
+          : (coach.photoDataUrl || coach.photoUrl || null);
+        if (_pUrl) {
+          try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 4000);
+            const resp = await fetch(_pUrl, { signal: controller.signal });
+            clearTimeout(timer);
+            if (!resp.ok) throw new Error("fetch failed");
+            const blob = await resp.blob();
+            const dataUrl = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result);
+              reader.onerror = reject;
+              reader.readAsDataURL(blob);
+            });
+            photoDiv.style.backgroundImage = `url('${dataUrl}')`;
+          } catch (_err) {
+            photoDiv.style.backgroundImage = "url('/fallback.png')";
+          }
+        }
+      }
+
+      // Every crest/flag/league-logo this card references (tenure table included,
+      // which can be many rows) resolved or swapped for a local fallback within a
+      // timeout before toPng runs, so none of them can hang the export either.
+      await preloadCardImages(el, { timeoutMs: isTouchDevice() ? 8000 : 15000 });
+
+      const { toPng } = await import("html-to-image");
+      // fontEmbedCSS explicitly provided -> tells html-to-image to use OUR already-embedded
+      // Montserrat CSS instead of auto-scanning every stylesheet on the page. Without this,
+      // it was finding a cross-origin Google Fonts <link> elsewhere in the app and throwing
+      // a SecurityError trying to read its cssRules (blocked by CORS) — that was the actual
+      // cause of "Could not generate the card", not a problem with the card content itself.
+      const dataUrl = await toPng(el, {
+        width: 1920,
+        height: 1080,
+        pixelRatio: 1,
+        fontEmbedCSS: MONTSERRAT_EMBED_CSS,
+      });
+      await deliverPng(dataUrl, `${(coach.name || "coach").replace(/\s+/g, "_")}_card.png`);
+    })(), 20000);
+  } catch (e) {
+    console.error(e);
+    showExportError(e && e.message === 'timeout'
+      ? "This is taking too long — check your connection and try again."
+      : "Couldn't generate the card. Check your connection and try again.");
   } finally {
-    document.body.removeChild(el);
+    if (el && el.parentNode) document.body.removeChild(el);
   }
 }
 
