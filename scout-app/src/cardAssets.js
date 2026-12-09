@@ -308,6 +308,10 @@ export const LEAGUE_LOGOS = {
   // that was wrongly serving as Italy 1.'s crest (see note below), so it's
   // not trustworthy as a confirmed Bundesliga crest either. Falls back to
   // the (correct) Germany flag via LeagueBadge, same as Italy 1.
+  // Confirmed by opening the image — id 54 is the real Bundesliga crest
+  // (previously assumed untrustworthy because Italy 1. was wrongly sharing
+  // id 55 with it; 54 itself was never actually checked).
+  "Germany 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/54.png",
   "Germany 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/56.png",
   "Germany 3.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/57.png",
   "Greece 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/63.png",
@@ -316,12 +320,11 @@ export const LEAGUE_LOGOS = {
   "Ireland 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/285.png",
   "Israel 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/64.png",
   // "Italy 1." (Serie A) had no logo asset of its own and was wrongly given
-  // Germany 1.'s id (55). There's no correct Serie A id in this asset set,
-  // so this is left out rather than pointed at the wrong crest again —
-  // LeagueBadge already renders the (correct) Italy flag instead whenever
-  // leagueLogo() has no entry for a league, same as any other league not
-  // in this list. Germany 1. itself is left out too, just below — same id,
-  // so not trustworthy as a confirmed Bundesliga crest either.
+  // id 55, which is some other league's crest, not Serie A's — confirmed by
+  // opening the image. There's no correct Serie A id in this asset set, so
+  // it's left out rather than pointed at the wrong crest again — LeagueBadge
+  // already renders the (correct) Italy flag instead whenever leagueLogo()
+  // has no entry for a league, same as any other league not in this list.
   "Italy 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/66.png",
   "Japan 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/98.png",
   "Japan 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/99.png",
@@ -509,11 +512,28 @@ export function leagueToCountry(leagueName) {
   return String(leagueName).replace(/\s+\d+\.?\s*$/, '').trim();
 }
 
-// Accepts either league format and returns the logo URL ('' if unknown).
+// Case/whitespace-insensitive index onto LEAGUE_LOGOS, built once, so a
+// league string that differs only in case, extra spacing, or the trailing
+// tier-period still resolves — the normalisation every badge lookup in the
+// app should go through, rather than each call site growing its own fallback
+// chain. Built lazily (not at module scope) so it always reflects the final
+// LEAGUE_LOGOS object regardless of declaration order.
+const _normLeagueKey = (s) => String(s || '').trim().toLowerCase().replace(/\.$/, '').replace(/\s+/g, ' ');
+let _leagueLogosNorm = null;
+function _leagueLogosNormIndex() {
+  if (!_leagueLogosNorm) {
+    _leagueLogosNorm = new Map();
+    for (const k in LEAGUE_LOGOS) _leagueLogosNorm.set(_normLeagueKey(k), LEAGUE_LOGOS[k]);
+  }
+  return _leagueLogosNorm;
+}
+
+// Accepts any league string format and returns the logo URL ('' if unknown).
 export function leagueLogo(league) {
   const raw = String(league || '').trim();
   if (!raw) return '';
-  return LEAGUE_LOGOS[raw] || LEAGUE_LOGOS[raw + '.'] || LEAGUE_LOGOS[raw.replace(/\.$/, '')] || '';
+  return LEAGUE_LOGOS[raw] || LEAGUE_LOGOS[raw + '.'] || LEAGUE_LOGOS[raw.replace(/\.$/, '')]
+      || _leagueLogosNormIndex().get(_normLeagueKey(raw)) || '';
 }
 
 // Flag URL for the country a league belongs to.
