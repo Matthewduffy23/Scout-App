@@ -15,13 +15,14 @@
 // and Next Move Sheet's ClubPickerInput + THEMES, rather than building a
 // second club-search control or a second light/dark token set.
 import React, { useState, useMemo, useEffect } from 'react';
-import { MONTSERRAT_EMBED_CSS, teamCrest, leagueFlag, leagueDisplayName } from './cardAssets';
-import { useIsMobile, deliverPng, extractDominantColor } from './utils';
+import { MONTSERRAT_EMBED_CSS, teamCrest, leagueFlag } from './cardAssets';
+import { useIsMobile, deliverPng, extractClubColors } from './utils';
 import { photoUrl } from './photoName';
-import { preloadImages, setSharedImageMap, UI, esc, playerKey, foldIncludes } from './TeamReport';
+import { preloadImages, setSharedImageMap, UI, esc, playerKey, foldIncludes, gradeColor } from './TeamReport';
 import {
   FORMATIONS, faceImage, FACE_BG, SILHOUETTE,
   CANVA_W, CANVA_H, CPY, landscapePitchHtml, canvaSlotPx, canvaLegendBarHtml, headerInkFor,
+  HEADER_COLOR_PRESETS,
 } from './Pitch';
 import { THEMES, ClubPickerInput } from './NextMoveSheet';
 import { loadBoards, upsertBoard, deleteBoard } from './boardStorage';
@@ -29,14 +30,32 @@ import { loadBoards, upsertBoard, deleteBoard } from './boardStorage';
 const W = CANVA_W, H = CANVA_H;
 const FORMATION_NAMES = Object.keys(FORMATIONS);
 const LEVELS = ['A', 'B', 'C'];
-// Same three colours as the Streamlit app's NEW SIGNING red/orange/yellow
-// picker, in the same priority order (A = most urgent = red).
-const LEVEL_COLOR = { A: '#ef4444', B: '#f97316', C: '#eab308' };
-const LEVEL_WORD = { A: 'Top priority', B: 'Priority', C: 'Depth watch' };
+// Item 6: A = green (best bet) / B = orange / C = yellow, filled high-
+// contrast chips — a deliberate change from the old red/orange/yellow
+// urgency scale (A used to mean "most urgent", not "top grade"). Dark text
+// reads cleanly on all three fills, unlike the old bordered/transparent chip
+// which only worked because the text carried the colour itself.
+const LEVEL_COLOR = { A: '#22c55e', B: '#f97316', C: '#eab308' };
+const LEVEL_INK = '#0b1220';
+const DEFAULT_LEVEL_LABELS = { A: 'Top priority', B: 'Priority', C: 'Depth watch' };
+const levelLabel = (board, l) => (board.levelLabels && board.levelLabels[l]) || DEFAULT_LEVEL_LABELS[l];
 const TEMPLATE_NEED = 'Depth / competition for the starting shirt';
+// Item 6: Columns layout groups every slot label into one of four recruiter-
+// shortlist buckets — GK / Defence / Midfield / Attack — the same grouping
+// a club's own recruitment shortlist would use, rather than pitch position.
+const GROUP_FOR_LABEL = {
+  GK: 'GK',
+  CB: 'Defence', LCB: 'Defence', RCB: 'Defence', LB: 'Defence', RB: 'Defence', LWB: 'Defence', RWB: 'Defence',
+  DM: 'Midfield', CM: 'Midfield', AM: 'Midfield',
+  LW: 'Attack', RW: 'Attack', ST: 'Attack',
+};
+const GROUP_ORDER = ['GK', 'Defence', 'Midfield', 'Attack'];
 
 function emptyBoard(formation) {
-  return { id: null, name: 'Untitled board', formation, theme: 'dark', headerColor: null, club: null, needs: {}, targets: {}, hideEmpty: false };
+  return {
+    id: null, name: 'Untitled board', formation, theme: 'dark', headerColor: null, layout: 'pitch',
+    club: null, needs: {}, targets: {}, hideEmpty: false, levelLabels: {},
+  };
 }
 function templateBoard(formation) {
   const b = emptyBoard(formation);
@@ -69,11 +88,13 @@ function TargetSlotEditor({ slot, board, setBoard, players }) {
     id: `${playerKey(p)}:${Date.now()}`, kind: 'player', key: playerKey(p), name: p.name, team: p.team, league: p.league,
     age: (typeof p.age === 'number' ? p.age : null),
     score: (typeof p.careerScore === 'number' ? p.careerScore : null),
+    contractYear: (typeof p.contractYear === 'number' ? p.contractYear : null),
     level: 'A',
   });
   const addTyped = () => { const name = q.trim(); if (!name) return; addTarget({ id: `typed:${Date.now()}`, kind: 'text', name, level: 'A' }); };
   const removeTarget = (id) => setBoard(b => ({ ...b, targets: { ...b.targets, [slot.id]: (b.targets[slot.id] || []).filter(x => x.id !== id) } }));
-  const setLevel = (id, level) => setBoard(b => ({ ...b, targets: { ...b.targets, [slot.id]: (b.targets[slot.id] || []).map(x => x.id === id ? { ...x, level } : x) } }));
+  const patchTarget = (id, patch) => setBoard(b => ({ ...b, targets: { ...b.targets, [slot.id]: (b.targets[slot.id] || []).map(x => x.id === id ? { ...x, ...patch } : x) } }));
+  const setLevel = (id, level) => patchTarget(id, { level });
 
   return (
     <div style={{ marginBottom: 6, border: '1px solid #16233a', borderRadius: 6, overflow: 'hidden' }}>
@@ -86,20 +107,23 @@ function TargetSlotEditor({ slot, board, setBoard, players }) {
           placeholder="Team need for this position…" style={{ ...UI.input, fontSize: 10.5, marginBottom: 6 }} />
         {!targets.length && <div style={{ fontSize: 10, color: '#475569' }}>No targets yet.</div>}
         {targets.map(t => (
-          <div key={t.id} style={{ display: 'flex', alignItems: 'center', padding: '3px 0' }}>
+          <div key={t.id} style={{ display: 'flex', alignItems: 'center', padding: '3px 0', gap: 3 }}>
             <span style={{ flex: 1, minWidth: 0, fontSize: 11, color: t.kind === 'text' ? '#93a1b5' : '#c8d2e0',
                            fontStyle: t.kind === 'text' ? 'italic' : 'normal', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {t.name}{t.team ? <span style={{ color: '#64748b' }}> · {t.team}</span> : null}
             </span>
+            <input value={t.contractYear ?? ''} onChange={e => patchTarget(t.id, { contractYear: Number(e.target.value.replace(/\D/g, '')) || null })}
+              placeholder="Yr" type="text" inputMode="numeric" maxLength={4}
+              style={{ ...UI.input, width: 36, flexShrink: 0, padding: '2px 3px', fontSize: 9.5, textAlign: 'center' }} />
             {LEVELS.map(l => (
-              <button key={l} onClick={() => setLevel(t.id, l)} title={`Level ${l}`}
-                style={{ marginLeft: 3, width: 18, height: 18, borderRadius: 4, fontSize: 9.5, fontWeight: 800, cursor: 'pointer',
-                         border: `1px solid ${t.level === l ? LEVEL_COLOR[l] : '#1e2d45'}`,
-                         background: t.level === l ? `${LEVEL_COLOR[l]}22` : 'transparent',
-                         color: t.level === l ? LEVEL_COLOR[l] : '#55617a' }}>{l}</button>
+              <button key={l} onClick={() => setLevel(t.id, l)} title={levelLabel(board, l)}
+                style={{ width: 18, height: 18, borderRadius: 4, fontSize: 9.5, fontWeight: 800, cursor: 'pointer', flexShrink: 0,
+                         border: `1px solid ${LEVEL_COLOR[l]}`,
+                         background: t.level === l ? LEVEL_COLOR[l] : 'transparent',
+                         color: t.level === l ? LEVEL_INK : LEVEL_COLOR[l] }}>{l}</button>
             ))}
             <button onClick={() => removeTarget(t.id)} title="Remove"
-              style={{ marginLeft: 6, background: 'transparent', border: 'none', color: '#64748b', fontSize: 13, lineHeight: 1, cursor: 'pointer' }}>×</button>
+              style={{ marginLeft: 3, background: 'transparent', border: 'none', color: '#64748b', fontSize: 13, lineHeight: 1, cursor: 'pointer', flexShrink: 0 }}>×</button>
           </div>
         ))}
         {open && (
@@ -133,16 +157,54 @@ function TargetSlotEditor({ slot, board, setBoard, players }) {
 // not a lookalike), so all three pitch-shaped exports in the app share one
 // look. Each slot is a real bordered card (not just floating text) sized to
 // comfortably hold a title, the team-need line and a couple of target rows —
-// TARGETS_SHOWN is capped at 2 (down from the editor's unlimited list) and
-// the card kept short specifically so a back four (whose slots sit close
-// together on this pitch, unlike a flat-four's wide forward line) never
-// overlaps its neighbours: CARD_H=150 clears the tightest real gap between
-// adjacent FORMATIONS slots (a full-back and its nearest centre-back, ~180px
-// apart here) with margin to spare, which the card width doesn't need to —
-// axis-aligned boxes only collide when BOTH axes overlap, and that pair's
-// vertical gap alone is already enough to clear them.
+// TARGETS_SHOWN is capped at 2 (down from the editor's unlimited list).
+// CARD_W/CARD_H (260x180, up from the pre-Item-6 240x150) were picked by
+// actually walking every FORMATIONS table's slot pairs (not eyeballed): it's
+// the largest size with zero axis-aligned overlap between any two slots in
+// any current formation — a back five or 4-1-4-1's AM/DM pairing are the
+// tightest real gaps, not the full-back/centre-back pair the old comment
+// here used to cite.
 const TARGETS_SHOWN = 2;
-const CARD_W = 240, CARD_H = 150;
+const CARD_W = 260, CARD_H = 180;
+const FACE_SZ = 36;
+
+// Item 6: one target-row renderer shared by the Pitch and Columns layouts —
+// a club crest badge (not just the player's face) alongside age/contract/
+// career-score, and a filled, high-contrast level chip rather than the old
+// bordered/transparent one, so a glance at the chip alone (no legend needed)
+// tells a reader the grade.
+function targetRowHtml(t, th) {
+  const color = LEVEL_COLOR[t.level] || LEVEL_COLOR.A;
+  const img = t.kind === 'player' ? faceImage({ name: t.name, team: t.team }) : '';
+  const crest = (t.kind === 'player' && t.team) ? teamCrest(t.team) : null;
+  const face = `<div style="position:relative;width:${FACE_SZ}px;height:${FACE_SZ}px;flex-shrink:0;">
+      <div style="width:100%;height:100%;border-radius:50%;background-color:${FACE_BG};
+                   background-image:url('${img || SILHOUETTE}');background-size:cover;background-position:center top;
+                   border:2px solid ${color};"></div>
+      ${crest ? `<img src="${crest}" style="position:absolute;right:-3px;bottom:-3px;width:16px;height:16px;object-fit:contain;
+                   border-radius:50%;background:${th.bg};padding:1px;box-shadow:0 0 0 1px ${th.headerBorder};" />` : ''}
+    </div>`;
+  // Age/contract/score stay bare numbers (no "Contract"/"Score" labels) so
+  // all three fit on one line at card width — the team name lives on the
+  // name row instead, where a long club name has the whole row to ellipsis
+  // into rather than fighting age/contract/score for the same short line.
+  const sub = [t.age != null ? `${t.age}y` : null, t.contractYear != null ? `${t.contractYear}` : null]
+    .filter(Boolean).join('  ·  ');
+  const scoreHtml = t.score != null ? `<b style="color:${gradeColor(t.score)};">${Math.round(t.score)}</b>` : '';
+  const chip = `<span style="flex-shrink:0;padding:0 7px;height:20px;border-radius:5px;font-size:11px;font-weight:800;line-height:20px;
+                 text-align:center;color:${LEVEL_INK};background:${color};">${esc(t.level || 'A')}</span>`;
+  return `<div style="display:flex;align-items:center;gap:9px;margin-top:8px;">
+      ${face}
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:14px;font-weight:800;color:${t.kind === 'text' ? th.textFaint : th.text};
+                     font-style:${t.kind === 'text' ? 'italic' : 'normal'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+          ${esc(t.name)}${(t.kind === 'player' && t.team) ? `<span style="font-weight:600;color:${th.textFaint};"> · ${esc(t.team)}</span>` : ''}</div>
+        <div style="font-size:10.5px;color:${th.textFaint};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+          ${sub}${(sub && scoreHtml) ? '  ·  ' : ''}${scoreHtml}</div>
+      </div>
+      ${chip}
+    </div>`;
+}
 
 function boardNodeHtml(slot, board, th) {
   const { x, y } = canvaSlotPx(slot.x, slot.y, slot.id);
@@ -154,37 +216,53 @@ function boardNodeHtml(slot, board, th) {
   const cardOpacity = isEmpty && !board.hideEmpty ? 0.45 : 1;
   const borderStyle = isEmpty ? `1px dashed ${th.headerBorder}` : `1px solid ${th.headerBorder}`;
 
-  const rows = targets.map(t => {
-    const color = LEVEL_COLOR[t.level] || LEVEL_COLOR.A;
-    const img = t.kind === 'player' ? faceImage({ name: t.name, team: t.team }) : '';
-    const face = `<div style="width:24px;height:24px;border-radius:50%;flex-shrink:0;background-color:${FACE_BG};
-                   background-image:url('${img || SILHOUETTE}');background-size:cover;background-position:center top;
-                   border:1.5px solid ${color};"></div>`;
-    const sub = [t.team, t.age != null ? `${t.age}y` : null, t.score != null ? `score ${Math.round(t.score)}` : null]
-      .filter(Boolean).join(' · ');
-    return `<div style="display:flex;align-items:center;gap:7px;margin-top:5px;">
-        ${face}
-        <div style="flex:1;min-width:0;">
-          <div style="display:flex;align-items:center;gap:5px;">
-            <span style="font-size:12px;font-weight:700;color:${t.kind === 'text' ? th.textFaint : th.text};
-                         font-style:${t.kind === 'text' ? 'italic' : 'normal'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.name)}</span>
-            <span style="flex-shrink:0;padding:0 4px;height:13px;border-radius:4px;font-size:8.5px;font-weight:800;line-height:13px;
-                         text-align:center;color:${color};border:1px solid ${color};">${esc(t.level || 'A')}</span>
-          </div>
-          ${sub ? `<div style="font-size:9.5px;color:${th.textFaint};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(sub)}</div>` : ''}
-        </div>
-      </div>`;
-  }).join('');
+  const rows = targets.map(t => targetRowHtml(t, th)).join('');
 
   return `<div style="position:absolute;left:${left}px;top:${top}px;width:${CARD_W}px;height:${CARD_H}px;z-index:10;
-              box-sizing:border-box;padding:10px 12px;border-radius:10px;overflow:hidden;opacity:${cardOpacity};
+              box-sizing:border-box;padding:11px 13px;border-radius:10px;overflow:hidden;opacity:${cardOpacity};
               background:${th.mode === 'dark' ? 'rgba(13,18,32,0.82)' : 'rgba(255,255,255,0.86)'};
               border:${borderStyle};">
-    <div style="font-size:13px;font-weight:800;color:${th.text};letter-spacing:.04em;">${esc(slot.label)}</div>
-    ${need ? `<div style="font-size:10px;color:${th.textFaint};font-style:italic;margin-top:2px;line-height:1.3;
-                          white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(need)}</div>` : ''}
-    ${rows || `<div style="font-size:10.5px;color:${th.textFaint};opacity:0.7;margin-top:8px;">No targets yet</div>`}
+    <div style="font-size:15px;font-weight:800;color:${th.text};letter-spacing:.04em;">${esc(slot.label)}</div>
+    ${need ? `<div style="font-size:11px;color:${th.textFaint};margin-top:3px;line-height:1.3;
+                          white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><b>Need:</b> ${esc(need)}</div>` : ''}
+    ${rows || `<div style="font-size:11px;color:${th.textFaint};opacity:0.7;margin-top:10px;">No targets yet</div>`}
   </div>`;
+}
+
+// ─── Columns layout (Item 6) ────────────────────────────────────────────────
+// A recruitment-shortlist view: GK / Defence / Midfield / Attack columns,
+// each slot a full-width row rather than a pitch-positioned card — reuses
+// targetRowHtml so a target reads identically in either layout.
+function boardColumnCardHtml(slot, board, th) {
+  const need = board.needs[slot.id] || '';
+  const targets = (board.targets[slot.id] || []).slice(0, TARGETS_SHOWN);
+  if (board.hideEmpty && !need && !targets.length) return '';
+  const isEmpty = !need && !targets.length;
+  const rows = targets.map(t => targetRowHtml(t, th)).join('');
+  return `<div style="box-sizing:border-box;width:100%;padding:11px 13px;border-radius:10px;margin-bottom:12px;
+              opacity:${isEmpty ? 0.45 : 1};
+              background:${th.mode === 'dark' ? 'rgba(13,18,32,0.82)' : 'rgba(255,255,255,0.86)'};
+              border:1px ${isEmpty ? 'dashed' : 'solid'} ${th.headerBorder};">
+    <div style="font-size:15px;font-weight:800;color:${th.text};letter-spacing:.04em;">${esc(slot.label)}</div>
+    ${need ? `<div style="font-size:11px;color:${th.textFaint};margin-top:3px;line-height:1.3;
+                          white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><b>Need:</b> ${esc(need)}</div>` : ''}
+    ${rows || `<div style="font-size:11px;color:${th.textFaint};opacity:0.7;margin-top:10px;">No targets yet</div>`}
+  </div>`;
+}
+function boardColumnsHtml(slots, board, th, topY) {
+  const groups = GROUP_ORDER.map(g => ({ name: g, slots: slots.filter(s => (GROUP_FOR_LABEL[s.label] || 'Midfield') === g) }))
+    .filter(g => g.slots.length);
+  const colW = Math.floor((W - 2 * 24 - (groups.length - 1) * 16) / Math.max(groups.length, 1));
+  const cols = groups.map((g, i) => {
+    const left = 24 + i * (colW + 16);
+    const cards = g.slots.map(slot => boardColumnCardHtml(slot, board, th)).join('');
+    return `<div style="position:absolute;left:${left}px;top:${topY}px;width:${colW}px;">
+        <div style="font-size:13px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:${th.textFaint};
+                    margin-bottom:10px;">${esc(g.name)}</div>
+        ${cards}
+      </div>`;
+  }).join('');
+  return `<div style="position:absolute;left:0;top:0;width:${W}px;height:${H}px;z-index:10;">${cols}</div>`;
 }
 
 export function buildBoardElement(board, opts = {}) {
@@ -194,21 +272,28 @@ export function buildBoardElement(board, opts = {}) {
   const slots = FORMATIONS[board.formation] || FORMATIONS['4-2-3-1'];
   const crest = board.club ? teamCrest(board.club.team) : null;
   const flag = board.club ? leagueFlag(board.club.league) : null;
+  const isColumns = board.layout === 'columns';
   const visibleSlots = board.hideEmpty
     ? slots.filter(slot => (board.needs[slot.id] || '') || (board.targets[slot.id] || []).length)
     : slots;
-  const nodes = visibleSlots.map(slot => boardNodeHtml(slot, board, th)).join('');
+  // Columns layout filters empty slots inside boardColumnCardHtml itself
+  // (each group's own slot list, not one flat list), so hideEmpty there
+  // just returns '' per card rather than needing a second slot filter here.
+  const nodes = isColumns
+    ? boardColumnsHtml(slots, board, th, CPY + 14)
+    : visibleSlots.map(slot => boardNodeHtml(slot, board, th)).join('');
 
   const titleHtml = `${crest ? `<img src="${crest}" style="width:26px;height:26px;object-fit:contain;
                   vertical-align:-7px;margin-right:8px;" />` : ''}<b>${esc(board.name || 'Key Targets')}</b>`
     + (board.club ? ` &nbsp;·&nbsp; ${flag ? `<img src="${flag}" style="width:14px;height:10px;object-fit:cover;
                   vertical-align:1px;margin-right:4px;border-radius:2px;" />` : ''}${esc(board.club.team)}` : '');
-  const legendWords = LEVELS.map(l => ({ color: LEVEL_COLOR[l], label: `${l} = ${LEVEL_WORD[l]}` }));
+  const legendWords = LEVELS.map(l => ({ color: LEVEL_COLOR[l], label: `${l} = ${levelLabel(board, l)}` }));
 
   // Item 6: a coloured band behind the legend bar, filling the gap the
   // pitch itself already leaves above it (CPY) — no layout change, just a
   // background that was transparent before. headerInkFor returns null when
-  // no colour is set, so the band/legend stay exactly as they were.
+  // no colour is set (including the 'none' sentinel), so the band/legend
+  // stay exactly as they were for "no header".
   const ink = headerInkFor(board.headerColor);
   const headerBandHtml = ink
     ? `<div style="position:absolute;top:0;left:0;width:${W}px;height:${CPY}px;
@@ -224,7 +309,7 @@ export function buildBoardElement(board, opts = {}) {
                 background:${th.bg};font-family:'Montserrat',sans-serif;color:#fff;">
       <style>${MONTSERRAT_EMBED_CSS}</style>
       ${headerBandHtml}
-      ${landscapePitchHtml()}
+      ${isColumns ? '' : landscapePitchHtml()}
       ${canvaLegendBarHtml({ left: titleHtml, words: legendWords, right: esc(board.formation), textColor: ink ? ink.text : undefined })}
       ${nodes}
     </div>`;
@@ -241,10 +326,13 @@ export default function KeyTargetsBoard({ players, onBack }) {
   const [progress, setProgress] = useState('');
   const [error, setError] = useState('');
   const [clubColorAuto, setClubColorAuto] = useState(null);
+  const [clubColorSecondary, setClubColorSecondary] = useState(null);
   useEffect(() => {
     let live = true;
-    setClubColorAuto(null);
-    if (board.club) extractDominantColor(teamCrest(board.club.team)).then(hex => { if (live) setClubColorAuto(hex); });
+    setClubColorAuto(null); setClubColorSecondary(null);
+    if (board.club) extractClubColors(teamCrest(board.club.team)).then(({ primary, secondary }) => {
+      if (live) { setClubColorAuto(primary); setClubColorSecondary(secondary); }
+    });
     return () => { live = false; };
   }, [board.club]);
 
@@ -322,11 +410,26 @@ export default function KeyTargetsBoard({ players, onBack }) {
         </div>
 
         <div style={UI.block}>
-          <label style={UI.label}>Formation</label>
-          <select style={UI.select} value={board.formation} onChange={e => setFormation(e.target.value)}>
-            {FORMATION_NAMES.map(f => <option key={f} value={f}>{f}</option>)}
-          </select>
+          <label style={UI.label}>Layout</label>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {[['pitch', 'Pitch'], ['columns', 'Columns']].map(([v, label]) => (
+              <button key={v} onClick={() => setBoard(b => ({ ...b, layout: v }))}
+                style={{ flex: 1, padding: '6px 0', borderRadius: 5, cursor: 'pointer', fontSize: 11, fontWeight: 700,
+                         border: `1px solid ${(board.layout || 'pitch') === v ? '#3b7de8' : '#1e2d45'}`,
+                         background: (board.layout || 'pitch') === v ? '#0e2040' : 'transparent',
+                         color: (board.layout || 'pitch') === v ? '#93c5fd' : '#8b98ad' }}>{label}</button>
+            ))}
+          </div>
         </div>
+
+        {(board.layout || 'pitch') === 'pitch' && (
+          <div style={UI.block}>
+            <label style={UI.label}>Formation</label>
+            <select style={UI.select} value={board.formation} onChange={e => setFormation(e.target.value)}>
+              {FORMATION_NAMES.map(f => <option key={f} value={f}>{f}</option>)}
+            </select>
+          </div>
+        )}
 
         <div style={UI.block}>
           <label style={UI.label}>Theme</label>
@@ -344,7 +447,10 @@ export default function KeyTargetsBoard({ players, onBack }) {
         <div style={UI.block}>
           <label style={UI.label}>Header colour</label>
           <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-            {[['Navy', null], ['Black', '#000000'], ...(clubColorAuto ? [['Club', clubColorAuto]] : [])].map(([name, hex]) => {
+            {[['Theme default', null], ...HEADER_COLOR_PRESETS,
+              ...(clubColorAuto ? [['Club primary', clubColorAuto]] : []),
+              ...(clubColorSecondary ? [['Club secondary', clubColorSecondary]] : []),
+            ].map(([name, hex]) => {
               const on = (board.headerColor || null) === hex;
               return (
                 <button key={name} title={name} onClick={() => setBoard(b => ({ ...b, headerColor: hex }))}
@@ -353,9 +459,28 @@ export default function KeyTargetsBoard({ players, onBack }) {
                            background: hex || 'linear-gradient(135deg,rgb(23,26,77),rgb(17,22,42))' }} />
               );
             })}
-            <input type="color" title="Custom colour" value={board.headerColor || '#1e3a8a'}
+            <input type="color" title="Custom colour" value={(board.headerColor && board.headerColor !== 'none') ? board.headerColor : '#1e3a8a'}
               onChange={e => setBoard(b => ({ ...b, headerColor: e.target.value }))}
               style={{ width: 26, height: 26, borderRadius: 6, border: '1px solid #1e2d45', background: 'none', cursor: 'pointer', padding: 0 }} />
+            <button title="No header" onClick={() => setBoard(b => ({ ...b, headerColor: 'none' }))}
+              style={{ padding: '0 9px', height: 26, borderRadius: 6, cursor: 'pointer', fontSize: 10, fontWeight: 700,
+                       border: board.headerColor === 'none' ? '2px solid #60a5fa' : '1px solid #1e2d45',
+                       background: 'transparent', color: board.headerColor === 'none' ? '#93c5fd' : '#8b98ad' }}>None</button>
+          </div>
+        </div>
+
+        <div style={UI.block}>
+          <label style={UI.label}>Level labels</label>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            {LEVELS.map(l => (
+              <div key={l} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ width: 20, height: 20, flexShrink: 0, borderRadius: 4, background: LEVEL_COLOR[l],
+                               color: LEVEL_INK, fontSize: 10.5, fontWeight: 800, textAlign: 'center', lineHeight: '20px' }}>{l}</span>
+                <input style={{ ...UI.input, flex: 1, padding: '4px 7px', fontSize: 11 }}
+                  value={board.levelLabels?.[l] ?? ''} placeholder={DEFAULT_LEVEL_LABELS[l]}
+                  onChange={e => setBoard(b => ({ ...b, levelLabels: { ...b.levelLabels, [l]: e.target.value } }))} />
+              </div>
+            ))}
           </div>
         </div>
 
