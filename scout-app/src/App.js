@@ -164,6 +164,14 @@ const posSetCache=new WeakMap(); // career position sets are immutable per playe
 function getPositionSet(player){
   const hit=posSetCache.get(player);
   if(hit) return hit;
+  // Mobile lite tier (scripts/build-mobile-lite.js) carries no seasonsDetailAll/
+  // seasonsDetail at all — _litePosSet is the same token set precomputed at build
+  // time, so this still answers correctly without a full-tier fetch.
+  if(!player.seasonsDetailAll&&!player.seasonsDetail&&player._litePosSet){
+    const set=new Set(player._litePosSet);
+    posSetCache.set(player,set);
+    return set;
+  }
   const seasons=player.seasonsDetailAll||Object.values(player.seasonsDetail||{});
   const set=new Set();
   for(const s of seasons){
@@ -192,6 +200,12 @@ const careerMinsCache=new WeakMap(); // career totals are immutable per player; 
 function getCareerMinutes(player){
   const hit=careerMinsCache.get(player);
   if(hit!==undefined) return hit;
+  // Lite tier: no allSeasonsSummary/seasonsDetailAll to sum, but the same total
+  // was precomputed at build time (same dedupe rule) — see getPositionSet above.
+  if(!player.allSeasonsSummary&&!player.seasonsDetailAll&&!player.seasonsDetail&&player._liteCareerMins!=null){
+    careerMinsCache.set(player,player._liteCareerMins);
+    return player._liteCareerMins;
+  }
   let total=0;
   const summary=player.allSeasonsSummary;
   if(Array.isArray(summary)&&summary.length){
@@ -483,6 +497,11 @@ export default function App(){
 
   const groupCacheRef=React.useRef({}); // mobile only: {gk:[...players], cf:[...players], ...}
   const manifestRef=React.useRef(null);
+  const fullGroupCacheRef=React.useRef({}); // mobile only: {groupKey: Map<id,fullPlayer>}, populated by the lite->full upgrade effect below
+  const withFullTier=React.useCallback((data,groupKey)=>{
+    const fullMap=fullGroupCacheRef.current[groupKey];
+    return fullMap?data.map(p=>fullMap.get(p.id)||p):data;
+  },[]);
   const rk=useMemo(()=>Object.entries(ROLE_KEY_LABELS).find(([,v])=>v===pos)?.[0]||'',[pos]);
   // Physical data (Pipeline\build_physical.py), optional. Its own fetch, its
   // own state, never touches `all`/`loading` — if physical.json 404s or isn't
@@ -491,6 +510,16 @@ export default function App(){
   // toggle (physicalOn) below just never finds anyone to show in that case.
   const [physicalData,setPhysicalData]=useState(null);
   useEffect(()=>{
+    // Desktop: unchanged, always eager. Mobile: physical.json is a 31MB fetch
+    // nobody needs for the list/search view — deferred to ensurePhysicalData()
+    // below, triggered only by the Physical toggle or opening a player's profile.
+    if(isMobile) return;
+    fetch('/physical.json').then(r=>r.ok?r.json():null).catch(()=>null).then(setPhysicalData);
+  },[isMobile]);
+  const physicalFetchedRef=React.useRef(false);
+  const ensurePhysicalData=useCallback(()=>{
+    if(physicalFetchedRef.current) return;
+    physicalFetchedRef.current=true;
     fetch('/physical.json').then(r=>r.ok?r.json():null).catch(()=>null).then(setPhysicalData);
   },[]);
   // Physical mode toggle — default off, so the list/score/filters are exactly
@@ -500,6 +529,7 @@ export default function App(){
   // which also means a league with zero physical coverage empties out on its
   // own — no separate league-level check needed.
   const [physicalOn,setPhysicalOn]=useState(false);
+  useEffect(()=>{ if(isMobile&&physicalOn) ensurePhysicalData(); },[isMobile,physicalOn,ensurePhysicalData]);
   const physicalSeasonFor=useCallback(p=>{
     if(seasonFilter!=='all') return seasonFilter;
     for(const s of ALL_SEASONS){ if(physicalFor(physicalData,p.id,s)) return s; }
@@ -642,7 +672,12 @@ export default function App(){
       .catch(()=>setLoading(false));
   },[isMobile]);
 
-  // Mobile: load one position group at a time, cached per session, refetched only when switching to an uncached group.
+  // Mobile: load one position group's LITE tier at a time (see scripts/
+  // build-mobile-lite.js — same records minus the three per-season breakdown
+  // fields, ~75-85% smaller), cached per session, refetched only when switching
+  // to an uncached group. Full tier is fetched separately, only when something
+  // that actually needs it turns on (see the upgrade effect below).
+  const liteFname=fname=>fname.replace(/\.json$/,'.lite.json');
   useEffect(()=>{
     if(!isMobile) return;
     const groupKey = rk || null; // 'GK'|'CB'|'FB'|'CM'|'ATT'|'CF' — matches manifest keys exactly (uppercase, = roleKey), or null for "All"
@@ -650,21 +685,61 @@ export default function App(){
     setLoading(true);
     const loadGroup=(manifest)=>{
       if(!groupKey){
-        // "All" selected on mobile — user explicitly chose this, load everything like desktop (same tradeoff as before).
+        // "All" selected on mobile — user explicitly chose this; still lite-tier first.
         const fileList = manifest ? Object.values(manifest).flat() : ['gk','cb','fb','cm','att','cf'].map(f=>`players_${f}.json`);
-        return Promise.all(fileList.map(fname=>fetch(`/${fname}`).then(r=>r.json()).catch(()=>[]))).then(results=>results.flat());
+        return Promise.all(fileList.map(fname=>fetch(`/${liteFname(fname)}`).then(r=>r.json()).catch(()=>[]))).then(results=>results.flat());
       }
       if(groupCacheRef.current[groupKey]) return Promise.resolve(groupCacheRef.current[groupKey]);
       const fileList = manifest && manifest[groupKey] ? manifest[groupKey] : [`players_${groupKey.toLowerCase()}.json`];
-      return Promise.all(fileList.map(fname=>fetch(`/${fname}`).then(r=>r.json()).catch(()=>[])))
+      return Promise.all(fileList.map(fname=>fetch(`/${liteFname(fname)}`).then(r=>r.json()).catch(()=>[])))
         .then(results=>{const flat=results.flat();groupCacheRef.current[groupKey]=flat;return flat;});
     };
+    const groupKeyForMerge = rk || null;
     (manifestRef.current?Promise.resolve(manifestRef.current):fetch('/players_manifest.json').then(r=>r.ok?r.json():null).catch(()=>null))
       .then(manifest=>{manifestRef.current=manifest;return loadGroup(manifest);})
-      .then(data=>{if(!cancelled){setAll(data);setLoading(false);}})
+      .then(data=>{if(!cancelled){setAll(withFullTier(data,groupKeyForMerge));setLoading(false);}})
       .catch(()=>{if(!cancelled)setLoading(false);});
     return ()=>{cancelled=true;};
-  },[isMobile,rk]);
+  },[isMobile,rk,withFullTier]);
+
+  // Mobile: upgrade the current group from lite to full tier — fetches the real
+  // (non-.lite) chunk files for just the group on screen and merges the heavy
+  // seasonsDetail/seasonsDetailAll/allSeasonsSummary fields back in by id. Only
+  // runs when something that actually reads them turns on: a metric filter, a
+  // "This season" style filter, the Custom Scatter tab (per-season plotting), or
+  // opening a player's profile (PlayerCard/QuickCard/Next Move all read `player`
+  // and `players` straight from `all`, and physical.json is fetched alongside for
+  // the same reason). Desktop never lite-loads in the first place, so this is a
+  // no-op there.
+  const needsFullTier = (metricFilters.length>0) || (styleFilters.length>0 && styleScoreMode==='season') || activeTab==='custom' || !!sel;
+  useEffect(()=>{
+    if(!isMobile||!needsFullTier) return;
+    ensurePhysicalData();
+    const groupKey = rk || null;
+    if(fullGroupCacheRef.current[groupKey]){
+      const fullMap=fullGroupCacheRef.current[groupKey];
+      setAll(prev=>prev.map(p=>fullMap.get(p.id)||p));
+      return;
+    }
+    let cancelled=false;
+    (manifestRef.current?Promise.resolve(manifestRef.current):fetch('/players_manifest.json').then(r=>r.ok?r.json():null).catch(()=>null))
+      .then(manifest=>{
+        manifestRef.current=manifest;
+        const fileList = groupKey
+          ? (manifest&&manifest[groupKey] ? manifest[groupKey] : [`players_${groupKey.toLowerCase()}.json`])
+          : (manifest ? Object.values(manifest).flat() : ['gk','cb','fb','cm','att','cf'].map(f=>`players_${f}.json`));
+        return Promise.all(fileList.map(fname=>fetch(`/${fname}`).then(r=>r.json()).catch(()=>[])));
+      })
+      .then(results=>{
+        if(cancelled) return;
+        const flat=results.flat();
+        const fullMap=new Map(flat.map(p=>[p.id,p]));
+        fullGroupCacheRef.current[groupKey]=fullMap;
+        setAll(prev=>prev.map(p=>fullMap.get(p.id)||p));
+      })
+      .catch(()=>{});
+    return ()=>{cancelled=true;};
+  },[isMobile,needsFullTier,rk,ensurePhysicalData]);
   useEffect(()=>{setRoleFilter('');setRoleScoreMin(50);setScoreMode('complete');setStyleFilters([]);},[pos]);
   useEffect(()=>{if(activePreset&&PRESET_LEAGUES[activePreset]){setActivePresetLeagues([...PRESET_LEAGUES[activePreset]]);}  },[activePreset]);
 
@@ -899,11 +974,17 @@ export default function App(){
         if(!matchesTier) return false;
       }
       if(notPlayingOnly){
-        const allS=p.allSeasonsSummary||[];
-        const curr=allS.filter(x=>seasonBucketMatch(x.s,'2026-27'));
-        const prev=allS.filter(x=>seasonBucketMatch(x.s,'2025-26'));
-        const currMins=curr.reduce((a,x)=>a+(x.mins||0),0);
-        const prevMins=prev.reduce((a,x)=>a+(x.mins||0),0);
+        let currMins,prevMins;
+        if(!p.allSeasonsSummary&&p._liteCurrMins!=null){
+          // Lite tier: same two totals, precomputed at build time (see build-mobile-lite.js).
+          currMins=p._liteCurrMins; prevMins=p._litePrevMins;
+        } else {
+          const allS=p.allSeasonsSummary||[];
+          const curr=allS.filter(x=>seasonBucketMatch(x.s,'2026-27'));
+          const prev=allS.filter(x=>seasonBucketMatch(x.s,'2025-26'));
+          currMins=curr.reduce((a,x)=>a+(x.mins||0),0);
+          prevMins=prev.reduce((a,x)=>a+(x.mins||0),0);
+        }
         if(!(prevMins>400&&currMins<prevMins*0.4)) return false;
       }
       if(showMvFilter&&p.marketValue&&p.marketValue>mvMax*1000000) return false;
@@ -941,9 +1022,16 @@ export default function App(){
       }
       // Attribute filters
       if(attrFilters.size>0&&rk){
-        const sdEntries=p.seasonsDetail||{};
-        const sd=sdEntries['2026-27']||sdEntries['2026']||sdEntries['2025-26']||Object.values(sdEntries)[0]||{};
-        const g=sd.g||{};
+        // Lite tier: no seasonsDetail, but the same resolved season's `g` object
+        // was precomputed at build time (same fallback order, see build-mobile-lite.js).
+        let g;
+        if(!p.seasonsDetail&&p._liteAttrsG){
+          g=p._liteAttrsG;
+        } else {
+          const sdEntries=p.seasonsDetail||{};
+          const sd=sdEntries['2026-27']||sdEntries['2026']||sdEntries['2025-26']||Object.values(sdEntries)[0]||{};
+          g=sd.g||{};
+        }
         const posAttrs=POSITION_ATTRIBUTES[rk]||[];
         for(const key of attrFilters){
           const attr=posAttrs.find(a=>a.key===key);
