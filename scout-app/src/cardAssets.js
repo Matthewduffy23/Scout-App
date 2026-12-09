@@ -237,6 +237,44 @@ export function useLeagueNameMode() {
   return [mode, setLeagueNameMode];
 }
 
+// ─── Item 3: user-renamed league names ("Germany 1" -> "Bundesliga") ───────
+// A per-league override the user sets themselves, via the "League names"
+// editor (NextMoveSheet sidebar). Persisted in localStorage keyed by the
+// bare (no-period) league code, so it matches regardless of which format a
+// caller passes in, and is picked up everywhere leagueLabel()/
+// leagueDisplayName() are already called — every surface in the table at
+// the top of this file — with no per-surface wiring. Wins over the
+// Default/Code/Full setting above: renaming a league is a deliberate
+// override, not a display mode, so it sticks regardless of that mode.
+const LEAGUE_NAME_OVERRIDES_KEY = 'leagueNameOverrides';
+const LEAGUE_NAME_OVERRIDES_EVENT = 'leagueNameOverridesChange';
+export function getLeagueNameOverrides() {
+  try { return JSON.parse(localStorage.getItem(LEAGUE_NAME_OVERRIDES_KEY) || '{}'); } catch { return {}; }
+}
+export function setLeagueNameOverride(league, name) {
+  const key = bareLeague(league);
+  if (!key) return;
+  const overrides = getLeagueNameOverrides();
+  const trimmed = String(name || '').trim();
+  if (trimmed) overrides[key] = trimmed; else delete overrides[key];
+  try { localStorage.setItem(LEAGUE_NAME_OVERRIDES_KEY, JSON.stringify(overrides)); } catch { /* ignore */ }
+  window.dispatchEvent(new Event(LEAGUE_NAME_OVERRIDES_EVENT));
+}
+export function onLeagueNameOverridesChange(cb) {
+  window.addEventListener(LEAGUE_NAME_OVERRIDES_EVENT, cb);
+  return () => window.removeEventListener(LEAGUE_NAME_OVERRIDES_EVENT, cb);
+}
+// React hook for the editor UI — re-renders live as overrides are typed.
+export function useLeagueNameOverrides() {
+  const [overrides, setOverrides] = useReactState(getLeagueNameOverrides());
+  useReactEffect(() => onLeagueNameOverridesChange(() => setOverrides(getLeagueNameOverrides())), []);
+  return [overrides, setLeagueNameOverride];
+}
+function leagueNameOverride(league) {
+  const key = bareLeague(league);
+  return key ? (getLeagueNameOverrides()[key] || '') : '';
+}
+
 // teams_final.json stores league WITHOUT a trailing period ('England 1'); the
 // player CSV / constants.js / LEAGUE_DISPLAY_NAMES all use the period form
 // ('England 1.'). Anything looking up a display name from a TEAM row must go
@@ -247,6 +285,8 @@ export function useLeagueNameMode() {
 // sheets built around it (Squad Depth, Team Report, Player/Manager Pager, Key
 // Targets Board). Forced to the short code when the global setting is 'code'.
 export function leagueDisplayName(league) {
+  const override = leagueNameOverride(league);
+  if (override) return override;
   if (getLeagueNameMode() === 'code') return bareLeague(league);
   const raw = String(league || '').trim();
   if (!raw) return '';
@@ -260,6 +300,8 @@ export function leagueDisplayName(league) {
 // Club Tool, Team Index, Next Move Sheet, QuickCard, Player Scouting Card) —
 // forced to the full name when the global setting is 'full'.
 export function leagueLabel(league) {
+  const override = leagueNameOverride(league);
+  if (override) return override;
   if (getLeagueNameMode() === 'full') return leagueDisplayName(league);
   return bareLeague(league);
 }

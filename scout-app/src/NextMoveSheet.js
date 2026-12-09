@@ -31,6 +31,7 @@ import { useIsMobile, deliverPng, preloadCardImages, withExportTimeout, showExpo
 import {
   MONTSERRAT_EMBED_CSS, CREST_BASE, countryToIso2, leagueLogo, leagueFlag,
   photoUrl, LEAGUE_DISPLAY_NAMES, TEAM_FOTMOB_MAP, leagueLabel, leagueDisplayName,
+  useLeagueNameOverrides, bareLeague,
 } from './cardAssets';
 import { quickCardSeason, POSITION_LABELS } from './QuickCard';
 import { computeClubFit, clubFitBreakdown } from './clubFit';
@@ -1889,6 +1890,38 @@ function ColumnAndCountPicker({ defs, columns, setColumns, perCol, setPerCol, co
 function tinyBtn(border, color) {
   return { padding: '3px 7px', background: 'none', border: `1px solid ${border}`, borderRadius: 5, color, fontSize: 10.5, cursor: 'pointer', flexShrink: 0 };
 }
+// Item 3: rename any league shown on this sheet — "Germany 1" -> "Bundesliga".
+// Writes through cardAssets.js's leagueNameOverrides (one localStorage-backed
+// map, keyed by bare league code), which leagueLabel()/leagueDisplayName()
+// already check first — so a rename here is picked up everywhere those are
+// called (this sheet's own header/tables/Projection/Club Fit, and every
+// other export sheet too), persists across sessions, and needs no per-sheet
+// plumbing. `leagues` is the deduped list of league strings actually in use
+// on the current sheet right now, passed in by the modal.
+function LeagueNamesEditor({ leagues, cfgText, cfgFaint, cfgBorder }) {
+  const [overrides, setOverride] = useLeagueNameOverrides();
+  if (!leagues.length) return null;
+  return (
+    <div style={{ marginBottom: 16, border: `1px solid ${cfgBorder}`, borderRadius: 8, padding: 10 }}>
+      <div style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '.04em' }}>League names</div>
+      <div style={{ fontSize: 10.5, color: cfgFaint, marginBottom: 8, lineHeight: 1.4 }}>Rename any league on this sheet — saved, and reused everywhere, next time too.</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {leagues.map(lg => {
+          const key = bareLeague(lg);
+          const current = overrides[key] || '';
+          return (
+            <div key={lg} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ width: 80, flexShrink: 0, fontSize: FS_LABEL, color: cfgFaint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{key}</span>
+              <input style={{ ...qcInputStyle, flex: 1 }} value={current} placeholder={leagueDisplayName(lg)}
+                onChange={e => setOverride(lg, e.target.value)} />
+              {current && <button type="button" onClick={() => setOverride(lg, '')} style={tinyBtn(cfgBorder, '#f87171')}>✕</button>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 // Step up / Same level sidebar editor: reorder (↑↓), remove (✕), search-add
 // restricted to `poolRows` (already filtered by the chart's own Region/Band/
 // preset/min-strength filters — a filtered-out league can't be searched for
@@ -2092,6 +2125,11 @@ function SpotlightClubEditor({
 // ─── Main modal ─────────────────────────────────────────────────────────────
 function NextMoveSheetModal({ player, players, onClose, physicalData = null, onNeedFullGroup = null }) {
   const isMobile = useIsMobile();
+  // Subscribed here (value unused) purely so a rename typed into the League
+  // names editor re-renders the whole sheet immediately — every leagueLabel()/
+  // leagueDisplayName() call below picks a fresh value off localStorage on
+  // every render already, but nothing else here was listening for the change.
+  useLeagueNameOverrides();
   const data = useLeagueStyles();
   const teamsFinal = useTeamsFinal();
   const pivotBare = toBareLeague(player.league);
@@ -2434,6 +2472,22 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null, onN
     };
   }), [projectionBase, projectionEdits, player.roleKey, crestMap]);
 
+  // Item 3: every league actually in play on the sheet right now — the
+  // player's own, Next Move's Step up/Same level picks (Club Fit's columns
+  // draw from these same two lists, so covered for free), and Projection's
+  // resolved steps — deduped, feeding the League names editor below.
+  const sheetLeagues = useMemo(() => {
+    const seen = new Map();
+    const add = (lg) => { const k = bareLeague(lg); if (k && !seen.has(k)) seen.set(k, lg); };
+    add(player.league);
+    stepUpResolvedIds.forEach(add);
+    sameLevelResolvedIds.forEach(add);
+    if (selected.includes('projection')) {
+      projectionClubInfo.forEach(info => add(info.kind === 'league' ? info.league : info.club.league));
+    }
+    return [...seen.values()];
+  }, [player.league, stepUpResolvedIds, sameLevelResolvedIds, projectionClubInfo, selected]);
+
   const mergeProjectionEdit = (key, patch) => setProjectionEdits(prev => ({ ...prev, [key]: { ...prev[key], ...patch } }));
   const setProjectionTimeframe = (key, tf) => mergeProjectionEdit(key, { timeframe: tf });
   const setProjectionSuggestedToggle = (key, show) => mergeProjectionEdit(key, { showSuggested: show });
@@ -2630,6 +2684,8 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null, onN
                 cfgText={cfgText} cfgFaint={cfgFaint} cfgBorder={cfgBorder} />
             </div>
           )}
+
+          <LeagueNamesEditor leagues={sheetLeagues} cfgText={cfgText} cfgFaint={cfgFaint} cfgBorder={cfgBorder} />
 
           {needsLeaguePicker && (
             <div style={{ marginBottom: 16 }}>
