@@ -32,6 +32,8 @@ import {
   portraitPitchHtml, portraitBadgeHtml, portraitSlotPct, PORTRAIT_EDGE_MAXW,
 } from './Pitch';
 import { THEMES } from './NextMoveSheet';
+import { physicalFor, physicalGrade } from './physicalConfig';
+import { ALL_SEASONS } from './constants';
 
 const W = CANVA_W, H = CANVA_H;
 const PORT_W = 1080, PORT_MARGIN_X = 48;
@@ -42,6 +44,22 @@ function squadFor(players, team) {
   return (players || []).filter(p =>
     String(p.team).toLowerCase() === String(team.team).toLowerCase() &&
     norm(p.league) === norm(team.league));
+}
+
+// Item 5: the "⚡" athletic-grade icon. Simplified on purpose — this reads
+// physical.json's own precomputed Own-league/Percentile grade (physicalGrade's
+// defaults), not whatever benchmark scope/metric mode the main table's
+// sidebar happens to have selected elsewhere in the app (that machinery is
+// built out of App.js component state — live pools, benchmark leagues — that
+// a plain export-builder function has no reach into). This is also the
+// table's own default, so it's the number most people would see first anyway.
+function athleticGradeFor(p, physicalData) {
+  if (!physicalData || !p) return null;
+  for (const s of ALL_SEASONS) {
+    const rec = physicalFor(physicalData, p.id, s);
+    if (rec) return physicalGrade(rec);
+  }
+  return null;
 }
 
 function imageUrlsFor(team, shown) {
@@ -132,42 +150,59 @@ function portraitDepthNodeHtml(slot, starter, depth, season, depthShown, sameSiz
 // always-centred card (a photo can't grow left/right the way a text row
 // can) clamped inside the canvas so nothing clips at the edges. Shows which
 // score it is ("Role score") rather than a bare number.
-function bestXiNodeHtml(slot, starter, season, th, photoOverrides) {
+// Item 5 rework: no more colour-coded contract/youth rings around the photo
+// (that cue stays Squad Depth-only) — every block gets the same neutral
+// border and the same vertical stack (photo, name, role label, score), so
+// blocks read as one consistent set rather than some players "flagged" and
+// others not. scoreMode picks which number the block's score row is:
+// 'career' (default, the same figure as the player's own profile) or 'role'
+// (this slot's role score, the sheet's previous and only score). showAthletic
+// adds a small "⚡" beside the name for outfield players (GK excluded — no
+// athletic-grade field is computed for keepers) graded >=75.
+function bestXiBlockHtml(slot, starter, { th, face, nameSz, roleSz, scoreSz, scoreMode, showAthletic, physicalData, photoOverrides }) {
+  const img = starter ? faceImage(starter, photoOverrides) : '';
+  const sc = !starter ? null : scoreMode === 'role' ? slotRoleScore(starter, slot.label) : starter.careerScore;
+  const grade = (starter && showAthletic && slot.label !== 'GK') ? athleticGradeFor(starter, physicalData) : null;
+  const boltHtml = (grade != null && grade >= 75) ? ' ⚡' : '';
+
+  const faceHtml = starter
+    ? `<div style="width:${face}px;height:${face}px;margin:0 auto;border-radius:50%;background-color:${FACE_BG};
+                   background-image:url('${img || SILHOUETTE}');background-size:cover;background-position:center top;
+                   background-repeat:no-repeat;border:2px solid rgba(190,203,224,0.30);"></div>`
+    : `<div style="width:${face}px;height:${face}px;margin:0 auto;border-radius:50%;background:rgba(255,255,255,0.05);
+                   border:1.5px dashed rgba(255,255,255,0.22);display:flex;align-items:center;justify-content:center;
+                   font-size:${Math.round(face * 0.11)}px;font-weight:700;color:#5b6578;">${slot.label}</div>`;
+
+  const nameHtml = `<div style="font-size:${nameSz}px;font-weight:800;color:${th.text};margin-top:${Math.round(face * 0.08)}px;
+      text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${starter ? esc(starter.name) + boltHtml : '—'}</div>`;
+  const roleHtml = `<div style="font-size:${roleSz}px;color:${th.textFaint};text-align:center;margin-top:2px;">
+      ${starter ? esc(bestRole(starter) || slot.label) : ''}</div>`;
+  const scoreHtml = (sc == null) ? '' : `<div style="font-size:${scoreSz}px;font-weight:800;color:${gradeColor(sc)};
+      line-height:1;text-align:center;margin-top:${Math.round(face * 0.06)}px;">${Math.round(sc)}</div>`;
+
+  return `${faceHtml}${nameHtml}${roleHtml}${scoreHtml}`;
+}
+function bestXiNodeHtml(slot, starter, th, photoOverrides, opts) {
   const { x, y } = canvaSlotPx(slot.x, slot.y, slot.id);
   const FACE = 120, CARD_W = 220;
   const left = Math.max(4, Math.min(W - CARD_W - 4, x - CARD_W / 2));
-  const top = Math.max(60, Math.min(H - FACE - 110, y - FACE / 2 - 26));
-
-  const img = starter ? faceImage(starter, photoOverrides) : '';
-  const sc = starter ? slotRoleScore(starter, slot.label) : null;
-  const nameColor = starter ? depthPlayerColor(starter, season) : th.textFaint;
-  const ringColor = (!starter || nameColor === '#ffffff') ? 'rgba(190,203,224,0.30)' : nameColor;
-
-  const face = starter
-    ? `<div style="position:absolute;left:50%;margin-left:-${FACE / 2}px;top:0;width:${FACE}px;height:${FACE}px;
-                   border-radius:50%;background-color:${FACE_BG};background-image:url('${img || SILHOUETTE}');
-                   background-size:cover;background-position:center top;background-repeat:no-repeat;
-                   border:2px solid ${ringColor};box-shadow:0 0 0 3px rgba(255,255,255,0.04);"></div>`
-    : `<div style="position:absolute;left:50%;margin-left:-${FACE / 2}px;top:0;width:${FACE}px;height:${FACE}px;
-                   border-radius:50%;background:rgba(255,255,255,0.05);border:1.5px dashed rgba(255,255,255,0.22);
-                   display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#5b6578;">${slot.label}</div>`;
-
-  const scoreHtml = (sc == null) ? '' : `
-    <div style="position:absolute;left:50%;margin-left:${FACE / 2 + 8}px;top:${FACE / 2 - 22}px;text-align:left;">
-      <div style="font-size:28px;font-weight:800;color:${gradeColor(sc)};line-height:1;">${Math.round(sc)}</div>
-      <div style="font-size:9.5px;font-weight:700;letter-spacing:.08em;color:${th.textFaint};
-                  text-transform:uppercase;margin-top:2px;">Role score</div>
-    </div>`;
-
-  const nameHtml = `<div style="font-size:18px;font-weight:800;color:${nameColor};margin-top:9px;
-      text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${starter ? esc(starter.name) : '—'}</div>`;
-  const subHtml = starter
-    ? `<div style="font-size:11.5px;color:${th.textFaint};text-align:center;margin-top:1px;">${esc(bestRole(starter) || slot.label)}</div>` : '';
-
-  return `<div style="position:absolute;left:${left}px;top:${top}px;width:${CARD_W}px;z-index:10;">
-    <div style="position:relative;height:${FACE}px;">${face}${scoreHtml}</div>
-    ${nameHtml}${subHtml}
-  </div>`;
+  const top = Math.max(60, Math.min(H - FACE - 150, y - FACE / 2 - 26));
+  const inner = bestXiBlockHtml(slot, starter, {
+    th, face: FACE, nameSz: 18, roleSz: 11.5, scoreSz: 26, photoOverrides, ...opts,
+  });
+  return `<div style="position:absolute;left:${left}px;top:${top}px;width:${CARD_W}px;z-index:10;">${inner}</div>`;
+}
+// Portrait Best XI block — same vertical stack, repositioned as left/top %
+// within the vertical pitch box like portraitDepthNodeHtml, at a size
+// proportioned to this box's own (smaller) width.
+function portraitBestXiNodeHtml(slot, starter, th, photoOverrides, opts) {
+  const { leftPct, topPct } = portraitSlotPct(slot.x, slot.y);
+  const FACE = 72, CARD_W = 150;
+  const inner = bestXiBlockHtml(slot, starter, {
+    th, face: FACE, nameSz: 13, roleSz: 9, scoreSz: 18, photoOverrides, ...opts,
+  });
+  return `<div style="position:absolute;left:${leftPct}%;top:${topPct}%;transform:translate(-50%,-50%);
+              width:${CARD_W}px;z-index:10;">${inner}</div>`;
 }
 
 // ─── Header / footer bars (Item 4 redesign) ────────────────────────────────
@@ -238,17 +273,19 @@ export function buildSquadDepthElement(team, opts = {}) {
     squad = [], formation = '4-2-3-1', mode = 'depth', season = null,
     xiSlotLists = null, xiOverridePool = null, theme = 'dark', images = {},
     photoOverrides = {}, depthShown = 4, depthSameSize = false, orientation = 'landscape',
+    bestXiScoreMode = 'career', bestXiShowAthletic = false, physicalData = null,
   } = opts;
   setSharedImageMap(images);
   const depthCount = mode === 'bestxi' ? 0 : Math.max(depthShown, 8);
   const xi = buildXI(formation, squad, depthCount, season, null, xiOverridePool, xiSlotLists);
   const th = THEMES[theme] || THEMES.dark;
-  // Best XI's portrait layout is Item 5's job — until then it always renders
-  // landscape, regardless of what the sidebar toggle is set to.
-  const isPortrait = orientation === 'portrait' && mode !== 'bestxi';
+  const isPortrait = orientation === 'portrait';
+  const bestXiOpts = { scoreMode: bestXiScoreMode, showAthletic: bestXiShowAthletic, physicalData };
 
   const legendWords = mode === 'bestxi' ? [] : DEPTH_COLOR_LEGEND;
-  const caption = mode === 'bestxi' ? 'Number = role score for the slot' : 'Pill = yrs left on contract  ·  * = 4+ positions';
+  const caption = mode === 'bestxi'
+    ? (bestXiScoreMode === 'role' ? 'Number = role score for the slot' : 'Number = career score') + (bestXiShowAthletic ? '  ·  ⚡ = athletic grade ≥ 75' : '')
+    : 'Pill = yrs left on contract  ·  * = 4+ positions';
 
   const container = document.createElement('div');
   container.style.position = 'fixed';
@@ -256,8 +293,9 @@ export function buildSquadDepthElement(team, opts = {}) {
   container.style.top = '0';
 
   if (isPortrait) {
-    const nodes = xi.map(({ slot, starter, depth }) =>
-      portraitDepthNodeHtml(slot, starter, depth, season, depthShown, depthSameSize)).join('');
+    const nodes = mode === 'bestxi'
+      ? xi.map(({ slot, starter }) => portraitBestXiNodeHtml(slot, starter, th, photoOverrides, bestXiOpts)).join('')
+      : xi.map(({ slot, starter, depth }) => portraitDepthNodeHtml(slot, starter, depth, season, depthShown, depthSameSize)).join('');
     const pitchTop = SD_HDR_H + SD_GAP;
     container.innerHTML = `
       <div id="sd-root" style="width:${PORT_W}px;height:${PORT_H}px;position:relative;overflow:hidden;
@@ -275,7 +313,7 @@ export function buildSquadDepthElement(team, opts = {}) {
   }
 
   const nodes = mode === 'bestxi'
-    ? xi.map(({ slot, starter }) => bestXiNodeHtml(slot, starter, season, th, photoOverrides)).join('')
+    ? xi.map(({ slot, starter }) => bestXiNodeHtml(slot, starter, th, photoOverrides, bestXiOpts)).join('')
     : xi.map(({ slot, starter, depth }) => depthNodeHtml(slot, starter, depth, season, depthShown, depthSameSize)).join('');
 
   // The pitch + nodes are built exactly as canvaSlotPx/landscapePitchHtml
@@ -305,7 +343,7 @@ export function buildSquadDepthElement(team, opts = {}) {
 }
 
 // ─── Config modal ───────────────────────────────────────────────────────────
-export default function SquadDepth({ team, players, onClose }) {
+export default function SquadDepth({ team, players, physicalData = null, onClose }) {
   const isMobile = useIsMobile();
   const [formation, setFormation] = useState('4-2-3-1');
   const [mode, setMode] = useState('depth'); // 'depth' | 'bestxi'
@@ -313,6 +351,8 @@ export default function SquadDepth({ team, players, onClose }) {
   const [depthShown, setDepthShown] = useState(4);
   const [depthSameSize, setDepthSameSize] = useState(false);
   const [orientation, setOrientation] = useState('landscape'); // 'landscape' | 'portrait'
+  const [bestXiScoreMode, setBestXiScoreMode] = useState('career'); // 'career' | 'role'
+  const [bestXiShowAthletic, setBestXiShowAthletic] = useState(false);
   const [xiLists, setXiLists] = useState({});
   const [photoOverrides, setPhotoOverrides] = useState({});
   const [freeText, setFreeText] = useState([]); // typed, non-roster "players"
@@ -351,10 +391,10 @@ export default function SquadDepth({ team, players, onClose }) {
       el = buildSquadDepthElement(team, {
         squad, formation, mode, season: team.season, xiSlotLists: xiLists,
         xiOverridePool: overridePool, theme, images, photoOverrides, depthShown,
-        depthSameSize, orientation,
+        depthSameSize, orientation, bestXiScoreMode, bestXiShowAthletic, physicalData,
       });
       const cardNode = el.querySelector('#sd-root') || el;
-      const isPortrait = orientation === 'portrait' && mode !== 'bestxi';
+      const isPortrait = orientation === 'portrait';
       const opts = {
         width: isPortrait ? PORT_W : W, height: isPortrait ? PORT_H : H,
         pixelRatio: 1, backgroundColor: THEMES[theme].bg,
@@ -424,19 +464,42 @@ export default function SquadDepth({ team, players, onClose }) {
             </div>
           </div>
 
-          {mode === 'depth' && (
-            <div style={UI.block}>
-              <label style={UI.label}>Orientation</label>
-              <div style={{ display: 'flex', gap: 6 }}>
-                {['landscape', 'portrait'].map(o => (
-                  <button key={o} onClick={() => setOrientation(o)}
-                    style={{ flex: 1, padding: '6px 0', borderRadius: 5, cursor: 'pointer', fontSize: 11, fontWeight: 700,
-                             border: `1px solid ${orientation === o ? '#3b7de8' : '#1e2d45'}`,
-                             background: orientation === o ? '#0e2040' : 'transparent',
-                             color: orientation === o ? '#93c5fd' : '#8b98ad', textTransform: 'capitalize' }}>{o}</button>
-                ))}
-              </div>
+          <div style={UI.block}>
+            <label style={UI.label}>Orientation</label>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {['landscape', 'portrait'].map(o => (
+                <button key={o} onClick={() => setOrientation(o)}
+                  style={{ flex: 1, padding: '6px 0', borderRadius: 5, cursor: 'pointer', fontSize: 11, fontWeight: 700,
+                           border: `1px solid ${orientation === o ? '#3b7de8' : '#1e2d45'}`,
+                           background: orientation === o ? '#0e2040' : 'transparent',
+                           color: orientation === o ? '#93c5fd' : '#8b98ad', textTransform: 'capitalize' }}>{o}</button>
+              ))}
             </div>
+          </div>
+
+          {mode === 'bestxi' && (
+            <>
+              <div style={UI.block}>
+                <label style={UI.label}>Score shown</label>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {['career', 'role'].map(m => (
+                    <button key={m} onClick={() => setBestXiScoreMode(m)}
+                      style={{ flex: 1, padding: '6px 0', borderRadius: 5, cursor: 'pointer', fontSize: 11, fontWeight: 700,
+                               border: `1px solid ${bestXiScoreMode === m ? '#3b7de8' : '#1e2d45'}`,
+                               background: bestXiScoreMode === m ? '#0e2040' : 'transparent',
+                               color: bestXiScoreMode === m ? '#93c5fd' : '#8b98ad', textTransform: 'capitalize' }}>
+                      {m === 'career' ? 'Career score' : 'Role score'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div style={UI.block}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={bestXiShowAthletic} onChange={e => setBestXiShowAthletic(e.target.checked)} />
+                  <span style={{ fontSize: 11.5, color: '#e2e8f4' }}>⚡ for athletic grade ≥ 75</span>
+                </label>
+              </div>
+            </>
           )}
 
           {mode === 'depth' && (
@@ -490,7 +553,7 @@ export default function SquadDepth({ team, players, onClose }) {
           style={{ marginTop: 14, padding: '10px 0', borderRadius: 8, border: 'none', cursor: downloading ? 'default' : 'pointer',
                    background: downloading ? '#1e2d45' : '#3b7de8', color: '#fff', fontWeight: 800, fontSize: 12.5 }}>
           {downloading ? (progress || 'Working…')
-            : `Download PNG (${orientation === 'portrait' && mode !== 'bestxi' ? `${PORT_W}×${PORT_H}` : `${W}×${H}`})`}
+            : `Download PNG (${orientation === 'portrait' ? `${PORT_W}×${PORT_H}` : `${W}×${H}`})`}
         </button>
       </div>
     </div>

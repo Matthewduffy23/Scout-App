@@ -1168,6 +1168,7 @@ export default function TeamIndex({ players = [], physicalData = null }) {
         <SquadDepth
           team={depthTeam}
           players={players}
+          physicalData={physicalData}
           onClose={() => setDepthTeam(null)}
         />
       )}
