@@ -13,7 +13,9 @@ import {
   buildXI, playerKey, faceImage, FACE_BG, SILHOUETTE, gradeColor,
   seasonMinutes, seasonEndYear, contractLeft, bestRole,
 } from './TeamReport';
+import { fadeHexToBG } from './CoachCard';
 import { YOUTH_LEAGUES } from './constants';
+import { isLightColor } from './utils';
 export {
   FORMATIONS, PITCH_ORDER, NEIGHBOURS, canon, posTok, allToks, sideOf,
   buildXI, playerKey, faceImage, FACE_BG, SILHOUETTE, gradeColor,
@@ -122,6 +124,26 @@ export function canvaSlotPx(slotX, slotY, slotId) {
 // ever had the one caller (Squad Depth's position-label chip above each
 // name), so the bump is safe to make the default rather than a per-call
 // override.
+// Item 6 (header colour option) — shared by Squad Depth/Best XI's header
+// band and the Key Targets board's header band, so a custom/extracted hex
+// reads the same readable-ink rule everywhere. isLightColor is real
+// luminance, not a hand-curated per-preset flag, since a custom or crest-
+// extracted colour can be anything — unlike each sheet's own dark/light
+// THEME, which already has hand-matched text colours for its two fixed
+// options. Returns null (not a fallback) when no hex is set, so a caller
+// knows to keep using its own theme's colours untouched.
+export function headerInkFor(hex) {
+  if (!hex) return null;
+  const light = isLightColor(hex);
+  return {
+    bg: `linear-gradient(to right, ${fadeHexToBG(hex, 0.30)} 0%, ${fadeHexToBG(hex, 0.78)} 100%)`,
+    border: fadeHexToBG(hex, 0.12),
+    text: light ? '#0b1220' : '#ffffff',
+    textFaint: light ? '#55627a' : 'rgba(255,255,255,0.65)',
+    accent: light ? '#0b1220' : '#ff66c4',
+  };
+}
+
 export function canvaBadgeHtml(label, fontSize = '30px') {
   return `<div style="display:inline-block;padding:5px 18px;border-radius:12px;background:#b8bfc9;
               color:#1f2937;font-size:${fontSize};font-weight:900;letter-spacing:.07em;
@@ -179,14 +201,14 @@ export const PORTRAIT_EDGE_MAXW = 160; // px — app.py's EDGE_NODE_MAX_W (115) 
 // (left = how to read a node, right = colour words + league/formation).
 // Reused by Squad Depth, Best XI and the Key Targets board so one legend
 // style serves every pitch-shaped export.
-export function canvaLegendBarHtml({ left, words, right }) {
+export function canvaLegendBarHtml({ left, words, right, textColor = '#6b7280' }) {
   const wordsHtml = (words || []).map(w =>
     `<span style="color:${w.color};font-weight:700;">${w.label}</span>`).join('&ensp;');
   return `<div style="position:absolute;top:16px;left:${CPX}px;right:${CANVA_W - CPX - CPW}px;
               display:flex;justify-content:space-between;align-items:center;z-index:20;
-              font-size:21px;color:#6b7280;letter-spacing:.03em;width:${CPW}px;">
+              font-size:21px;color:${textColor};letter-spacing:.03em;width:${CPW}px;">
       <span>${left}</span>
-      <span>${wordsHtml}${wordsHtml ? '&ensp;' : ''}<span style="color:#6b7280;">${right}</span></span>
+      <span>${wordsHtml}${wordsHtml ? '&ensp;' : ''}<span style="color:${textColor};">${right}</span></span>
     </div>`;
 }
 

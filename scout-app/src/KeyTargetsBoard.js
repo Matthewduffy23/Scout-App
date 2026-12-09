@@ -14,14 +14,14 @@
 // XI panel — one formation table for every pitch-shaped feature in the app)
 // and Next Move Sheet's ClubPickerInput + THEMES, rather than building a
 // second club-search control or a second light/dark token set.
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { MONTSERRAT_EMBED_CSS, teamCrest, leagueFlag, leagueDisplayName } from './cardAssets';
-import { useIsMobile, deliverPng } from './utils';
+import { useIsMobile, deliverPng, extractDominantColor } from './utils';
 import { photoUrl } from './photoName';
 import { preloadImages, setSharedImageMap, UI, esc, playerKey, foldIncludes } from './TeamReport';
 import {
   FORMATIONS, faceImage, FACE_BG, SILHOUETTE,
-  CANVA_W, CANVA_H, landscapePitchHtml, canvaSlotPx, canvaLegendBarHtml,
+  CANVA_W, CANVA_H, CPY, landscapePitchHtml, canvaSlotPx, canvaLegendBarHtml, headerInkFor,
 } from './Pitch';
 import { THEMES, ClubPickerInput } from './NextMoveSheet';
 import { loadBoards, upsertBoard, deleteBoard } from './boardStorage';
@@ -36,7 +36,7 @@ const LEVEL_WORD = { A: 'Top priority', B: 'Priority', C: 'Depth watch' };
 const TEMPLATE_NEED = 'Depth / competition for the starting shirt';
 
 function emptyBoard(formation) {
-  return { id: null, name: 'Untitled board', formation, theme: 'dark', club: null, needs: {}, targets: {}, hideEmpty: false };
+  return { id: null, name: 'Untitled board', formation, theme: 'dark', headerColor: null, club: null, needs: {}, targets: {}, hideEmpty: false };
 }
 function templateBoard(formation) {
   const b = emptyBoard(formation);
@@ -205,6 +205,16 @@ export function buildBoardElement(board, opts = {}) {
                   vertical-align:1px;margin-right:4px;border-radius:2px;" />` : ''}${esc(board.club.team)}` : '');
   const legendWords = LEVELS.map(l => ({ color: LEVEL_COLOR[l], label: `${l} = ${LEVEL_WORD[l]}` }));
 
+  // Item 6: a coloured band behind the legend bar, filling the gap the
+  // pitch itself already leaves above it (CPY) — no layout change, just a
+  // background that was transparent before. headerInkFor returns null when
+  // no colour is set, so the band/legend stay exactly as they were.
+  const ink = headerInkFor(board.headerColor);
+  const headerBandHtml = ink
+    ? `<div style="position:absolute;top:0;left:0;width:${W}px;height:${CPY}px;
+                  background:${ink.bg};border-bottom:1px solid ${ink.border};z-index:5;"></div>`
+    : '';
+
   const container = document.createElement('div');
   container.style.position = 'fixed';
   container.style.left = '-10000px';
@@ -213,8 +223,9 @@ export function buildBoardElement(board, opts = {}) {
     <div id="ktb-root" style="width:${W}px;height:${H}px;position:relative;overflow:hidden;
                 background:${th.bg};font-family:'Montserrat',sans-serif;color:#fff;">
       <style>${MONTSERRAT_EMBED_CSS}</style>
+      ${headerBandHtml}
       ${landscapePitchHtml()}
-      ${canvaLegendBarHtml({ left: titleHtml, words: legendWords, right: esc(board.formation) })}
+      ${canvaLegendBarHtml({ left: titleHtml, words: legendWords, right: esc(board.formation), textColor: ink ? ink.text : undefined })}
       ${nodes}
     </div>`;
   document.body.appendChild(container);
@@ -229,6 +240,13 @@ export default function KeyTargetsBoard({ players, onBack }) {
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState('');
   const [error, setError] = useState('');
+  const [clubColorAuto, setClubColorAuto] = useState(null);
+  useEffect(() => {
+    let live = true;
+    setClubColorAuto(null);
+    if (board.club) extractDominantColor(teamCrest(board.club.team)).then(hex => { if (live) setClubColorAuto(hex); });
+    return () => { live = false; };
+  }, [board.club]);
 
   const slots = FORMATIONS[board.formation] || FORMATIONS['4-2-3-1'];
   const setFormation = (f) => setBoard(b => ({ ...b, formation: f }));
@@ -320,6 +338,24 @@ export default function KeyTargetsBoard({ players, onBack }) {
                          background: board.theme === t ? '#0e2040' : 'transparent',
                          color: board.theme === t ? '#93c5fd' : '#8b98ad', textTransform: 'capitalize' }}>{t}</button>
             ))}
+          </div>
+        </div>
+
+        <div style={UI.block}>
+          <label style={UI.label}>Header colour</label>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+            {[['Navy', null], ['Black', '#000000'], ...(clubColorAuto ? [['Club', clubColorAuto]] : [])].map(([name, hex]) => {
+              const on = (board.headerColor || null) === hex;
+              return (
+                <button key={name} title={name} onClick={() => setBoard(b => ({ ...b, headerColor: hex }))}
+                  style={{ width: 26, height: 26, borderRadius: 6, cursor: 'pointer', padding: 0,
+                           border: on ? '2px solid #60a5fa' : '1px solid #1e2d45',
+                           background: hex || 'linear-gradient(135deg,rgb(23,26,77),rgb(17,22,42))' }} />
+              );
+            })}
+            <input type="color" title="Custom colour" value={board.headerColor || '#1e3a8a'}
+              onChange={e => setBoard(b => ({ ...b, headerColor: e.target.value }))}
+              style={{ width: 26, height: 26, borderRadius: 6, border: '1px solid #1e2d45', background: 'none', cursor: 'pointer', padding: 0 }} />
           </div>
         </div>
 

@@ -89,6 +89,81 @@ export function isTouchDevice(){
     && window.matchMedia('(pointer: coarse)').matches;
 }
 
+// Item 6 (header colour option): real luminance, not a hand-curated per-
+// preset flag — needed because this app has no brand-colour dataset to look
+// a club's real colour up in, so a custom/extracted hex can be anything.
+// YIQ formula (same weighting as the W3C's own readability guidance).
+export function isLightColor(hex){
+  if(!hex || typeof hex!=='string') return false;
+  const m=hex.trim().match(/^#?([0-9a-f]{6})$/i);
+  if(!m) return false;
+  const num=parseInt(m[1],16);
+  const r=(num>>16)&255,g=(num>>8)&255,b=num&255;
+  return (r*299+g*587+b*114)/1000 >= 150;
+}
+
+// "Club primary colour if available" (Item 6): no club-colour dataset
+// exists anywhere in this app (CoachBuilder/ScoutingCardModal's own
+// `clubColor` fields are hand-typed per profile, not looked up), so this
+// derives one from the crest image itself — the one piece of real club
+// branding every team already has. Samples a small offscreen canvas for the
+// most saturated, reasonably opaque, non-near-white/black/grey pixel (crests
+// are mostly a flat-colour shield/badge, so the most vivid pixel is usually
+// the actual club colour, not an anti-aliasing edge or the badge's white
+// backing). Resolves null — not a thrown error — on any failure (image 404,
+// a CORS-tainted canvas, an all-grey crest): "if available" means this
+// swatch silently doesn't appear rather than ever breaking the picker.
+export function extractDominantColor(url){
+  return new Promise((resolve)=>{
+    if(!url){ resolve(null); return; }
+    const img=new Image();
+    img.crossOrigin='anonymous';
+    const fail=()=>resolve(null);
+    img.onerror=fail;
+    img.onload=()=>{
+      try{
+        const S=28;
+        const cv=document.createElement('canvas'); cv.width=S; cv.height=S;
+        const ctx=cv.getContext('2d', {willReadFrequently:true});
+        ctx.drawImage(img,0,0,S,S);
+        const data=ctx.getImageData(0,0,S,S).data;
+        // Histogram of coarse-binned colour buckets, not a single "most
+        // vivid pixel" — a crest's small gold/red trim details can out-score
+        // its own much larger primary-colour field on saturation alone, so
+        // picking the single highest-saturation pixel tends to surface an
+        // accent colour instead of the dominant one. Counting how many
+        // qualifying pixels fall in each coarse bucket, and averaging the
+        // actual pixels in the winning bucket, favours the colour that
+        // covers the most area instead.
+        const BIN=32;
+        const buckets=new Map();
+        for(let i=0;i<data.length;i+=4){
+          const r=data[i],g=data[i+1],b=data[i+2],a=data[i+3];
+          if(a<180) continue;
+          const max=Math.max(r,g,b),min=Math.min(r,g,b);
+          const sat=max===0?0:(max-min)/max;
+          // Skip near-white/near-black/low-saturation pixels (backing,
+          // outlines, anti-aliasing) — only genuinely colourful pixels count.
+          if(max<40||max>250||sat<0.25) continue;
+          const key=[Math.round(r/BIN),Math.round(g/BIN),Math.round(b/BIN)].join(',');
+          let bucket=buckets.get(key);
+          if(!bucket){ bucket={count:0,r:0,g:0,b:0}; buckets.set(key,bucket); }
+          bucket.count++; bucket.r+=r; bucket.g+=g; bucket.b+=b;
+        }
+        let best=null,bestCount=-1;
+        for(const bucket of buckets.values()){
+          if(bucket.count>bestCount){ bestCount=bucket.count; best=bucket; }
+        }
+        if(!best){ resolve(null); return; }
+        const avg=[best.r,best.g,best.b].map(v=>Math.round(v/best.count));
+        const hex='#'+avg.map(v=>v.toString(16).padStart(2,'0')).join('');
+        resolve(hex);
+      }catch(e){ resolve(null); }
+    };
+    img.src=url;
+  });
+}
+
 async function dataUrlToBlob(dataUrl){
   const res = await fetch(dataUrl);
   return await res.blob();

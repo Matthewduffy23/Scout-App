@@ -18,10 +18,10 @@
 // export, with no live on-canvas preview — so Squad Depth follows that same,
 // already-proven convention (reusing XiSlotEditor verbatim) rather than
 // building a new drag-and-drop canvas just for this one sheet.
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { MONTSERRAT_EMBED_CSS, teamCrest, leagueFlag, leagueLogo, leagueDisplayName } from './cardAssets';
 import { photoUrl } from './photoName';
-import { useIsMobile, deliverPng } from './utils';
+import { useIsMobile, deliverPng, extractDominantColor } from './utils';
 import {
   preloadImages, setSharedImageMap, XiSlotEditor, UI, esc, contractLeft,
 } from './TeamReport';
@@ -29,7 +29,7 @@ import {
   FORMATIONS, buildXI, faceImage, FACE_BG, SILHOUETTE, gradeColor, bestRole, allToks,
   depthPlayerColor, DEPTH_COLOR_LEGEND, slotRoleScore,
   CANVA_W, CANVA_H, CPX, CPY, CPW, CPH, landscapePitchHtml, canvaSlotPx, canvaBadgeHtml,
-  portraitPitchHtml, portraitBadgeHtml, portraitSlotPct, PORTRAIT_EDGE_MAXW,
+  portraitPitchHtml, portraitBadgeHtml, portraitSlotPct, PORTRAIT_EDGE_MAXW, headerInkFor,
 } from './Pitch';
 import { THEMES } from './NextMoveSheet';
 import { physicalFor, physicalGrade } from './physicalConfig';
@@ -222,7 +222,8 @@ const SD_HDR_H = 150, SD_FOOT_H = 64, SD_GAP = 16;
 const PORT_PITCH_W = PORT_W - 2 * PORT_MARGIN_X;
 const PORT_PITCH_H = Math.round(PORT_PITCH_W * 1.42);
 const PORT_H = SD_HDR_H + SD_GAP + PORT_PITCH_H + SD_GAP + SD_FOOT_H + 20;
-function squadDepthHeaderHtml(team, mode, formation, th, width = W) {
+function squadDepthHeaderHtml(team, mode, formation, th, width = W, headerColor = null) {
+  const ink = headerInkFor(headerColor) || { bg: th.headerBg, border: th.headerBorder, text: th.text, textFaint: th.textFaint, accent: th.accent };
   const crestUrl = teamCrest(team.team);
   const logoUrl = leagueLogo(team.league);
   const flagUrl = leagueFlag(team.league);
@@ -241,18 +242,18 @@ function squadDepthHeaderHtml(team, mode, formation, th, width = W) {
   // to whatever's left so a narrower (portrait) header never overlaps it.
   const nameMaxW = Math.max(160, Math.min(900, width - textLeft - 210));
   return `<div style="position:absolute;top:0;left:0;width:${width}px;height:${SD_HDR_H}px;
-              background:${th.headerBg};border-bottom:1px solid ${th.headerBorder};box-sizing:border-box;z-index:30;">
+              background:${ink.bg};border-bottom:1px solid ${ink.border};box-sizing:border-box;z-index:30;">
       ${crestHtml}
-      <div style="position:absolute;left:${textLeft}px;top:26px;font-size:38px;font-weight:800;color:${th.text};
+      <div style="position:absolute;left:${textLeft}px;top:26px;font-size:38px;font-weight:800;color:${ink.text};
                   white-space:nowrap;max-width:${nameMaxW}px;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.3px;">${esc(team.team)}</div>
       <div style="position:absolute;left:${textLeft}px;top:82px;display:flex;align-items:center;gap:9px;">
         ${badgeHtml}
-        <span style="font-size:19px;color:${th.text};font-weight:600;white-space:nowrap;">${leagueName}</span>
-        ${team.season ? `<span style="font-size:15px;color:${th.textFaint};">· ${esc(team.season)}</span>` : ''}
-        <span style="font-size:15px;color:${th.textFaint};">· ${esc(formation)}</span>
+        <span style="font-size:19px;color:${ink.text};font-weight:600;white-space:nowrap;">${leagueName}</span>
+        ${team.season ? `<span style="font-size:15px;color:${ink.textFaint};">· ${esc(team.season)}</span>` : ''}
+        <span style="font-size:15px;color:${ink.textFaint};">· ${esc(formation)}</span>
       </div>
       <div style="position:absolute;right:48px;top:0;height:${SD_HDR_H}px;display:flex;align-items:center;">
-        <div style="font-size:30px;font-weight:800;color:${th.accent};letter-spacing:.01em;white-space:nowrap;">${title}</div>
+        <div style="font-size:30px;font-weight:800;color:${ink.accent};letter-spacing:.01em;white-space:nowrap;">${title}</div>
       </div>
     </div>`;
 }
@@ -274,6 +275,7 @@ export function buildSquadDepthElement(team, opts = {}) {
     xiSlotLists = null, xiOverridePool = null, theme = 'dark', images = {},
     photoOverrides = {}, depthShown = 4, depthSameSize = false, orientation = 'landscape',
     bestXiScoreMode = 'career', bestXiShowAthletic = false, physicalData = null,
+    headerColor = null,
   } = opts;
   setSharedImageMap(images);
   const depthCount = mode === 'bestxi' ? 0 : Math.max(depthShown, 8);
@@ -301,7 +303,7 @@ export function buildSquadDepthElement(team, opts = {}) {
       <div id="sd-root" style="width:${PORT_W}px;height:${PORT_H}px;position:relative;overflow:hidden;
                   background:${th.bg};font-family:'Montserrat',sans-serif;color:#fff;">
         <style>${MONTSERRAT_EMBED_CSS}</style>
-        ${squadDepthHeaderHtml(team, mode, formation, th, PORT_W)}
+        ${squadDepthHeaderHtml(team, mode, formation, th, PORT_W, headerColor)}
         <div style="position:absolute;left:${PORT_MARGIN_X}px;top:${pitchTop}px;width:${PORT_PITCH_W}px;height:${PORT_PITCH_H}px;">
           ${portraitPitchHtml()}
           ${nodes}
@@ -330,7 +332,7 @@ export function buildSquadDepthElement(team, opts = {}) {
     <div id="sd-root" style="width:${W}px;height:${H}px;position:relative;overflow:hidden;
                 background:${th.bg};font-family:'Montserrat',sans-serif;color:#fff;">
       <style>${MONTSERRAT_EMBED_CSS}</style>
-      ${squadDepthHeaderHtml(team, mode, formation, th)}
+      ${squadDepthHeaderHtml(team, mode, formation, th, W, headerColor)}
       <div style="position:absolute;left:${marginX}px;top:${pitchT}px;width:${W}px;height:${H}px;
                   transform:scale(${s});transform-origin:top left;">
         ${landscapePitchHtml()}
@@ -353,6 +355,14 @@ export default function SquadDepth({ team, players, physicalData = null, onClose
   const [orientation, setOrientation] = useState('landscape'); // 'landscape' | 'portrait'
   const [bestXiScoreMode, setBestXiScoreMode] = useState('career'); // 'career' | 'role'
   const [bestXiShowAthletic, setBestXiShowAthletic] = useState(false);
+  const [headerColor, setHeaderColor] = useState(null); // hex, null = theme default
+  const [clubColorAuto, setClubColorAuto] = useState(null);
+  useEffect(() => {
+    let live = true;
+    setClubColorAuto(null);
+    extractDominantColor(teamCrest(team.team)).then(hex => { if (live) setClubColorAuto(hex); });
+    return () => { live = false; };
+  }, [team.team]);
   const [xiLists, setXiLists] = useState({});
   const [photoOverrides, setPhotoOverrides] = useState({});
   const [freeText, setFreeText] = useState([]); // typed, non-roster "players"
@@ -391,7 +401,7 @@ export default function SquadDepth({ team, players, physicalData = null, onClose
       el = buildSquadDepthElement(team, {
         squad, formation, mode, season: team.season, xiSlotLists: xiLists,
         xiOverridePool: overridePool, theme, images, photoOverrides, depthShown,
-        depthSameSize, orientation, bestXiScoreMode, bestXiShowAthletic, physicalData,
+        depthSameSize, orientation, bestXiScoreMode, bestXiShowAthletic, physicalData, headerColor,
       });
       const cardNode = el.querySelector('#sd-root') || el;
       const isPortrait = orientation === 'portrait';
@@ -461,6 +471,24 @@ export default function SquadDepth({ team, players, physicalData = null, onClose
                            background: theme === t ? '#0e2040' : 'transparent',
                            color: theme === t ? '#93c5fd' : '#8b98ad', textTransform: 'capitalize' }}>{t}</button>
               ))}
+            </div>
+          </div>
+
+          <div style={UI.block}>
+            <label style={UI.label}>Header colour</label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+              {[['Navy', null], ['Black', '#000000'], ...(clubColorAuto ? [['Club', clubColorAuto]] : [])].map(([name, hex]) => {
+                const on = headerColor === hex;
+                return (
+                  <button key={name} title={name} onClick={() => setHeaderColor(hex)}
+                    style={{ width: 26, height: 26, borderRadius: 6, cursor: 'pointer', padding: 0,
+                             border: on ? '2px solid #60a5fa' : '1px solid #1e2d45',
+                             background: hex || 'linear-gradient(135deg,rgb(23,26,77),rgb(17,22,42))' }} />
+                );
+              })}
+              <input type="color" title="Custom colour" value={headerColor || '#1e3a8a'}
+                onChange={e => setHeaderColor(e.target.value)}
+                style={{ width: 26, height: 26, borderRadius: 6, border: '1px solid #1e2d45', background: 'none', cursor: 'pointer', padding: 0 }} />
             </div>
           </div>
 
