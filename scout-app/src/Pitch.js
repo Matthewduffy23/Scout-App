@@ -13,6 +13,7 @@ import {
   buildXI, playerKey, faceImage, FACE_BG, SILHOUETTE, gradeColor,
   seasonMinutes, seasonEndYear, contractLeft, bestRole,
 } from './TeamReport';
+import { YOUTH_LEAGUES } from './constants';
 export {
   FORMATIONS, PITCH_ORDER, NEIGHBOURS, canon, posTok, allToks, sideOf,
   buildXI, playerKey, faceImage, FACE_BG, SILHOUETTE, gradeColor,
@@ -23,13 +24,27 @@ export {
 // Matches the Squad Depth Streamlit app's player_css_color priority order
 // (loaned-out > youth > on-loan > contract-year bands > default white). ESC
 // eligibility was dropped per spec — not a Streamlit-parity gap, a deliberate
-// removal (see DEPTH_COLOR_LEGEND). Two of its remaining inputs don't exist
-// in this app's player model: "loaned out" (no boolean field) and "youth" (no
-// flag) — loaned-out is skipped outright, and youth is approximated as age <=
-// 20, both deliberate, documented gaps rather than silently-wrong guesses.
+// removal (see DEPTH_COLOR_LEGEND). "loaned out" is skipped outright — no
+// boolean field exists for it in this app's player model.
+//
+// Youth (Item 4, redone 2026-12-09): a squad player's own top-level
+// team/league already had to match the senior squad to appear here at all
+// (squadFor's filter), so age alone was previously used as a stand-in for
+// "still developing", flagging anyone <=20 even when their one and only
+// recorded season was senior football. Genuine detection instead looks at
+// WHERE this specific player actually played most: the allSeasonsSummary row
+// with the most minutes (falls back to the most recent if none have minutes
+// recorded) — grey only if that row's own league is a YOUTH_LEAGUES league,
+// never from age.
+function isGenuineYouth(p) {
+  const rows = (p && p.allSeasonsSummary) || [];
+  if (!rows.length) return false;
+  const best = rows.reduce((a, b) => ((b.mins || 0) > (a.mins || 0) ? b : a), rows[0]);
+  return YOUTH_LEAGUES.has(best.l);
+}
 export function depthPlayerColor(p, season) {
   if (!p) return '#ffffff';
-  if (p.age != null && p.age <= 20) return '#9ca3af';  // grey — youth (age proxy)
+  if (isGenuineYouth(p)) return '#9ca3af';              // grey — youth (genuine)
   if (p.onLoan) return '#22c55e';                       // green — on loan (incoming)
   const cy = Number(p.contractYear);
   if (!isNaN(cy)) {
@@ -45,7 +60,7 @@ export const DEPTH_COLOR_LEGEND = [
   { color: '#ef4444', label: 'Out of contract' },
   { color: '#f59e0b', label: 'Final year' },
   { color: '#22c55e', label: 'On loan' },
-  { color: '#9ca3af', label: 'Youth (≤20)' },
+  { color: '#9ca3af', label: 'Youth' },
 ];
 
 // ─── Landscape pitch (1:1 port of the Streamlit depth-chart app's "Canva"
@@ -103,11 +118,62 @@ export function canvaSlotPx(slotX, slotY, slotId) {
 
 // Slot-label badge — a 1:1 port of the Streamlit "Canva" badge (light grey
 // pill, dark text) that sits directly above each node's name block.
-export function canvaBadgeHtml(label, fontSize = '20px') {
-  return `<div style="display:inline-block;padding:3px 12px;border-radius:8px;background:#b8bfc9;
+// Item 4: 1.5x all round (was 20px/3px 12px/8px/5px) — this function has only
+// ever had the one caller (Squad Depth's position-label chip above each
+// name), so the bump is safe to make the default rather than a per-call
+// override.
+export function canvaBadgeHtml(label, fontSize = '30px') {
+  return `<div style="display:inline-block;padding:5px 18px;border-radius:12px;background:#b8bfc9;
               color:#1f2937;font-size:${fontSize};font-weight:900;letter-spacing:.07em;
-              margin-bottom:5px;white-space:nowrap;">${label}</div>`;
+              margin-bottom:8px;white-space:nowrap;">${label}</div>`;
 }
+
+// ─── Portrait pitch (Item 4) — 1:1 port of the Streamlit depth-chart app's
+// non-Canva PNG export (app.py's render_pitch_png, the "PORTRAIT" branch):
+// a true vertical pitch, GK at the bottom, ST at the top, viewBox "0 0 100
+// 142" (its own PORTRAIT_SVG markings, opacity .18, stroke #9ca3af). That
+// 142 height against a 100 width is exactly fw*1.42 — the app's own portrait
+// canvas aspect ratio — so a plain viewBox stretch reproduces its proportions
+// with no manual per-axis scale math needed (app.py had to do that itself
+// only because its canvas is pixel-measured, not SVG).
+export function portraitPitchHtml() {
+  return `<svg style="position:absolute;left:0;top:0;width:100%;height:100%;
+              pointer-events:none;z-index:1;" viewBox="0 0 100 142" preserveAspectRatio="none">
+    <rect x="2" y="2" width="96" height="138" fill="none" stroke="#9ca3af" stroke-width="1.2" opacity=".18"/>
+    <line x1="2" y1="71" x2="98" y2="71" stroke="#9ca3af" stroke-width=".8" opacity=".18"/>
+    <circle cx="50" cy="71" r="10" fill="none" stroke="#9ca3af" stroke-width=".8" opacity=".18"/>
+    <circle cx="50" cy="71" r="1.2" fill="#9ca3af" opacity=".18"/>
+    <rect x="22" y="2" width="56" height="18" fill="none" stroke="#9ca3af" stroke-width=".8" opacity=".18"/>
+    <rect x="36" y="2" width="28" height="7" fill="none" stroke="#9ca3af" stroke-width=".6" opacity=".18"/>
+    <circle cx="50" cy="14" r=".9" fill="none" stroke="#9ca3af" stroke-width=".6" opacity=".18"/>
+    <rect x="22" y="122" width="56" height="18" fill="none" stroke="#9ca3af" stroke-width=".8" opacity=".18"/>
+    <rect x="36" y="133" width="28" height="7" fill="none" stroke="#9ca3af" stroke-width=".6" opacity=".18"/>
+    <circle cx="50" cy="126" r=".9" fill="none" stroke="#9ca3af" stroke-width=".6" opacity=".18"/>
+  </svg>`;
+}
+
+// Portrait slot badge — app.py's portrait-mode style is a transparent,
+// red-outlined rectangle (not the Canva pill): deliberately different in the
+// source app, so kept different here rather than reusing canvaBadgeHtml.
+export function portraitBadgeHtml(label, fontSize = '21px') {
+  return `<div style="display:inline-block;padding:5px 15px;border:3px solid #ef4444;background:rgba(10,15,28,.97);
+              color:#ef4444;font-size:${fontSize};font-weight:700;letter-spacing:.04em;
+              margin-bottom:6px;white-space:nowrap;">${label}</div>`;
+}
+
+// Slot x/y (0-100, same FORMATIONS convention as canvaSlotPx: small y =
+// attack/ST, large y = defence/GK) direct onto the portrait box as
+// left/top %, clamped away from the 0/100 edges so text centred on a node
+// never runs past the pitch border — app.py's portrait renderer has no such
+// clamp (its node_block measures real text width and only wraps, never
+// clamps position), but this app positions by CSS % + translate(-50%,-50%)
+// rather than by measured pixels, so a small clamp is the equivalent safety
+// margin.
+export function portraitSlotPct(slotX, slotY) {
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  return { leftPct: clamp(slotX, 4, 96), topPct: clamp(slotY, 5, 95) };
+}
+export const PORTRAIT_EDGE_MAXW = 160; // px — app.py's EDGE_NODE_MAX_W (115) scaled ~1.4x
 
 // Full-width legend strip — a 1:1 port of the Streamlit "Canva" header bar
 // (left = how to read a node, right = colour words + league/formation).

@@ -29,10 +29,12 @@ import {
   FORMATIONS, buildXI, faceImage, FACE_BG, SILHOUETTE, gradeColor, bestRole, allToks,
   depthPlayerColor, DEPTH_COLOR_LEGEND, slotRoleScore,
   CANVA_W, CANVA_H, CPX, CPY, CPW, CPH, landscapePitchHtml, canvaSlotPx, canvaBadgeHtml,
+  portraitPitchHtml, portraitBadgeHtml, portraitSlotPct, PORTRAIT_EDGE_MAXW,
 } from './Pitch';
 import { THEMES } from './NextMoveSheet';
 
 const W = CANVA_W, H = CANVA_H;
+const PORT_W = 1080, PORT_MARGIN_X = 48;
 const FORMATION_NAMES = Object.keys(FORMATIONS);
 
 function squadFor(players, team) {
@@ -82,25 +84,48 @@ function contractPillHtml(p, season, col, fsz) {
               background:${col}2b;color:${col};font-size:${pillFsz}px;font-weight:800;
               vertical-align:middle;position:relative;top:-${Math.round(fsz * 0.18)}px;white-space:nowrap;">${esc(label)}</span>`;
 }
-function depthNodeHtml(slot, starter, depth, season, depthShown) {
-  const { x, y, transform, align } = canvaSlotPx(slot.x, slot.y, slot.id);
-  const list = [starter, ...(depth || [])].filter(Boolean).slice(0, 1 + depthShown);
+// Shared by both orientations: the starter + depth name stack for one slot.
+// bigFsz/smallFsz are the starter / depth-row font sizes (equal when
+// sameSize is on); only the sizing scale differs between landscape and
+// portrait, never the row logic itself (colour, * suffix, contract pill).
+function depthRowsHtml(list, season, sameSize, bigFsz, smallFsz, rowGap = 9) {
   let rows = '';
   list.forEach((p, i) => {
     const col = depthPlayerColor(p, season);
     const multi = allToks(p.position || '').length >= 4;
     const fw = i === 0 ? '700' : '400';
-    const fsz = i === 0 ? 32 : 21;
-    const mt = i === 0 ? '' : 'margin-top:9px;';
+    const fsz = (i === 0 || sameSize) ? bigFsz : smallFsz;
+    const mt = i === 0 ? '' : `margin-top:${rowGap}px;`;
     const typed = p._typed ? 'font-style:italic;opacity:.82;' : '';
     const star = multi ? `<span style="font-size:${Math.round(fsz * 0.55)}px;opacity:.7;">&thinsp;*</span>` : '';
     const pill = contractPillHtml(p, season, col, fsz);
     rows += `<div style="color:${col};font-size:${fsz}px;line-height:1.4;font-weight:${fw};${mt}${typed}
                 white-space:nowrap;text-shadow:0 0 6px rgba(0,0,0,1);">${esc(p.name)}${star}${pill}</div>`;
   });
-  if (!rows) rows = `<div style="color:#4b5563;font-size:21px;">&#8212;</div>`;
+  if (!rows) rows = `<div style="color:#4b5563;font-size:${smallFsz}px;">&#8212;</div>`;
+  return rows;
+}
+function depthNodeHtml(slot, starter, depth, season, depthShown, sameSize) {
+  const { x, y, transform, align } = canvaSlotPx(slot.x, slot.y, slot.id);
+  const list = [starter, ...(depth || [])].filter(Boolean).slice(0, 1 + depthShown);
+  const rows = depthRowsHtml(list, season, sameSize, 32, 21);
   return `<div style="position:absolute;left:${x}px;top:${y}px;transform:${transform};
               text-align:${align};z-index:10;">${canvaBadgeHtml(slot.label)}<div>${rows}</div></div>`;
+}
+// Portrait depth node: same per-slot name stack, repositioned as left/top %
+// within the vertical pitch box (portraitSlotPct/portraitPitchHtml) instead
+// of canvaSlotPx's landscape pixel math, with app.py's portrait badge style
+// (portraitBadgeHtml) and its font-size ratio scaled up for this box's own
+// resolution (badge 15 / name 14 / — in app.py's 700px-wide canvas — scaled
+// ~1.42x to this box's ~984px-wide pitch: badge 21 / starter name 20).
+function portraitDepthNodeHtml(slot, starter, depth, season, depthShown, sameSize) {
+  const { leftPct, topPct } = portraitSlotPct(slot.x, slot.y);
+  const isEdge = slot.x < 20 || slot.x > 80;
+  const list = [starter, ...(depth || [])].filter(Boolean).slice(0, 1 + depthShown);
+  const rows = depthRowsHtml(list, season, sameSize, 20, 14, 6);
+  const maxw = isEdge ? `max-width:${PORTRAIT_EDGE_MAXW}px;` : '';
+  return `<div style="position:absolute;left:${leftPct}%;top:${topPct}%;transform:translate(-50%,-50%);
+              text-align:center;z-index:10;${maxw}">${portraitBadgeHtml(slot.label)}<div>${rows}</div></div>`;
 }
 
 // Best XI: keeps photos, same pitch/slot math as depth mode but a fixed,
@@ -152,7 +177,17 @@ function bestXiNodeHtml(slot, starter, season, th, photoOverrides) {
 // bar so the header can stay purely identity + title, matching how Next Move
 // Sheet/QuickCard etc. separate "who/what this is" from "how to read it".
 const SD_HDR_H = 150, SD_FOOT_H = 64, SD_GAP = 16;
-function squadDepthHeaderHtml(team, mode, formation, th) {
+// Portrait canvas (Item 4): reuses the same header/footer band heights as
+// landscape, with a vertical pitch box of the app.py-matching 1:1.42 aspect
+// ratio (984 x 1397 at this canvas's own width) sandwiched between them —
+// same fixed-canvas-with-absolutely-positioned-regions approach as the
+// landscape build, just transposed, rather than a free-flowing/measured
+// layout (every region here stays position:absolute, so the container needs
+// a real height up front, not an auto one).
+const PORT_PITCH_W = PORT_W - 2 * PORT_MARGIN_X;
+const PORT_PITCH_H = Math.round(PORT_PITCH_W * 1.42);
+const PORT_H = SD_HDR_H + SD_GAP + PORT_PITCH_H + SD_GAP + SD_FOOT_H + 20;
+function squadDepthHeaderHtml(team, mode, formation, th, width = W) {
   const crestUrl = teamCrest(team.team);
   const logoUrl = leagueLogo(team.league);
   const flagUrl = leagueFlag(team.league);
@@ -167,11 +202,14 @@ function squadDepthHeaderHtml(team, mode, formation, th) {
          onerror="this.onerror=null;${flagUrl ? `this.src='${esc(flagUrl)}';this.style.objectFit='cover';this.style.borderRadius='2px';this.style.width='24px';this.style.height='16px';` : "this.style.opacity=0;"}" />`
     : (flagUrl ? `<img src="${esc(flagUrl)}" style="width:24px;height:16px;object-fit:cover;border-radius:2px;flex-shrink:0;" />` : '');
   const textLeft = crestUrl ? 44 + crestSize + 24 : 44;
-  return `<div style="position:absolute;top:0;left:0;width:${W}px;height:${SD_HDR_H}px;
+  // Title label reserves ~210px on the right; team-name max-width is capped
+  // to whatever's left so a narrower (portrait) header never overlaps it.
+  const nameMaxW = Math.max(160, Math.min(900, width - textLeft - 210));
+  return `<div style="position:absolute;top:0;left:0;width:${width}px;height:${SD_HDR_H}px;
               background:${th.headerBg};border-bottom:1px solid ${th.headerBorder};box-sizing:border-box;z-index:30;">
       ${crestHtml}
       <div style="position:absolute;left:${textLeft}px;top:26px;font-size:38px;font-weight:800;color:${th.text};
-                  white-space:nowrap;max-width:900px;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.3px;">${esc(team.team)}</div>
+                  white-space:nowrap;max-width:${nameMaxW}px;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.3px;">${esc(team.team)}</div>
       <div style="position:absolute;left:${textLeft}px;top:82px;display:flex;align-items:center;gap:9px;">
         ${badgeHtml}
         <span style="font-size:19px;color:${th.text};font-weight:600;white-space:nowrap;">${leagueName}</span>
@@ -183,10 +221,10 @@ function squadDepthHeaderHtml(team, mode, formation, th) {
       </div>
     </div>`;
 }
-function squadDepthFooterHtml({ words, caption, marginX, th }) {
+function squadDepthFooterHtml({ words, caption, marginX, th, width = W }) {
   const wordsHtml = (words || []).map(w =>
     `<span style="color:${w.color};font-weight:700;">${w.label}</span>`).join('&ensp;&ensp;');
-  return `<div style="position:absolute;left:${marginX}px;width:${W - 2 * marginX}px;bottom:18px;height:28px;
+  return `<div style="position:absolute;left:${marginX}px;width:${width - 2 * marginX}px;bottom:18px;height:28px;
               display:flex;justify-content:space-between;align-items:center;z-index:30;
               font-size:18px;color:${th.textFaint};letter-spacing:.02em;
               border-top:1px solid ${th.headerBorder};padding-top:14px;box-sizing:content-box;">
@@ -199,19 +237,46 @@ export function buildSquadDepthElement(team, opts = {}) {
   const {
     squad = [], formation = '4-2-3-1', mode = 'depth', season = null,
     xiSlotLists = null, xiOverridePool = null, theme = 'dark', images = {},
-    photoOverrides = {}, depthShown = 4,
+    photoOverrides = {}, depthShown = 4, depthSameSize = false, orientation = 'landscape',
   } = opts;
   setSharedImageMap(images);
   const depthCount = mode === 'bestxi' ? 0 : Math.max(depthShown, 8);
   const xi = buildXI(formation, squad, depthCount, season, null, xiOverridePool, xiSlotLists);
   const th = THEMES[theme] || THEMES.dark;
-
-  const nodes = mode === 'bestxi'
-    ? xi.map(({ slot, starter }) => bestXiNodeHtml(slot, starter, season, th, photoOverrides)).join('')
-    : xi.map(({ slot, starter, depth }) => depthNodeHtml(slot, starter, depth, season, depthShown)).join('');
+  // Best XI's portrait layout is Item 5's job — until then it always renders
+  // landscape, regardless of what the sidebar toggle is set to.
+  const isPortrait = orientation === 'portrait' && mode !== 'bestxi';
 
   const legendWords = mode === 'bestxi' ? [] : DEPTH_COLOR_LEGEND;
   const caption = mode === 'bestxi' ? 'Number = role score for the slot' : 'Pill = yrs left on contract  ·  * = 4+ positions';
+
+  const container = document.createElement('div');
+  container.style.position = 'fixed';
+  container.style.left = '-10000px';
+  container.style.top = '0';
+
+  if (isPortrait) {
+    const nodes = xi.map(({ slot, starter, depth }) =>
+      portraitDepthNodeHtml(slot, starter, depth, season, depthShown, depthSameSize)).join('');
+    const pitchTop = SD_HDR_H + SD_GAP;
+    container.innerHTML = `
+      <div id="sd-root" style="width:${PORT_W}px;height:${PORT_H}px;position:relative;overflow:hidden;
+                  background:${th.bg};font-family:'Montserrat',sans-serif;color:#fff;">
+        <style>${MONTSERRAT_EMBED_CSS}</style>
+        ${squadDepthHeaderHtml(team, mode, formation, th, PORT_W)}
+        <div style="position:absolute;left:${PORT_MARGIN_X}px;top:${pitchTop}px;width:${PORT_PITCH_W}px;height:${PORT_PITCH_H}px;">
+          ${portraitPitchHtml()}
+          ${nodes}
+        </div>
+        ${squadDepthFooterHtml({ words: legendWords, caption, marginX: PORT_MARGIN_X, th, width: PORT_W })}
+      </div>`;
+    document.body.appendChild(container);
+    return container;
+  }
+
+  const nodes = mode === 'bestxi'
+    ? xi.map(({ slot, starter }) => bestXiNodeHtml(slot, starter, season, th, photoOverrides)).join('')
+    : xi.map(({ slot, starter, depth }) => depthNodeHtml(slot, starter, depth, season, depthShown, depthSameSize)).join('');
 
   // The pitch + nodes are built exactly as canvaSlotPx/landscapePitchHtml
   // always have (same 1920×1080 coordinate space, untouched) and then scaled
@@ -223,10 +288,6 @@ export function buildSquadDepthElement(team, opts = {}) {
   const pitchT = pitchTop - CPY * s;
   const marginX = Math.round((W - W * s) / 2);
 
-  const container = document.createElement('div');
-  container.style.position = 'fixed';
-  container.style.left = '-10000px';
-  container.style.top = '0';
   container.innerHTML = `
     <div id="sd-root" style="width:${W}px;height:${H}px;position:relative;overflow:hidden;
                 background:${th.bg};font-family:'Montserrat',sans-serif;color:#fff;">
@@ -250,6 +311,8 @@ export default function SquadDepth({ team, players, onClose }) {
   const [mode, setMode] = useState('depth'); // 'depth' | 'bestxi'
   const [theme, setTheme] = useState('dark');
   const [depthShown, setDepthShown] = useState(4);
+  const [depthSameSize, setDepthSameSize] = useState(false);
+  const [orientation, setOrientation] = useState('landscape'); // 'landscape' | 'portrait'
   const [xiLists, setXiLists] = useState({});
   const [photoOverrides, setPhotoOverrides] = useState({});
   const [freeText, setFreeText] = useState([]); // typed, non-roster "players"
@@ -288,10 +351,13 @@ export default function SquadDepth({ team, players, onClose }) {
       el = buildSquadDepthElement(team, {
         squad, formation, mode, season: team.season, xiSlotLists: xiLists,
         xiOverridePool: overridePool, theme, images, photoOverrides, depthShown,
+        depthSameSize, orientation,
       });
       const cardNode = el.querySelector('#sd-root') || el;
+      const isPortrait = orientation === 'portrait' && mode !== 'bestxi';
       const opts = {
-        width: W, height: H, pixelRatio: 1, backgroundColor: THEMES[theme].bg,
+        width: isPortrait ? PORT_W : W, height: isPortrait ? PORT_H : H,
+        pixelRatio: 1, backgroundColor: THEMES[theme].bg,
         cacheBust: false, fontEmbedCSS: MONTSERRAT_EMBED_CSS,
         imagePlaceholder: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
       };
@@ -360,9 +426,33 @@ export default function SquadDepth({ team, players, onClose }) {
 
           {mode === 'depth' && (
             <div style={UI.block}>
+              <label style={UI.label}>Orientation</label>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {['landscape', 'portrait'].map(o => (
+                  <button key={o} onClick={() => setOrientation(o)}
+                    style={{ flex: 1, padding: '6px 0', borderRadius: 5, cursor: 'pointer', fontSize: 11, fontWeight: 700,
+                             border: `1px solid ${orientation === o ? '#3b7de8' : '#1e2d45'}`,
+                             background: orientation === o ? '#0e2040' : 'transparent',
+                             color: orientation === o ? '#93c5fd' : '#8b98ad', textTransform: 'capitalize' }}>{o}</button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {mode === 'depth' && (
+            <div style={UI.block}>
               <label style={UI.label}>Depth shown per slot ({depthShown})</label>
               <input type="range" min={2} max={6} value={depthShown}
                 onChange={e => setDepthShown(Number(e.target.value))} style={{ width: '100%' }} />
+            </div>
+          )}
+
+          {mode === 'depth' && (
+            <div style={UI.block}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                <input type="checkbox" checked={depthSameSize} onChange={e => setDepthSameSize(e.target.checked)} />
+                <span style={{ fontSize: 11.5, color: '#e2e8f4' }}>Depth names same size as starter</span>
+              </label>
             </div>
           )}
 
@@ -399,7 +489,8 @@ export default function SquadDepth({ team, players, onClose }) {
         <button onClick={handleDownload} disabled={downloading}
           style={{ marginTop: 14, padding: '10px 0', borderRadius: 8, border: 'none', cursor: downloading ? 'default' : 'pointer',
                    background: downloading ? '#1e2d45' : '#3b7de8', color: '#fff', fontWeight: 800, fontSize: 12.5 }}>
-          {downloading ? (progress || 'Working…') : 'Download PNG (1920×1080)'}
+          {downloading ? (progress || 'Working…')
+            : `Download PNG (${orientation === 'portrait' && mode !== 'bestxi' ? `${PORT_W}×${PORT_H}` : `${W}×${H}`})`}
         </button>
       </div>
     </div>
