@@ -1569,16 +1569,24 @@ function ProjectionArrow({ timeframe, improvePoints, t }) {
 // improvePoints, showSuggested?, suggestedClubs? }], one per chosen step
 // (2-3), already resolved by the modal (edited timeframe/improve points/
 // suggested clubs merged in, same convention as spotlightClubInfo).
-function ProjectionSection({ box, player, picks, crestMap, t }) {
-  const crestSize = picks.length <= 1 ? 88 : picks.length === 2 ? 76 : 64;
+function ProjectionSection({ box, player, picks, crestMap, showCurrent = true, t }) {
+  // Box count drives crest size — the current-club badge counts as one of
+  // the boxes only when it's actually shown, so turning it off doesn't
+  // shrink the remaining boxes as if a box were still there.
+  const totalBoxes = picks.length + (showCurrent ? 1 : 0);
+  const crestSize = totalBoxes <= 2 ? 88 : totalBoxes === 3 ? 76 : 64;
   return (
     <SectionFrame title="Projection" subtitle="Pathway to 2-3 target clubs or leagues, with what to improve and a timeframe for each step." style={box} t={t}>
       {picks.length ? (
         <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', gap: 6, overflow: 'hidden', padding: '10px 8px' }}>
-          <ProjectionClubBadge crestId={player.teamFotmobId} team={player.team} league={player.league} isCurrent crestSize={crestSize} t={t} />
-          {picks.map(info => (
+          {showCurrent && <ProjectionClubBadge crestId={player.teamFotmobId} team={player.team} league={player.league} isCurrent crestSize={crestSize} t={t} />}
+          {picks.map((info, i) => (
             <React.Fragment key={info.key}>
-              <ProjectionArrow timeframe={info.timeframe} improvePoints={info.improvePoints} t={t} />
+              {/* The first step's arrow carries "what to improve vs. his current
+                  club" — meaningless with no current-club box on screen, so it's
+                  the one arrow skipped when showCurrent is off; every later arrow
+                  (step-to-step) is unaffected. */}
+              {(showCurrent || i > 0) && <ProjectionArrow timeframe={info.timeframe} improvePoints={info.improvePoints} t={t} />}
               {info.kind === 'league'
                 ? <ProjectionLeagueBadge info={info} crestSize={crestSize} crestMap={crestMap} t={t} />
                 : <ProjectionClubBadge crestId={info.crestId} team={info.club.team} league={info.club.league} crestSize={crestSize} t={t} />}
@@ -2338,6 +2346,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
   // (see isPickFilled above).
   const [projectionPicks, setProjectionPicks] = useState(null); // null until auto-filled
   const [projectionEdits, setProjectionEdits] = useState({}); // key -> { timeframe, improvePoints, showSuggested, suggestedClubs }
+  const [projectionShowCurrent, setProjectionShowCurrent] = useState(true); // Item 3: "Start from current club"
   useEffect(() => {
     if (projectionPicks || !clubFitAll.length) return;
     // Never default a step to the player's own league — a step must be an
@@ -2499,7 +2508,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
       case 'clubfit': return clubFitMode === 'spotlight'
         ? { box, clubsInfo: spotlightClubInfo, roleLabel: ROLE_GROUP_LABELS[player.roleKey] || player.roleKey, showMode: clubFitShowMode, t }
         : { box, clubFitAll, stepUpDotLeagues, sameLevelDotLeagues, perCol: clubFitPerCol, columns: clubFitColumns, myPicks: clubFitMyPicks, crestMap, showMode: clubFitShowMode, t };
-      case 'projection': return { box, player, picks: projectionClubInfo, crestMap, t };
+      case 'projection': return { box, player, picks: projectionClubInfo, crestMap, showCurrent: projectionShowCurrent, t };
       default: return { box, t };
     }
   };
@@ -2745,6 +2754,12 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
               <div style={{ fontSize: 10.5, color: cfgFaint, marginBottom: 10, lineHeight: 1.4 }}>
                 Pick 2-3 steps, each a club or a whole league — defaults to the player's top club fits. "What to
                 improve" is auto-suggested from his biggest gaps vs a typical player there (blanket rule); edit freely.
+              </div>
+              <div style={{ marginBottom: 14 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={projectionShowCurrent} onChange={e => setProjectionShowCurrent(e.target.checked)} />
+                  <span style={{ fontSize: FS_LABEL, color: cfgText }}>Start from current club</span>
+                </label>
               </div>
               {(projectionPicks || []).map((pick, i) => {
                 const filled = isPickFilled(pick);
