@@ -1140,7 +1140,7 @@ function ClubFitRow({ team, fitPct, showMode = 'grade', rowH = SIM_ROW_H, colW, 
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: rowH, borderBottom: `1px solid ${t.panelBorder}`, boxSizing: 'border-box' }}>
       <div style={{ width: 26, flexShrink: 0, display: 'flex', justifyContent: 'center' }}><Crest id={team.fotmobId} size={crestSize} /></div>
       <div style={{ flex: 1, minWidth: 0, maxHeight: Math.min(rowH, nameLineH * 2), fontSize: nameFs, lineHeight: `${nameLineH}px`, fontWeight: 600, color: t.text, whiteSpace: 'normal', overflowWrap: 'break-word', overflow: 'hidden' }}>{team.team}</div>
-      <div style={{ width: 26, flexShrink: 0, display: 'flex', justifyContent: 'center' }}><Flag league={team.league} w={flagW} h={Math.round(flagW * 0.64)} /></div>
+      <div style={{ width: 26, flexShrink: 0, display: 'flex', justifyContent: 'center' }}><LeagueBadge league={team.league} size={flagW} /></div>
       {showMode === 'grade' ? (
         <div style={{ width: 54, flexShrink: 0, textAlign: 'right', fontSize: fitFs, fontWeight: 800, color: fitGrade(fitPct) ? GRADE_COLORS[fitGrade(fitPct)] : t.textFaint }}>{fitGrade(fitPct) || '—'}</div>
       ) : (
@@ -1344,7 +1344,7 @@ function SpotlightCard({ club, crestMap, roleLabel, lvlDiff, styleTag, depthList
           {/* Plain wrap, never line-clamp — a club name is never cut with "…". */}
           <div style={{ fontSize: FS_LIST, fontWeight: 700, color: t.text, lineHeight: '17px', maxHeight: 34, whiteSpace: 'normal', overflowWrap: 'break-word', overflow: 'hidden' }}>{club.team}</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, marginTop: 2 }}>
-            <Flag league={club.league} w={17} h={11} />
+            <LeagueBadge league={club.league} size={16} />
             <span style={{ fontSize: FS_LABEL, color: t.textFaint, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{toBareLeague(club.league)}</span>
           </div>
         </div>
@@ -1514,7 +1514,7 @@ function ProjectionClubBadge({ crestId, team, league, isCurrent, crestSize, t })
       <Crest id={crestId} size={crestSize} />
       <div style={{ fontSize: FS_TITLE, fontWeight: 800, color: t.text, marginTop: 14, lineHeight: 1.25, maxWidth: crestSize + 100 }}>{team}</div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 7, minWidth: 0 }}>
-        <Flag league={league} w={18} h={12} />
+        <LeagueBadge league={league} size={18} />
         <span style={{ fontSize: FS_LIST, color: t.textFaint, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{toBareLeague(league)}</span>
       </div>
       {isCurrent && <div style={{ fontSize: FS_LABEL, color: t.textFaint, fontWeight: 700, marginTop: 12, textTransform: 'uppercase', letterSpacing: '.05em' }}>Current club</div>}
