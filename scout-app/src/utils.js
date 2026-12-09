@@ -164,6 +164,53 @@ export function extractDominantColor(url){
   });
 }
 
+// Item 4/6: "club primary + club secondary" header colour presets. Same
+// sampling as extractDominantColor above (reused, not reimplemented), but
+// keeps every qualifying bucket so a second, genuinely different club
+// colour (e.g. a crest's red shield AND gold trim) can be offered too — not
+// just the single biggest one. Resolves {primary, secondary}, either or
+// both null on failure / a crest with only one real colour in it.
+export function extractClubColors(url){
+  return new Promise((resolve)=>{
+    if(!url){ resolve({primary:null, secondary:null}); return; }
+    const img=new Image();
+    img.crossOrigin='anonymous';
+    const fail=()=>resolve({primary:null, secondary:null});
+    img.onerror=fail;
+    img.onload=()=>{
+      try{
+        const S=28;
+        const cv=document.createElement('canvas'); cv.width=S; cv.height=S;
+        const ctx=cv.getContext('2d', {willReadFrequently:true});
+        ctx.drawImage(img,0,0,S,S);
+        const data=ctx.getImageData(0,0,S,S).data;
+        const BIN=32;
+        const buckets=new Map();
+        for(let i=0;i<data.length;i+=4){
+          const r=data[i],g=data[i+1],b=data[i+2],a=data[i+3];
+          if(a<180) continue;
+          const max=Math.max(r,g,b),min=Math.min(r,g,b);
+          const sat=max===0?0:(max-min)/max;
+          if(max<40||max>250||sat<0.25) continue;
+          const key=[Math.round(r/BIN),Math.round(g/BIN),Math.round(b/BIN)].join(',');
+          let bucket=buckets.get(key);
+          if(!bucket){ bucket={count:0,r:0,g:0,b:0}; buckets.set(key,bucket); }
+          bucket.count++; bucket.r+=r; bucket.g+=g; bucket.b+=b;
+        }
+        const ranked=[...buckets.values()].sort((a,b)=>b.count-a.count)
+          .map(bk=>[Math.round(bk.r/bk.count),Math.round(bk.g/bk.count),Math.round(bk.b/bk.count)]);
+        if(!ranked.length){ resolve({primary:null, secondary:null}); return; }
+        const toHex=(rgb)=>'#'+rgb.map(v=>v.toString(16).padStart(2,'0')).join('');
+        const dist=(a,b)=>Math.sqrt((a[0]-b[0])**2+(a[1]-b[1])**2+(a[2]-b[2])**2);
+        const primary=ranked[0];
+        const secondary=ranked.slice(1).find(c=>dist(c,primary)>60) || null;
+        resolve({primary:toHex(primary), secondary: secondary ? toHex(secondary) : null});
+      }catch(e){ resolve({primary:null, secondary:null}); }
+    };
+    img.src=url;
+  });
+}
+
 async function dataUrlToBlob(dataUrl){
   const res = await fetch(dataUrl);
   return await res.blob();

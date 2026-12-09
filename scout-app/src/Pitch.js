@@ -44,8 +44,24 @@ function isGenuineYouth(p) {
   const best = rows.reduce((a, b) => ((b.mins || 0) > (a.mins || 0) ? b : a), rows[0]);
   return YOUTH_LEAGUES.has(best.l);
 }
-export function depthPlayerColor(p, season) {
+// Item 4: a global "All white" switch (ignores every cue, including manual
+// overrides below — it's a presentation toggle for a client-facing sheet,
+// not a data edit) and per-player overrides a user sets by hand: an explicit
+// colour (_colorOverride, wins over everything) or a status pick
+// (_statusOverride, one of STATUS_COLOR's keys) for when the computed cue
+// doesn't match what's actually true and there's no underlying field to fix
+// (no "out on loan" checkbox in this app's player data, etc).
+export const STATUS_COLOR = {
+  normal: '#ffffff', final: '#f59e0b', out: '#ef4444', loan: '#22c55e', youth: '#9ca3af',
+};
+export const STATUS_LABELS = {
+  normal: 'Normal', final: 'Final year', out: 'Out of contract', loan: 'On loan', youth: 'Youth',
+};
+export function depthPlayerColor(p, season, allWhite = false) {
   if (!p) return '#ffffff';
+  if (allWhite) return '#ffffff';
+  if (p._colorOverride) return p._colorOverride;
+  if (p._statusOverride) return STATUS_COLOR[p._statusOverride] || '#ffffff';
   if (isGenuineYouth(p)) return '#9ca3af';              // grey — youth (genuine)
   if (p.onLoan) return '#22c55e';                       // green — on loan (incoming)
   const cy = Number(p.contractYear);
@@ -132,8 +148,28 @@ export function canvaSlotPx(slotX, slotY, slotId) {
 // THEME, which already has hand-matched text colours for its two fixed
 // options. Returns null (not a fallback) when no hex is set, so a caller
 // knows to keep using its own theme's colours untouched.
+// Item 4/6: shared header-colour preset swatches for Squad Depth, Best XI
+// and the Key Targets board — one list so all three pickers stay in sync.
+// Club primary/secondary are appended by each caller once extractClubColors()
+// resolves them (crest-derived, so unknown until that async load finishes).
+// 'none' is a distinct sentinel from the default null (= each sheet's own
+// theme-matched header) — it means "no header at all", not "no colour
+// chosen yet"; callers that can actually remove their header bar (Squad
+// Depth/Best XI) check for it before laying out the canvas, and headerInkFor
+// below treats it as no colour for callers (the Key Targets board) that only
+// ever show a colour band, never a removable bar.
+export const HEADER_COLOR_PRESETS = [
+  ['White', '#ffffff'],
+  ['Black', '#000000'],
+  ['Navy', '#0b1b3a'],
+  ['Red', '#7f1d1d'],
+  ['Green', '#14532d'],
+  ['Purple', '#581c87'],
+  ['Gold', '#92400e'],
+  ['Teal', '#115e59'],
+];
 export function headerInkFor(hex) {
-  if (!hex) return null;
+  if (!hex || hex === 'none') return null;
   const light = isLightColor(hex);
   return {
     bg: `linear-gradient(to right, ${fadeHexToBG(hex, 0.30)} 0%, ${fadeHexToBG(hex, 0.78)} 100%)`,

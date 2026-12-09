@@ -21,15 +21,16 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { MONTSERRAT_EMBED_CSS, teamCrest, leagueFlag, leagueLogo, leagueDisplayName } from './cardAssets';
 import { photoUrl } from './photoName';
-import { useIsMobile, deliverPng, extractDominantColor } from './utils';
+import { useIsMobile, deliverPng, extractClubColors } from './utils';
 import {
   preloadImages, setSharedImageMap, XiSlotEditor, UI, esc, contractLeft,
 } from './TeamReport';
 import {
-  FORMATIONS, buildXI, faceImage, FACE_BG, SILHOUETTE, gradeColor, bestRole, allToks,
-  depthPlayerColor, DEPTH_COLOR_LEGEND, slotRoleScore,
+  FORMATIONS, buildXI, faceImage, FACE_BG, SILHOUETTE, gradeColor, bestRole, allToks, playerKey,
+  depthPlayerColor, DEPTH_COLOR_LEGEND, slotRoleScore, STATUS_COLOR, STATUS_LABELS,
   CANVA_W, CANVA_H, CPX, CPY, CPW, CPH, landscapePitchHtml, canvaSlotPx, canvaBadgeHtml,
   portraitPitchHtml, portraitBadgeHtml, portraitSlotPct, PORTRAIT_EDGE_MAXW, headerInkFor,
+  HEADER_COLOR_PRESETS,
 } from './Pitch';
 import { THEMES } from './NextMoveSheet';
 import { physicalFor, physicalGrade } from './physicalConfig';
@@ -95,7 +96,7 @@ function imageUrlsFor(team, shown) {
 // meaning is spelled out once, in the bottom legend, not per-row).
 function contractPillHtml(p, season, col, fsz) {
   const yr = contractLeft(p, season);
-  const label = p.onLoan ? 'Loan' : yr;
+  const label = (p._statusOverride === 'loan' || p.onLoan) ? 'Loan' : yr;
   if (!label) return '';
   const pillFsz = Math.max(11, Math.round(fsz * 0.47));
   return `<span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:9px;
@@ -106,10 +107,10 @@ function contractPillHtml(p, season, col, fsz) {
 // bigFsz/smallFsz are the starter / depth-row font sizes (equal when
 // sameSize is on); only the sizing scale differs between landscape and
 // portrait, never the row logic itself (colour, * suffix, contract pill).
-function depthRowsHtml(list, season, sameSize, bigFsz, smallFsz, rowGap = 9) {
+function depthRowsHtml(list, season, sameSize, bigFsz, smallFsz, rowGap = 9, allWhite = false) {
   let rows = '';
   list.forEach((p, i) => {
-    const col = depthPlayerColor(p, season);
+    const col = depthPlayerColor(p, season, allWhite);
     const multi = allToks(p.position || '').length >= 4;
     const fw = i === 0 ? '700' : '400';
     const fsz = (i === 0 || sameSize) ? bigFsz : smallFsz;
@@ -123,10 +124,10 @@ function depthRowsHtml(list, season, sameSize, bigFsz, smallFsz, rowGap = 9) {
   if (!rows) rows = `<div style="color:#4b5563;font-size:${smallFsz}px;">&#8212;</div>`;
   return rows;
 }
-function depthNodeHtml(slot, starter, depth, season, depthShown, sameSize) {
+function depthNodeHtml(slot, starter, depth, season, depthShown, sameSize, allWhite) {
   const { x, y, transform, align } = canvaSlotPx(slot.x, slot.y, slot.id);
   const list = [starter, ...(depth || [])].filter(Boolean).slice(0, 1 + depthShown);
-  const rows = depthRowsHtml(list, season, sameSize, 32, 21);
+  const rows = depthRowsHtml(list, season, sameSize, 32, 21, 9, allWhite);
   return `<div style="position:absolute;left:${x}px;top:${y}px;transform:${transform};
               text-align:${align};z-index:10;">${canvaBadgeHtml(slot.label)}<div>${rows}</div></div>`;
 }
@@ -136,11 +137,11 @@ function depthNodeHtml(slot, starter, depth, season, depthShown, sameSize) {
 // (portraitBadgeHtml) and its font-size ratio scaled up for this box's own
 // resolution (badge 15 / name 14 / — in app.py's 700px-wide canvas — scaled
 // ~1.42x to this box's ~984px-wide pitch: badge 21 / starter name 20).
-function portraitDepthNodeHtml(slot, starter, depth, season, depthShown, sameSize) {
+function portraitDepthNodeHtml(slot, starter, depth, season, depthShown, sameSize, allWhite) {
   const { leftPct, topPct } = portraitSlotPct(slot.x, slot.y);
   const isEdge = slot.x < 20 || slot.x > 80;
   const list = [starter, ...(depth || [])].filter(Boolean).slice(0, 1 + depthShown);
-  const rows = depthRowsHtml(list, season, sameSize, 20, 14, 6);
+  const rows = depthRowsHtml(list, season, sameSize, 20, 14, 6, allWhite);
   const maxw = isEdge ? `max-width:${PORTRAIT_EDGE_MAXW}px;` : '';
   return `<div style="position:absolute;left:${leftPct}%;top:${topPct}%;transform:translate(-50%,-50%);
               text-align:center;z-index:10;${maxw}">${portraitBadgeHtml(slot.label)}<div>${rows}</div></div>`;
@@ -275,8 +276,13 @@ export function buildSquadDepthElement(team, opts = {}) {
     xiSlotLists = null, xiOverridePool = null, theme = 'dark', images = {},
     photoOverrides = {}, depthShown = 4, depthSameSize = false, orientation = 'landscape',
     bestXiScoreMode = 'career', bestXiShowAthletic = false, physicalData = null,
-    headerColor = null,
+    headerColor = null, allWhite = false,
   } = opts;
+  // Item 4: "No header" removes the whole identity bar, not just its colour —
+  // the pitch grows to fill the space it leaves (a small top gap instead of
+  // SD_HDR_H+SD_GAP), unlike the Key Targets board's header, which is only
+  // ever a colour band behind a title bar that's always shown.
+  const noHeader = headerColor === 'none';
   setSharedImageMap(images);
   const depthCount = mode === 'bestxi' ? 0 : Math.max(depthShown, 8);
   const xi = buildXI(formation, squad, depthCount, season, null, xiOverridePool, xiSlotLists);
@@ -297,13 +303,14 @@ export function buildSquadDepthElement(team, opts = {}) {
   if (isPortrait) {
     const nodes = mode === 'bestxi'
       ? xi.map(({ slot, starter }) => portraitBestXiNodeHtml(slot, starter, th, photoOverrides, bestXiOpts)).join('')
-      : xi.map(({ slot, starter, depth }) => portraitDepthNodeHtml(slot, starter, depth, season, depthShown, depthSameSize)).join('');
-    const pitchTop = SD_HDR_H + SD_GAP;
+      : xi.map(({ slot, starter, depth }) => portraitDepthNodeHtml(slot, starter, depth, season, depthShown, depthSameSize, allWhite)).join('');
+    const pitchTop = noHeader ? SD_GAP : SD_HDR_H + SD_GAP;
+    const portH = noHeader ? PORT_H - SD_HDR_H : PORT_H;
     container.innerHTML = `
-      <div id="sd-root" style="width:${PORT_W}px;height:${PORT_H}px;position:relative;overflow:hidden;
+      <div id="sd-root" style="width:${PORT_W}px;height:${portH}px;position:relative;overflow:hidden;
                   background:${th.bg};font-family:'Montserrat',sans-serif;color:#fff;">
         <style>${MONTSERRAT_EMBED_CSS}</style>
-        ${squadDepthHeaderHtml(team, mode, formation, th, PORT_W, headerColor)}
+        ${noHeader ? '' : squadDepthHeaderHtml(team, mode, formation, th, PORT_W, headerColor)}
         <div style="position:absolute;left:${PORT_MARGIN_X}px;top:${pitchTop}px;width:${PORT_PITCH_W}px;height:${PORT_PITCH_H}px;">
           ${portraitPitchHtml()}
           ${nodes}
@@ -316,14 +323,18 @@ export function buildSquadDepthElement(team, opts = {}) {
 
   const nodes = mode === 'bestxi'
     ? xi.map(({ slot, starter }) => bestXiNodeHtml(slot, starter, th, photoOverrides, bestXiOpts)).join('')
-    : xi.map(({ slot, starter, depth }) => depthNodeHtml(slot, starter, depth, season, depthShown, depthSameSize)).join('');
+    : xi.map(({ slot, starter, depth }) => depthNodeHtml(slot, starter, depth, season, depthShown, depthSameSize, allWhite)).join('');
 
   // The pitch + nodes are built exactly as canvaSlotPx/landscapePitchHtml
   // always have (same 1920×1080 coordinate space, untouched) and then scaled
-  // as one unit into the band left between the new header and footer bars —
-  // this reuses the exact proven slot math (and its edge-clamping) rather
-  // than re-deriving a second, shorter pitch rect just for this sheet.
-  const pitchTop = SD_HDR_H + SD_GAP, pitchBottom = H - SD_FOOT_H - SD_GAP;
+  // as one unit into the band left between the header and footer bars — this
+  // reuses the exact proven slot math (and its edge-clamping) rather than
+  // re-deriving a second, shorter pitch rect just for this sheet. "No header"
+  // just shrinks pitchTop to a small gap: the canvas itself stays a fixed
+  // 1920x1080 (CANVA_W/H are shared with Key Targets' identical coordinate
+  // space), so the freed space is reclaimed by scaling the pitch up to fill
+  // the larger band, not by resizing the canvas.
+  const pitchTop = noHeader ? SD_GAP : SD_HDR_H + SD_GAP, pitchBottom = H - SD_FOOT_H - SD_GAP;
   const s = (pitchBottom - pitchTop) / CPH;
   const pitchT = pitchTop - CPY * s;
   const marginX = Math.round((W - W * s) / 2);
@@ -332,7 +343,7 @@ export function buildSquadDepthElement(team, opts = {}) {
     <div id="sd-root" style="width:${W}px;height:${H}px;position:relative;overflow:hidden;
                 background:${th.bg};font-family:'Montserrat',sans-serif;color:#fff;">
       <style>${MONTSERRAT_EMBED_CSS}</style>
-      ${squadDepthHeaderHtml(team, mode, formation, th, W, headerColor)}
+      ${noHeader ? '' : squadDepthHeaderHtml(team, mode, formation, th, W, headerColor)}
       <div style="position:absolute;left:${marginX}px;top:${pitchT}px;width:${W}px;height:${H}px;
                   transform:scale(${s});transform-origin:top left;">
         ${landscapePitchHtml()}
@@ -355,23 +366,47 @@ export default function SquadDepth({ team, players, physicalData = null, onClose
   const [orientation, setOrientation] = useState('landscape'); // 'landscape' | 'portrait'
   const [bestXiScoreMode, setBestXiScoreMode] = useState('career'); // 'career' | 'role'
   const [bestXiShowAthletic, setBestXiShowAthletic] = useState(false);
-  const [headerColor, setHeaderColor] = useState(null); // hex, null = theme default
+  const [headerColor, setHeaderColor] = useState(null); // hex | 'none' | null = theme default
   const [clubColorAuto, setClubColorAuto] = useState(null);
+  const [clubColorSecondary, setClubColorSecondary] = useState(null);
   useEffect(() => {
     let live = true;
-    setClubColorAuto(null);
-    extractDominantColor(teamCrest(team.team)).then(hex => { if (live) setClubColorAuto(hex); });
+    setClubColorAuto(null); setClubColorSecondary(null);
+    extractClubColors(teamCrest(team.team)).then(({ primary, secondary }) => {
+      if (live) { setClubColorAuto(primary); setClubColorSecondary(secondary); }
+    });
     return () => { live = false; };
   }, [team.team]);
   const [xiLists, setXiLists] = useState({});
   const [photoOverrides, setPhotoOverrides] = useState({});
   const [freeText, setFreeText] = useState([]); // typed, non-roster "players"
   const [typedName, setTypedName] = useState('');
+  const [typedPosition, setTypedPosition] = useState('CM');
+  const [typedAge, setTypedAge] = useState('');
+  const [typedContractYear, setTypedContractYear] = useState('');
+  const [typedStatus, setTypedStatus] = useState('normal');
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState('');
   const [error, setError] = useState('');
+  // Item 4: "All white" (ignores every colour cue) and per-player overrides
+  // (status / contract year / explicit colour), keyed by playerKey so a
+  // typed player and a real one are edited the same way. Merged onto each
+  // player object before buildXI ever sees them, so every consumer of the
+  // resulting xi/depth rows (colour cue, contract pill, typed-name styling)
+  // just reads the normal fields and needs no override-awareness of its own.
+  const [allWhite, setAllWhite] = useState(false);
+  const [contractOverrides, setContractOverrides] = useState({});
+  const applyOverride = (p) => {
+    const o = contractOverrides[playerKey(p)];
+    return o ? { ...p, ...o } : p;
+  };
 
-  const squad = useMemo(() => squadFor(players, team), [players, team]);
+  const squadRaw = useMemo(() => squadFor(players, team), [players, team]);
+  // Contract overrides merge onto the squad buildXI auto-fills from, not
+  // just the explicit-pick pool — most players on the sheet are auto-filled,
+  // never individually chosen in XiSlotEditor, so an override that only
+  // reached the explicit-pick path would silently do nothing for them.
+  const squad = useMemo(() => squadRaw.map(applyOverride), [squadRaw, contractOverrides]);
   const overridePool = useMemo(() => [...squad, ...freeText], [squad, freeText]);
   // Search pool for "+ add": every player in the database, not just this
   // squad — a scouting target can be slotted into the depth chart before
@@ -382,11 +417,28 @@ export default function SquadDepth({ team, players, physicalData = null, onClose
     mode === 'bestxi' ? 0 : Math.max(depthShown, 8), team.season, null, overridePool, xiLists),
     [formation, squad, mode, depthShown, team.season, overridePool, xiLists]);
 
+  // Every distinct player actually on the pitch right now (starter + bench),
+  // depth mode only — Best XI never shows the contract cue, so there's
+  // nothing there to override. Feeds the "Contract & status" editor below.
+  const onPitch = useMemo(() => {
+    if (mode === 'bestxi') return [];
+    const seen = new Map();
+    xi.forEach(({ starter, depth }) => {
+      [starter, ...(depth || [])].filter(Boolean).forEach(p => { const k = playerKey(p); if (!seen.has(k)) seen.set(k, p); });
+    });
+    return [...seen.values()];
+  }, [xi, mode]);
+
   const addTyped = () => {
     const name = typedName.trim();
     if (!name) return;
-    setFreeText(ft => [...ft, { name, team: team.team, league: team.league, position: 'CM', _typed: true }]);
-    setTypedName('');
+    const age = Number(typedAge) || null;
+    const contractYear = Number(typedContractYear) || null;
+    setFreeText(ft => [...ft, {
+      name, team: team.team, league: team.league, position: typedPosition, age,
+      contractYear, _statusOverride: typedStatus === 'normal' ? null : typedStatus, _typed: true,
+    }]);
+    setTypedName(''); setTypedAge(''); setTypedContractYear(''); setTypedStatus('normal');
   };
 
   const handleDownload = async () => {
@@ -402,11 +454,18 @@ export default function SquadDepth({ team, players, physicalData = null, onClose
         squad, formation, mode, season: team.season, xiSlotLists: xiLists,
         xiOverridePool: overridePool, theme, images, photoOverrides, depthShown,
         depthSameSize, orientation, bestXiScoreMode, bestXiShowAthletic, physicalData, headerColor,
+        allWhite,
       });
       const cardNode = el.querySelector('#sd-root') || el;
       const isPortrait = orientation === 'portrait';
+      // "No header" shrinks the portrait container itself (landscape instead
+      // scales the pitch to fill the freed band, same fixed W/H) — the
+      // capture size has to match that real rendered height, not the
+      // header-included default, or the PNG grows a blank strip at the
+      // bottom where the removed header used to be.
+      const portraitH = (headerColor === 'none') ? PORT_H - SD_HDR_H : PORT_H;
       const opts = {
-        width: isPortrait ? PORT_W : W, height: isPortrait ? PORT_H : H,
+        width: isPortrait ? PORT_W : W, height: isPortrait ? portraitH : H,
         pixelRatio: 1, backgroundColor: THEMES[theme].bg,
         cacheBust: false, fontEmbedCSS: MONTSERRAT_EMBED_CSS,
         imagePlaceholder: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
@@ -477,7 +536,10 @@ export default function SquadDepth({ team, players, physicalData = null, onClose
           <div style={UI.block}>
             <label style={UI.label}>Header colour</label>
             <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-              {[['Navy', null], ['Black', '#000000'], ...(clubColorAuto ? [['Club', clubColorAuto]] : [])].map(([name, hex]) => {
+              {[['Theme default', null], ...HEADER_COLOR_PRESETS,
+                ...(clubColorAuto ? [['Club primary', clubColorAuto]] : []),
+                ...(clubColorSecondary ? [['Club secondary', clubColorSecondary]] : []),
+              ].map(([name, hex]) => {
                 const on = headerColor === hex;
                 return (
                   <button key={name} title={name} onClick={() => setHeaderColor(hex)}
@@ -486,9 +548,13 @@ export default function SquadDepth({ team, players, physicalData = null, onClose
                              background: hex || 'linear-gradient(135deg,rgb(23,26,77),rgb(17,22,42))' }} />
                 );
               })}
-              <input type="color" title="Custom colour" value={headerColor || '#1e3a8a'}
+              <input type="color" title="Custom colour" value={(headerColor && headerColor !== 'none') ? headerColor : '#1e3a8a'}
                 onChange={e => setHeaderColor(e.target.value)}
                 style={{ width: 26, height: 26, borderRadius: 6, border: '1px solid #1e2d45', background: 'none', cursor: 'pointer', padding: 0 }} />
+              <button title="No header" onClick={() => setHeaderColor('none')}
+                style={{ padding: '0 9px', height: 26, borderRadius: 6, cursor: 'pointer', fontSize: 10, fontWeight: 700,
+                         border: headerColor === 'none' ? '2px solid #60a5fa' : '1px solid #1e2d45',
+                         background: 'transparent', color: headerColor === 'none' ? '#93c5fd' : '#8b98ad' }}>None</button>
             </div>
           </div>
 
@@ -557,11 +623,69 @@ export default function SquadDepth({ team, players, physicalData = null, onClose
                 <button onClick={addTyped} style={{ padding: '0 12px', borderRadius: 5, border: '1px solid #1e2d45',
                          background: 'transparent', color: '#93c5fd', fontSize: 11, cursor: 'pointer' }}>Add</button>
               </div>
+              <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                <select value={typedPosition} onChange={e => setTypedPosition(e.target.value)}
+                  style={{ ...UI.select, flex: 1.3, padding: '5px 6px', fontSize: 10.5 }}>
+                  {['GK', 'CB', 'LB', 'RB', 'DM', 'CM', 'AM', 'LW', 'RW', 'ST'].map(pos => <option key={pos} value={pos}>{pos}</option>)}
+                </select>
+                <input value={typedAge} onChange={e => setTypedAge(e.target.value)} placeholder="Age" type="number"
+                  style={{ ...UI.input, flex: 1, padding: '5px 6px', fontSize: 10.5 }} />
+                <input value={typedContractYear} onChange={e => setTypedContractYear(e.target.value)} placeholder="Contract end (e.g. 2027)" type="number"
+                  style={{ ...UI.input, flex: 1.6, padding: '5px 6px', fontSize: 10.5 }} />
+                <select value={typedStatus} onChange={e => setTypedStatus(e.target.value)}
+                  style={{ ...UI.select, flex: 1.3, padding: '5px 6px', fontSize: 10.5 }}>
+                  {Object.keys(STATUS_LABELS).map(s => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
+                </select>
+              </div>
               {freeText.length > 0 && (
                 <div style={UI.note}>
                   {freeText.map(f => f.name).join(', ')} — now searchable below ("+ add" on any slot).
                 </div>
               )}
+            </div>
+          )}
+
+          {mode === 'depth' && (
+            <div style={UI.block}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                <input type="checkbox" checked={allWhite} onChange={e => setAllWhite(e.target.checked)} />
+                <span style={{ fontSize: 11.5, color: '#e2e8f4' }}>All white (ignore contract/youth colours)</span>
+              </label>
+            </div>
+          )}
+
+          {mode === 'depth' && !allWhite && onPitch.length > 0 && (
+            <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+              <label style={UI.label}>Contract & status (per player)</label>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 260, overflowY: 'auto' }}>
+                {onPitch.map(p => {
+                  const k = playerKey(p);
+                  const o = contractOverrides[k] || {};
+                  const curYear = o.contractYear ?? p.contractYear ?? '';
+                  const curStatus = o._statusOverride || p._statusOverride || 'auto';
+                  const setO = (patch) => setContractOverrides(co => ({ ...co, [k]: { ...co[k], ...patch } }));
+                  return (
+                    <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <span style={{ width: 86, flexShrink: 0, fontSize: 10.5, color: '#c8d2e0',
+                                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
+                      <input value={curYear} onChange={e => setO({ contractYear: Number(e.target.value) || null })}
+                        placeholder="Yr" type="number" style={{ ...UI.input, width: 56, padding: '4px 5px', fontSize: 10 }} />
+                      <select value={curStatus} onChange={e => setO({ _statusOverride: e.target.value === 'auto' ? null : e.target.value })}
+                        style={{ ...UI.select, flex: 1, padding: '4px 5px', fontSize: 10 }}>
+                        <option value="auto">Auto</option>
+                        {Object.keys(STATUS_LABELS).map(s => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
+                      </select>
+                      <input type="color" title="Colour override" value={o._colorOverride || STATUS_COLOR[o._statusOverride] || '#ffffff'}
+                        onChange={e => setO({ _colorOverride: e.target.value })}
+                        style={{ width: 20, height: 20, borderRadius: 4, border: '1px solid #1e2d45', background: 'none', cursor: 'pointer', padding: 0 }} />
+                      {(o.contractYear || o._statusOverride || o._colorOverride) && (
+                        <button title="Reset" onClick={() => setContractOverrides(co => { const n = { ...co }; delete n[k]; return n; })}
+                          style={{ background: 'transparent', border: 'none', color: '#64748b', fontSize: 12, cursor: 'pointer', padding: '0 2px' }}>×</button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 
