@@ -26,7 +26,7 @@ import {
   preloadImages, setSharedImageMap, XiSlotEditor, UI, esc, contractLeft,
 } from './TeamReport';
 import {
-  FORMATIONS, buildXI, faceImage, FACE_BG, SILHOUETTE, gradeColor, bestRole, allToks, playerKey,
+  FORMATIONS, buildXI, faceImage, FACE_BG, SILHOUETTE, gradeColor, allToks, playerKey,
   depthPlayerColor, DEPTH_COLOR_LEGEND, slotRoleScore, STATUS_COLOR, STATUS_LABELS,
   CANVA_W, CANVA_H, CPX, CPY, CPW, CPH, landscapePitchHtml, canvaSlotPx, canvaBadgeHtml,
   portraitPitchHtml, portraitBadgeHtml, portraitSlotPct, PORTRAIT_EDGE_MAXW, headerInkFor,
@@ -147,6 +147,22 @@ function portraitDepthNodeHtml(slot, starter, depth, season, depthShown, sameSiz
               text-align:center;z-index:10;${maxw}">${portraitBadgeHtml(slot.label)}<div>${rows}</div></div>`;
 }
 
+// Item 5: the role label the player's own profile would show — unlike the
+// shared bestRole() (TeamReport.js, re-exported via Pitch.js), which strips
+// the trailing position token because its own callers already show the
+// position some other way, this sheet's whole point is a standalone card
+// where that suffix IS the position context, so it has to stay (spec's own
+// example is "Ball Carrier ATT", not "Ball Carrier"). topRoleScores backs
+// the "Top 3 role scores" option below it.
+const POS_SUFFIX_RE = /\s+(GK|CB|FB|RB|LB|DM|CM|AM|RW|LW|ST|CF|WNG|ATT)$/i;
+function topRoleScores(p, n = 3) {
+  const rs = p && p.roleCareerScores;
+  if (!rs || typeof rs !== 'object') return [];
+  return Object.keys(rs).map(k => ({ label: k, score: Number(rs[k]) }))
+    .filter(r => !isNaN(r.score)).sort((a, b) => b.score - a.score).slice(0, n);
+}
+const bestRoleFull = (p) => (topRoleScores(p, 1)[0] || {}).label || '';
+
 // Best XI: keeps photos, same pitch/slot math as depth mode but a fixed,
 // always-centred card (a photo can't grow left/right the way a text row
 // can) clamped inside the canvas so nothing clips at the edges. Shows which
@@ -159,8 +175,12 @@ function portraitDepthNodeHtml(slot, starter, depth, season, depthShown, sameSiz
 // 'career' (default, the same figure as the player's own profile) or 'role'
 // (this slot's role score, the sheet's previous and only score). showAthletic
 // adds a small "⚡" beside the name for outfield players (GK excluded — no
-// athletic-grade field is computed for keepers) graded >=75.
-function bestXiBlockHtml(slot, starter, { th, face, nameSz, roleSz, scoreSz, scoreMode, showAthletic, physicalData, photoOverrides }) {
+// athletic-grade field is computed for keepers) graded >=75. topRoles swaps
+// the single role line for a compact 3-across row of the player's best roles
+// (full label + score each), a denser alternative rather than an addition —
+// the single score below still shows either way, so there's always exactly
+// one "headline" number per card regardless of which role display is on.
+function bestXiBlockHtml(slot, starter, { th, face, nameSz, roleSz, scoreSz, scoreMode, showAthletic, physicalData, photoOverrides, topRoles }) {
   const img = starter ? faceImage(starter, photoOverrides) : '';
   const sc = !starter ? null : scoreMode === 'role' ? slotRoleScore(starter, slot.label) : starter.careerScore;
   const grade = (starter && showAthletic && slot.label !== 'GK') ? athleticGradeFor(starter, physicalData) : null;
@@ -169,27 +189,50 @@ function bestXiBlockHtml(slot, starter, { th, face, nameSz, roleSz, scoreSz, sco
   const faceHtml = starter
     ? `<div style="width:${face}px;height:${face}px;margin:0 auto;border-radius:50%;background-color:${FACE_BG};
                    background-image:url('${img || SILHOUETTE}');background-size:cover;background-position:center top;
-                   background-repeat:no-repeat;border:2px solid rgba(190,203,224,0.30);"></div>`
+                   background-repeat:no-repeat;border:2.5px solid rgba(190,203,224,0.38);"></div>`
     : `<div style="width:${face}px;height:${face}px;margin:0 auto;border-radius:50%;background:rgba(255,255,255,0.05);
                    border:1.5px dashed rgba(255,255,255,0.22);display:flex;align-items:center;justify-content:center;
                    font-size:${Math.round(face * 0.11)}px;font-weight:700;color:#5b6578;">${slot.label}</div>`;
 
-  const nameHtml = `<div style="font-size:${nameSz}px;font-weight:800;color:${th.text};margin-top:${Math.round(face * 0.08)}px;
+  const nameHtml = `<div style="font-size:${nameSz}px;font-weight:800;color:${th.text};margin-top:${Math.round(face * (topRoles ? 0.06 : 0.09))}px;
       text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${starter ? esc(starter.name) + boltHtml : '—'}</div>`;
-  const roleHtml = `<div style="font-size:${roleSz}px;color:${th.textFaint};text-align:center;margin-top:2px;">
-      ${starter ? esc(bestRole(starter) || slot.label) : ''}</div>`;
-  const scoreHtml = (sc == null) ? '' : `<div style="font-size:${scoreSz}px;font-weight:800;color:${gradeColor(sc)};
-      line-height:1;text-align:center;margin-top:${Math.round(face * 0.06)}px;">${Math.round(sc)}</div>`;
 
-  return `${faceHtml}${nameHtml}${roleHtml}${scoreHtml}`;
+  let roleHtml;
+  if (starter && topRoles) {
+    // Three short, stacked rows rather than one packed horizontal line —
+    // role names vary a lot in length, and a single row either truncates
+    // unpredictably or forces a tiny unreadable font to fit every player.
+    // Stripped of the position suffix here (unlike the single-role line
+    // below): with three on show at once the suffix is mostly repetition,
+    // not new information, and dropping it buys back width for the name.
+    const roles = topRoleScores(starter, 3);
+    const rowSz = Math.round(roleSz * 0.62);
+    const rows = (roles.length ? roles : [{ label: slot.label, score: null }]).map(r =>
+      `<div style="display:flex;justify-content:space-between;gap:8px;font-size:${rowSz}px;line-height:1.05;">
+         <span style="color:${th.text};font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(r.label.replace(POS_SUFFIX_RE, ''))}</span>
+         ${r.score == null ? '' : `<span style="color:${th.textFaint};font-weight:700;flex-shrink:0;">${Math.round(r.score)}</span>`}
+       </div>`).join('');
+    roleHtml = `<div style="margin-top:1px;padding:0 6px;">${rows}</div>`;
+  } else {
+    roleHtml = `<div style="font-size:${roleSz}px;font-weight:700;color:${th.text};text-align:center;margin-top:3px;
+        white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${starter ? esc(bestRoleFull(starter) || slot.label) : ''}</div>`;
+  }
+
+  const scoreCaptionHtml = (sc == null) ? '' : `<div style="font-size:${Math.round(scoreSz * 0.34)}px;font-weight:700;letter-spacing:.06em;
+      text-transform:uppercase;color:${th.textFaint};text-align:center;margin-top:${Math.round(face * (topRoles ? 0.05 : 0.10))}px;">${scoreMode === 'role' ? 'Role score' : 'Career score'}</div>`;
+  const scoreHtml = (sc == null) ? '' : `<div style="font-size:${scoreSz}px;font-weight:800;color:${gradeColor(sc)};
+      line-height:1;text-align:center;margin-top:3px;">${Math.round(sc)}</div>`;
+
+  return `${faceHtml}${nameHtml}${roleHtml}${scoreCaptionHtml}${scoreHtml}`;
 }
 function bestXiNodeHtml(slot, starter, th, photoOverrides, opts) {
   const { x, y } = canvaSlotPx(slot.x, slot.y, slot.id);
-  const FACE = 120, CARD_W = 220;
+  const FACE = 124, CARD_W = 248;
   const left = Math.max(4, Math.min(W - CARD_W - 4, x - CARD_W / 2));
-  const top = Math.max(60, Math.min(H - FACE - 150, y - FACE / 2 - 26));
+  const bottomReserve = opts && opts.topRoles ? 215 : 170;
+  const top = Math.max(60, Math.min(H - FACE - bottomReserve, y - FACE / 2 - 26));
   const inner = bestXiBlockHtml(slot, starter, {
-    th, face: FACE, nameSz: 18, roleSz: 11.5, scoreSz: 26, photoOverrides, ...opts,
+    th, face: FACE, nameSz: 19, roleSz: 14, scoreSz: 27, photoOverrides, ...opts,
   });
   return `<div style="position:absolute;left:${left}px;top:${top}px;width:${CARD_W}px;z-index:10;">${inner}</div>`;
 }
@@ -198,9 +241,9 @@ function bestXiNodeHtml(slot, starter, th, photoOverrides, opts) {
 // proportioned to this box's own (smaller) width.
 function portraitBestXiNodeHtml(slot, starter, th, photoOverrides, opts) {
   const { leftPct, topPct } = portraitSlotPct(slot.x, slot.y);
-  const FACE = 72, CARD_W = 150;
+  const FACE = 74, CARD_W = 168;
   const inner = bestXiBlockHtml(slot, starter, {
-    th, face: FACE, nameSz: 13, roleSz: 9, scoreSz: 18, photoOverrides, ...opts,
+    th, face: FACE, nameSz: 13.5, roleSz: 10.5, scoreSz: 19, photoOverrides, ...opts,
   });
   return `<div style="position:absolute;left:${leftPct}%;top:${topPct}%;transform:translate(-50%,-50%);
               width:${CARD_W}px;z-index:10;">${inner}</div>`;
@@ -276,7 +319,7 @@ export function buildSquadDepthElement(team, opts = {}) {
     xiSlotLists = null, xiOverridePool = null, theme = 'dark', images = {},
     photoOverrides = {}, depthShown = 4, depthSameSize = false, orientation = 'landscape',
     bestXiScoreMode = 'career', bestXiShowAthletic = false, physicalData = null,
-    headerColor = null, allWhite = false,
+    headerColor = null, allWhite = false, bestXiTopRoles = false,
   } = opts;
   // Item 4: "No header" removes the whole identity bar, not just its colour —
   // the pitch grows to fill the space it leaves (a small top gap instead of
@@ -288,7 +331,7 @@ export function buildSquadDepthElement(team, opts = {}) {
   const xi = buildXI(formation, squad, depthCount, season, null, xiOverridePool, xiSlotLists);
   const th = THEMES[theme] || THEMES.dark;
   const isPortrait = orientation === 'portrait';
-  const bestXiOpts = { scoreMode: bestXiScoreMode, showAthletic: bestXiShowAthletic, physicalData };
+  const bestXiOpts = { scoreMode: bestXiScoreMode, showAthletic: bestXiShowAthletic, physicalData, topRoles: bestXiTopRoles };
 
   const legendWords = mode === 'bestxi' ? [] : DEPTH_COLOR_LEGEND;
   const caption = mode === 'bestxi'
@@ -366,6 +409,7 @@ export default function SquadDepth({ team, players, physicalData = null, onClose
   const [orientation, setOrientation] = useState('landscape'); // 'landscape' | 'portrait'
   const [bestXiScoreMode, setBestXiScoreMode] = useState('career'); // 'career' | 'role'
   const [bestXiShowAthletic, setBestXiShowAthletic] = useState(false);
+  const [bestXiTopRoles, setBestXiTopRoles] = useState(false);
   const [headerColor, setHeaderColor] = useState(null); // hex | 'none' | null = theme default
   const [clubColorAuto, setClubColorAuto] = useState(null);
   const [clubColorSecondary, setClubColorSecondary] = useState(null);
@@ -454,7 +498,7 @@ export default function SquadDepth({ team, players, physicalData = null, onClose
         squad, formation, mode, season: team.season, xiSlotLists: xiLists,
         xiOverridePool: overridePool, theme, images, photoOverrides, depthShown,
         depthSameSize, orientation, bestXiScoreMode, bestXiShowAthletic, physicalData, headerColor,
-        allWhite,
+        allWhite, bestXiTopRoles,
       });
       const cardNode = el.querySelector('#sd-root') || el;
       const isPortrait = orientation === 'portrait';
@@ -591,6 +635,12 @@ export default function SquadDepth({ team, players, physicalData = null, onClose
                 <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
                   <input type="checkbox" checked={bestXiShowAthletic} onChange={e => setBestXiShowAthletic(e.target.checked)} />
                   <span style={{ fontSize: 11.5, color: '#e2e8f4' }}>⚡ for athletic grade ≥ 75</span>
+                </label>
+              </div>
+              <div style={UI.block}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={bestXiTopRoles} onChange={e => setBestXiTopRoles(e.target.checked)} />
+                  <span style={{ fontSize: 11.5, color: '#e2e8f4' }}>Top 3 role scores (instead of one role label)</span>
                 </label>
               </div>
             </>
