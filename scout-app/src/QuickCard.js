@@ -1437,7 +1437,7 @@ export function buildQuickCardElement(player, players, manual = {}, physicalData
   // STYLE_PANEL_W, even though every current caller happens to pass that.
   const boxAt = (box1W, innerHtml) => `<div style="position:absolute;top:${ROW2_TOP}px;left:${984 + box1W + PANEL_GAP_H}px;width:${920 - box1W - PANEL_GAP_H}px;height:${ROW2_PANEL_H}px;background:${PANEL_BG};border:1px solid ${PANEL_BORDER};border-radius:${PANEL_RADIUS}px;padding:${PANEL_PAD}px;box-sizing:border-box;overflow:hidden;box-shadow:${PANEL_SHADOW};">${innerHtml}</div>`;
   const physicalTileHtml = (w, h) => `
-    <div style="font-size:22px;font-weight:700;color:${ACCENT_PINK};margin-bottom:4px;">Physical${qcPhysSeason ? ` · ${qcPhysSeason}` : ''}</div>
+    <div style="font-size:22px;font-weight:700;color:${ACCENT_PINK};margin-bottom:4px;">Physical</div>
     <!-- Archetype name has no fixed length (up to "Recovery Defender") — never
          truncated: its own full-width line, wraps instead of ellipsis. -->
     <div style="font-size:14px;font-weight:600;color:#9aa3b8;line-height:1.3;margin-bottom:8px;">
