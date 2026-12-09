@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import Papa from 'papaparse';
 import { ScatterView, percentilePool } from './ScatterChart';
-import { TEAM_FOTMOB_MAP, CREST_BASE, teamCrest, leagueLogo } from './cardAssets';
+import { TEAM_FOTMOB_MAP, CREST_BASE, teamCrest, leagueLogo, leagueLabel } from './cardAssets';
 import { matchTeamName, readBadgeFixes, writeBadgeFixes, fixKey, foldName } from './teamNameMatch';
 import { leagueToBand, leagueToRegion, PRESET_LEAGUES, LEAGUE_STRENGTHS, ALL_LEAGUES } from './constants';
 import { radarRowsSvg, radarColor, preloadImages } from './TeamReport';
@@ -330,7 +330,7 @@ function ClubBadgePicker({ players, onPick, autoFocus }) {
             <div key={`${t.team}|${t.league}`} onClick={() => { onPick(t); setQ(''); }}
               style={{ display:'flex', alignItems:'center', gap:6, padding:'5px 8px', fontSize:11, color:'#e2e8f4', cursor:'pointer', borderBottom:'1px solid #13233d' }}>
               <img src={t.url} alt="" style={{ width:16, height:16, objectFit:'contain' }} onError={e => { e.target.style.visibility = 'hidden'; }}/>
-              {t.team}<span style={{ color:'#64748b' }}> — {t.league || '—'}</span>
+              {t.team}<span style={{ color:'#64748b' }}> — {t.league ? leagueLabel(t.league) : '—'}</span>
             </div>
           )) : <div style={{ padding:'6px 9px', fontSize:11, color:'#64748b' }}>No match.</div>}
         </div>
@@ -513,7 +513,7 @@ export async function exportPhysicalCard({
     const contentW = CARD_W - CARD_PAD * 2;
     const useScatter = top5ScatterColumns && top5ScatterColumns.length > 0;
     const benchmarkLegendWide = (!useScatter && benchmarks.length) ? `<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
-      ${benchmarks.map(bm => `<div style="display:flex;align-items:center;gap:7px;font-size:13px;color:#94a3b8"><div style="width:18px;height:3px;background:${bm.color};flex-shrink:0"></div>${esc(bm.league)} avg</div>`).join('')}
+      ${benchmarks.map(bm => `<div style="display:flex;align-items:center;gap:7px;font-size:13px;color:#94a3b8"><div style="width:18px;height:3px;background:${bm.color};flex-shrink:0"></div>${esc(leagueLabel(bm.league))} avg</div>`).join('')}
     </div>` : '';
     const FOOTER_H = (hasPer90Note || (!useScatter && benchmarks.length)) ? 76 : 40;
     const bodyH = CARD_H - CARD_PAD * 2 - FOOTER_H - FOOTER_GAP;
@@ -591,7 +591,7 @@ export async function exportPhysicalCard({
     const radarBoxW = CARD_W - CARD_PAD * 2, radarBoxH = 840;
     const radarSvg = radarRowsSvg(radarBoxW, radarBoxH, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT, benchmarks });
     const benchmarkLegend = benchmarks.length ? `<div style="display:flex;gap:16px;justify-content:center;flex-wrap:wrap;margin-top:10px">
-      ${benchmarks.map(bm => `<div style="display:flex;align-items:center;gap:6px;font-size:14px;color:#94a3b8"><div style="width:20px;height:3px;background:${bm.color}"></div>${esc(bm.league)} avg</div>`).join('')}
+      ${benchmarks.map(bm => `<div style="display:flex;align-items:center;gap:6px;font-size:14px;color:#94a3b8"><div style="width:20px;height:3px;background:${bm.color}"></div>${esc(leagueLabel(bm.league))} avg</div>`).join('')}
     </div>` : '';
     el.setAttribute('style', `width:${CARD_W}px;height:${CARD_H}px;box-sizing:border-box;padding:${CARD_PAD}px;background:#09111e;color:#e2e8f4;font-family:Montserrat,sans-serif;display:flex;flex-direction:column;position:fixed;left:-10000px;top:0`);
     el.innerHTML = `
@@ -1090,7 +1090,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
       const size = 1080;
       const radarSvg = radarRowsSvg(size, size, radarRows, { wrapLabels: true, radius: EXPORT_RADIUS, labelGap: EXPORT_LABEL_GAP, fontSize: EXPORT_FONT, benchmarks: cohortBenchmarks });
       const legendHtml = cohortBenchmarks.length ? `<div style="position:absolute;left:0;bottom:16px;width:100%;display:flex;gap:16px;justify-content:center;flex-wrap:wrap">
-        ${cohortBenchmarks.map(bm => `<div style="display:flex;align-items:center;gap:6px;font-size:16px;color:#94a3b8;font-family:Montserrat,sans-serif"><div style="width:20px;height:3px;background:${bm.color}"></div>${bm.league} avg</div>`).join('')}
+        ${cohortBenchmarks.map(bm => `<div style="display:flex;align-items:center;gap:6px;font-size:16px;color:#94a3b8;font-family:Montserrat,sans-serif"><div style="width:20px;height:3px;background:${bm.color}"></div>${esc(leagueLabel(bm.league))} avg</div>`).join('')}
       </div>` : '';
       const el = document.createElement('div');
       el.setAttribute('style', `width:${size}px;height:${size}px;box-sizing:border-box;background:#09111e;position:fixed;left:-10000px;top:0`);
@@ -1130,7 +1130,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
           </div>
         </div>`;
       const legend = legendH ? `<div style="position:absolute;left:0;bottom:0;width:${W}px;height:${legendH}px;display:flex;gap:18px;align-items:center;justify-content:center;flex-wrap:wrap;font-family:Montserrat,sans-serif;">
-        ${cohortBenchmarks.map(bm => `<div style="display:flex;align-items:center;gap:6px;font-size:15px;color:#94a3b8;"><div style="width:20px;height:3px;background:${bm.color}"></div>${bm.league} avg</div>`).join('')}
+        ${cohortBenchmarks.map(bm => `<div style="display:flex;align-items:center;gap:6px;font-size:15px;color:#94a3b8;"><div style="width:20px;height:3px;background:${bm.color}"></div>${esc(leagueLabel(bm.league))} avg</div>`).join('')}
       </div>` : '';
       const el = document.createElement('div');
       el.setAttribute('style', `width:${W}px;height:${H}px;box-sizing:border-box;background:#09111e;position:fixed;left:-10000px;top:0;`);
@@ -1298,7 +1298,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
       const leagueWord = manualComparePreset === 'top5' ? 'Top 5 Leagues' : manualComparePreset === 'top9' ? 'Top 9 Europe' : manualComparePreset === 'all' ? 'all leagues' : [...manualLeagues].sort().join(', ');
       const svg = radarRowsSvg(size, size - headerH - legendH, manualResult.rows, { wrapLabels: true, radius: 300, labelGap: 16, fontSize: 20, benchmarks: manualBenchmarks });
       const legend = legendH ? `<div style="display:flex;gap:16px;justify-content:center;flex-wrap:wrap;margin-top:6px;">
-        ${manualBenchmarks.map(bm => `<div style="display:flex;align-items:center;gap:6px;font-size:16px;color:#94a3b8;"><div style="width:20px;height:3px;background:${bm.color}"></div>${bm.league} avg</div>`).join('')}
+        ${manualBenchmarks.map(bm => `<div style="display:flex;align-items:center;gap:6px;font-size:16px;color:#94a3b8;"><div style="width:20px;height:3px;background:${bm.color}"></div>${esc(leagueLabel(bm.league))} avg</div>`).join('')}
       </div>` : '';
       const el = document.createElement('div');
       el.setAttribute('style', `width:${size}px;height:${size}px;box-sizing:border-box;background:#09111e;position:fixed;left:-10000px;top:0;font-family:Montserrat,sans-serif;`);
@@ -1390,7 +1390,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
             <div style={{ display:'flex', gap:10, flexWrap:'wrap', justifyContent:'center', marginBottom:8 }}>
               {manualBenchmarks.map(bm => (
                 <div key={bm.league} style={{ display:'flex', alignItems:'center', gap:4, fontSize:9.5, color:'#94a3b8' }}>
-                  <div style={{ width:14, height:2, background:bm.color }}/>{bm.league} avg
+                  <div style={{ width:14, height:2, background:bm.color }}/>{leagueLabel(bm.league)} avg
                 </div>
               ))}
             </div>
@@ -1633,7 +1633,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
                   <div style={{ display:'flex', gap:10, flexWrap:'wrap' }}>
                     {cohortBenchmarks.map(bm => (
                       <div key={bm.league} style={{ display:'flex', alignItems:'center', gap:4, fontSize:9.5, color:'#94a3b8' }}>
-                        <div style={{ width:14, height:2, background:bm.color }}/>{bm.league} avg
+                        <div style={{ width:14, height:2, background:bm.color }}/>{leagueLabel(bm.league)} avg
                       </div>
                     ))}
                   </div>
@@ -1706,7 +1706,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
               <div style={{ display:'flex', gap:10, flexWrap:'wrap', justifyContent:'center', marginTop:2 }}>
                 {cohortBenchmarks.map(bm => (
                   <div key={bm.league} style={{ display:'flex', alignItems:'center', gap:4, fontSize:9.5, color:'#94a3b8' }}>
-                    <div style={{ width:14, height:2, background:bm.color }}/>{bm.league} avg
+                    <div style={{ width:14, height:2, background:bm.color }}/>{leagueLabel(bm.league)} avg
                   </div>
                 ))}
               </div>

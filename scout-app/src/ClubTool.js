@@ -6,6 +6,7 @@ import { scoreBandColor, scoreLabel, formatMV, valueGapPct, ROLE_KEY_LABELS, ROL
          leagueToRegion, leagueToBand,
          POSITION_ATTRIBUTES, playerHasAttribute, ALL_SEASONS, CURRENT_SEASON, METRIC_OPTIONS } from './constants';
 import { Photo, Crest, useIsMobile } from './utils';
+import { leagueLabel } from './cardAssets';
 
 
 // Height filter: data is stored in cm, but displayed as feet'inches (matches player card
@@ -165,7 +166,7 @@ function CandidateCard({player, tmplMetrics, rk, onUseAsTemplate, onOpenCard}){
             {promo&&<span style={{padding:'1px 4px',borderRadius:3,background:'#14532d',color:'#22c55e',fontSize:9,fontWeight:700}}>{promo}</span>}
             {matchSeason&&<span style={{padding:'1px 4px',borderRadius:3,background:'#1a1a0e',color:'#f59e0b',fontSize:9,fontWeight:700}}>Best: {matchSeason}</span>}
           </div>
-          <div style={{fontSize:10,color:'#64748b'}}>{player.team} · {player.league} · Age {player.age}</div>
+          <div style={{fontSize:10,color:'#64748b'}}>{player.team} · {leagueLabel(player.league)} · Age {player.age}</div>
         </div>
         <div style={{textAlign:'right',flexShrink:0}}>
           {ms!=null&&<div style={{fontSize:16,fontWeight:800,color:ms>=70?'#22c55e':ms>=50?'#f59e0b':'#64748b'}}>{Math.round(ms)}%</div>}
@@ -861,7 +862,7 @@ export default function ClubTool({players}){
             <div style={{display:'flex',alignItems:'center',gap:12}}>
               <div style={{flex:1}}>
                 <div style={{fontSize:14,fontWeight:700,color:'#e2e8f4'}}>{tmplInfo.name}</div>
-                <div style={{fontSize:10,color:'#64748b'}}>{tmplInfo.league} · {tmplSeason} · {ROLE_KEY_LABELS[pos]}</div>
+                <div style={{fontSize:10,color:'#64748b'}}>{leagueLabel(tmplInfo.league)} · {tmplSeason} · {ROLE_KEY_LABELS[pos]}</div>
               </div>
               {tmplInfo.score&&<div style={{fontSize:18,fontWeight:800,color:scoreBandColor(tmplInfo.score)}}>{tmplInfo.score.toFixed(1)}</div>}
               <div style={{fontSize:10,color:'#475569'}}>{results.length} candidates</div>

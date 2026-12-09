@@ -1,3 +1,5 @@
+import { leagueLabel } from './cardAssets';
+
 // Single source of truth (JS side) for physical-data scoring: Athletic Grade
 // weights/grade words and running-archetype rules. Mirrored verbatim from
 // Pipeline\physical_config.py (same numbers, same order) — there is no way to
@@ -560,7 +562,7 @@ export function benchmarkLabel({ mode, customLeagues, allOutfield, roleKey, n, o
     if (mode === 'top5') return 'Top 5 Leagues';
     if (mode === 'top9') return 'Top 9 Europe';
     if (mode === 'all') return 'all leagues';
-    if (mode === 'custom') return (customLeagues && customLeagues.size) ? [...customLeagues].sort().join(', ') : 'all leagues';
+    if (mode === 'custom') return (customLeagues && customLeagues.size) ? [...customLeagues].sort().map(leagueLabel).join(', ') : 'all leagues';
     return ownLeague || 'own league';
   };
   if (allOutfield) return `vs all outfield players in ${scopeOf()}${nTxt}`;

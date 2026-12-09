@@ -27,6 +27,7 @@ import TeamReport from './TeamReport';
 import SquadDepth from './SquadDepth';
 import TeamScatter from './TeamScatter';
 import { useIsMobile } from './utils';
+import { leagueLabel } from './cardAssets';
 import { LEAGUE_STRENGTHS, ALL_LEAGUES, DEFAULT_LEAGUES, HIDDEN_LEAGUES, YOUTH_LEAGUES,
          PRESET_LEAGUES, COUNTRY_TO_REGION, GBE_LEAGUE_BANDS, leagueToRegion, leagueToBand, teamScoreColor } from './constants';
 import { PHYSICAL_METRICS } from './physicalConfig';
@@ -992,7 +993,7 @@ export default function TeamIndex({ players = [], physicalData = null }) {
                             <div style={{ flex: 1, minWidth: 0 }}>
                               <div style={{ fontWeight: 700, fontSize: 14, whiteSpace: 'nowrap',
                                             overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.team}</div>
-                              <div style={{ fontSize: 10.5, color: '#64748b' }}>{t.league} · {t.season}</div>
+                              <div style={{ fontSize: 10.5, color: '#64748b' }}>{leagueLabel(t.league)} · {t.season}</div>
                             </div>
                             {improvementActive && (() => {
                               const imp = getImprovement(t);
@@ -1077,7 +1078,7 @@ export default function TeamIndex({ players = [], physicalData = null }) {
                             >DEPTH</button>
                           </span>
                         </td>
-                        <td style={T.td}>{t.league}</td>
+                        <td style={T.td}>{leagueLabel(t.league)}</td>
                         <td style={T.td}>
                           <span style={{ display: 'inline-block', padding: '2px 6px', borderRadius: 8, background: t.style ? styleColor(t.style).bg : '#0e1e38', color: t.style ? styleColor(t.style).color : '#93c5fd', fontSize: 10, fontWeight: 600, whiteSpace: 'nowrap' }}>{t.style || '—'}</span>
                         </td>

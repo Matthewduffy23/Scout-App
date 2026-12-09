@@ -39,7 +39,7 @@ import NextMoveSheetModal from './NextMoveSheet';
 import PlayerPagerModal from './PlayerPager';
 import { PHYSICAL_METRICS, physicalFor, physicalValue, physicalGrade, physicalArchetype, gradeWord, TOP5_LEAGUES, TOP9_EUROPE_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn, seasonBracket, buildLivePool, liveGradeAndArchetype, livePercentileRows, benchmarkLabel, THIN_BENCHMARK_POOL, formatPhysicalRaw } from './physicalConfig';
 import { radarColor } from './TeamReport';
-import { teamCrest, leagueLogo } from './cardAssets';
+import { teamCrest, leagueLogo, leagueLabel } from './cardAssets';
 // Same physical-card layout/labels/export Custom Scatter uses — one
 // implementation, not a second hand-synced copy (see that file's
 // exportPhysicalCard/PHYSICAL_METRIC_LABEL/NO_PER90_NOTE/PctBar).
@@ -268,7 +268,7 @@ function ForecastTab({player}) {
                       {c.matchType==='exact'?'Same League':c.matchType==='tier'?'Same Tier':'Similar'}
                     </span>
                   </div>
-                  <div style={{fontSize:10,color:'#94a3b8'}}>{c.league} · age {c.age} · score {c.score}</div>
+                  <div style={{fontSize:10,color:'#94a3b8'}}>{leagueLabel(c.league)} · age {c.age} · score {c.score}</div>
                 </div>
                 <div style={{textAlign:'right',flexShrink:0}}>
                   <div style={{fontSize:13,fontWeight:700,color:scoreBandColor(c.peak)}}>→ {c.peak}</div>
@@ -1222,14 +1222,14 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
     const isLive=compareLeagues.size>0||allOutfield;
     if(!isLive){
       return {rows:physRadarRows.rows, keys:physRadarRows.keys,
-        label:benchmarkLabel({mode:'own',allOutfield:false,roleKey:player.roleKey,n:null,ownLeague:player.league}), isLive:false};
+        label:benchmarkLabel({mode:'own',allOutfield:false,roleKey:player.roleKey,n:null,ownLeague:leagueLabel(player.league)}), isLive:false};
     }
     const {keys,pcts}=livePercentileRows(physPool,physRecord,physIsMember);
     const rows=keys.map((k,i)=>{
       const norm=k.replace(/_/g,' ').toLowerCase();
       return [PHYSICAL_METRIC_LABEL[norm]||k,pcts[i]];
     });
-    const label=benchmarkLabel({mode:comparePreset,customLeagues:compareLeagues,allOutfield,roleKey:player.roleKey,n:physPool?.n??0,ownLeague:player.league});
+    const label=benchmarkLabel({mode:comparePreset,customLeagues:compareLeagues,allOutfield,roleKey:player.roleKey,n:physPool?.n??0,ownLeague:leagueLabel(player.league)});
     return {rows,keys,label,isLive:true};
   },[physRecord,physRadarRows,compareLeagues,comparePreset,physPool,allOutfield,player.roleKey,player.league,physIsMember]);
   // Live Grade/Archetype recompute: when comparing against another league/
@@ -1341,7 +1341,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
               <div style={{padding:'3px 10px',borderRadius:6,background:scoreBandColor(player.careerScore),color:'#fff',fontSize:14,fontWeight:900}}>{player.careerScore?.toFixed(1) ?? '—'}</div>
               {hasUpside&&<div style={{padding:'3px 10px',borderRadius:6,background:'#14532d',color:'#22c55e',fontSize:12,fontWeight:700}}>↑ {player.potentialScore?.toFixed(1)} pot</div>}
             </div>
-            <div style={{fontSize:11,color:'#64748b',marginBottom:8}}>{selectedRow.team||sd.team||player.team} · {selectedRow.l||sd.league||player.league}</div>
+            <div style={{fontSize:11,color:'#64748b',marginBottom:8}}>{selectedRow.team||sd.team||player.team} · {leagueLabel(selectedRow.l||sd.league||player.league)}</div>
             <div style={{display:'flex',gap:5,flexWrap:'wrap'}}>
               <Tag label={ROLE_KEY_LABELS[player.roleKey]} bg='#0e1e38' color='#93c5fd'/>
               {(()=>{
@@ -1418,7 +1418,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
               <div style={{background:'#0d1624',border:'1px solid #1e2d45',borderRadius:9,padding:'12px',textAlign:'center'}}>
                 <div style={{fontSize:8,fontWeight:700,color:'#475569',letterSpacing:'0.1em',textTransform:'uppercase',marginBottom:5}}>League Strength</div>
                 <div style={{fontSize:24,fontWeight:800,color:'#94a3b8',lineHeight:1}}>{ls.toFixed(0)}</div>
-                <div style={{fontSize:10,color:'#475569',marginTop:3}}>{player.league}</div>
+                <div style={{fontSize:10,color:'#475569',marginTop:3}}>{leagueLabel(player.league)}</div>
               </div>
             </div>
 
@@ -1560,7 +1560,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
             {Object.keys(groups).length>0&&(
               <div>
                 <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:10}}>
-                  <div style={SEC}>Metric Percentiles — {selSKey} · vs <span style={{color:'#60a5fa'}}>{sd.position?.split(',')[0]||player.position?.split(',')[0]||ROLE_KEY_LABELS[player.roleKey]||'same position'}</span> in {selectedRow.l||sd.league||player.league}</div>
+                  <div style={SEC}>Metric Percentiles — {selSKey} · vs <span style={{color:'#60a5fa'}}>{sd.position?.split(',')[0]||player.position?.split(',')[0]||ROLE_KEY_LABELS[player.roleKey]||'same position'}</span> in {leagueLabel(selectedRow.l||sd.league||player.league)}</div>
                   <div style={{display:'flex',gap:4}}>
                     {Object.keys(GRP_LABELS).filter(k=>groups[k]?.length>0).map(k=>(
                       <button key={k} onClick={()=>setGrpTab(k)} style={{padding:'3px 9px',borderRadius:5,border:`1px solid ${grpTab===k?'#3b7de8':'#1e2d45'}`,background:grpTab===k?'#0e2040':'transparent',color:grpTab===k?'#60a5fa':'#64748b',fontSize:10,fontWeight:700,cursor:'pointer'}}>
@@ -1579,7 +1579,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
             {/* Role scores */}
             {sortedRoles.length>0&&(
               <div>
-                <div style={SEC}>Role Scores — {selSKey} · {selectedRow.l||sd.league||''} (unweighted vs league peers)</div>
+                <div style={SEC}>Role Scores — {selSKey} · {leagueLabel(selectedRow.l||sd.league||'')} (unweighted vs league peers)</div>
                 <div style={{display:'flex',flexDirection:'column',gap:5}}>
                   {sortedRoles.map(([role,score])=>(
                     <div key={role} style={{display:'flex',alignItems:'center',gap:8}}>
@@ -1690,7 +1690,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                   <div style={{display:'flex',gap:10,flexWrap:'wrap',marginTop:6}}>
                     {physBenchmarks.map(bm=>(
                       <div key={bm.league} style={{display:'flex',alignItems:'center',gap:4,fontSize:9,color:'#94a3b8'}}>
-                        <div style={{width:14,height:2,background:bm.color}}/>{bm.league} avg
+                        <div style={{width:14,height:2,background:bm.color}}/>{leagueLabel(bm.league)} avg
                       </div>
                     ))}
                   </div>
@@ -1725,7 +1725,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                   <Photo name={p.name} team={p.team} size={30}/>
                   <div style={{flex:1,minWidth:0}}>
                     <div style={{fontSize:12,fontWeight:700,color:'#e2e8f4',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{p.name}</div>
-                    <div style={{fontSize:10,color:'#64748b'}}>{p.team} · {p.league} · Age {p.age}</div>
+                    <div style={{fontSize:10,color:'#64748b'}}>{p.team} · {leagueLabel(p.league)} · Age {p.age}</div>
                   </div>
                   <div style={{textAlign:'right',flexShrink:0}}>
                     <div style={{fontSize:13,fontWeight:800,color:scoreBandColor(p.careerScore)}}>{p.careerScore?.toFixed(1) ?? '—'}</div>
@@ -1856,7 +1856,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                   </div>
                   <div style={{display:'grid',gridTemplateColumns:isMobile?'repeat(2,1fr)':'repeat(7,1fr)',gap:6,marginBottom:10}}>
                     {[
-                      {label:'Band',val:`Band ${band}`,sub:domSh?.l||player.league,color:'#94a3b8'},
+                      {label:'Band',val:`Band ${band}`,sub:leagueLabel(domSh?.l||player.league),color:'#94a3b8'},
                       {label:'Minutes',val:(domSh?.mins||0).toLocaleString(),sub:`${minsPct}% · ${domSh?.s||'—'}`,color:'#94a3b8'},
                       {label:'Dom. (T2)',val:domPts,sub:'of 12',color:'#60a5fa'},
                       {label:'Cont. (T3)',val:contPts,sub:'of 10',color:'#60a5fa'},

@@ -29,6 +29,7 @@ function TcRange({cat,min,max,on,onChange}){
 }
 const tcRangeText=(min,max)=>min<=0&&max>=100?'any':min<=0?`bottom ${max}%`:max>=100?`top ${100-min}%`:`${min}–${max} pct`;
 import { Photo, Crest, photoUrl, useIsMobile, deliverJson } from './utils';
+import { useLeagueNameMode, leagueLabel } from './cardAssets';
 import { scoreBandColor, formatMV, valueGapPct, formatFoot, ROLE_KEY_LABELS, ROLES_BY_KEY, POSITION_ATTRIBUTES, playerHasAttribute, ALL_LEAGUES, DEFAULT_LEAGUES, HIDDEN_LEAGUES, YOUTH_LEAGUES, PRESET_LEAGUES, COUNTRY_TO_REGION, GBE_LEAGUE_BANDS, leagueToRegion, leagueToBand, scoreLabel, scoreToStars, promotionBadge, ALL_SEASONS, CURRENT_SEASON, PREV_SEASON, seasonRoleKeyFor, seasonBucketMatch, seasonDetailFor, seasonRowFor, seasonEntryFor, seasonClubFor, leagueSeasonMatch, seasonLeagueFor, metricFromDetail, METRIC_OPTIONS, LEAGUE_STRENGTHS, CAREER_POSITION_GROUPS, styleRolesFor, styleScoreDisplay } from './constants';
 import { PHYSICAL_METRICS, PHYSICAL_VALUE_MODES, physicalFor, physicalValue, physicalGrade, physicalArchetype, gradeWord,
   buildLivePool, liveGradeAndArchetype, benchmarkLabel, THIN_BENCHMARK_POOL, BENCHMARK_MODES, TOP5_LEAGUES, TOP9_EUROPE_LEAGUES, seasonBracket, pctOfSorted,
@@ -335,6 +336,7 @@ function Th({col,label,sort,onSort,title}){
 
 export default function App(){
   const isMobile=useIsMobile();
+  const [leagueNameMode,setLeagueNameMode]=useLeagueNameMode();
   // Sidebar becomes an off-canvas drawer on mobile: a 260px fixed sidebar on a 390px
   // phone leaves ~130px for the table, which is unusable.
   const [filtersOpen,setFiltersOpen]=useState(false);
@@ -1044,7 +1046,17 @@ export default function App(){
         </div>
         {rawMode&&<div style={{padding:'2px 8px',borderRadius:4,background:'#1e3a5f',color:'#60a5fa',fontSize:10,fontWeight:700,...(isMobile?{flexShrink:0,whiteSpace:'nowrap'}:{})}}>{isMobile?'RAW':'RAW MODE — no league weighting'}</div>}
         {outlierMode&&<div style={{padding:'2px 8px',borderRadius:4,background:'#3b1e5f',color:'#c084fc',fontSize:10,fontWeight:700,...(isMobile?{flexShrink:0,whiteSpace:'nowrap'}:{})}}>{isMobile?'OUTLIER':'OUTLIER SEARCH — z-score within league'}</div>}
-        {!isMobile&&<div style={{marginLeft:'auto',fontSize:9,color:'#94a3b8',background:'#0d1220',border:'1px solid #1e2d45',borderRadius:4,padding:'2px 6px'}}>{all.length.toLocaleString()} players</div>}
+        {!isMobile&&(
+          <div style={{marginLeft:'auto',display:'flex',alignItems:'center',gap:6}} title="Applies everywhere in the app, and on every export">
+            <span style={{fontSize:9,color:'#64748b'}}>League names</span>
+            <div style={{display:'flex',gap:2,background:'#0d1220',border:'1px solid #1e2d45',borderRadius:5,padding:2}}>
+              <button onClick={()=>setLeagueNameMode(null)} title="Each sheet's own default (mostly Code, a few exports are always the full name)" style={{padding:'2px 7px',borderRadius:3,border:'none',background:!leagueNameMode?'#1e3a5f':'transparent',color:!leagueNameMode?'#60a5fa':'#94a3b8',fontSize:9,fontWeight:600,cursor:'pointer'}}>Default</button>
+              <button onClick={()=>setLeagueNameMode('code')} title="England 2" style={{padding:'2px 7px',borderRadius:3,border:'none',background:leagueNameMode==='code'?'#1e3a5f':'transparent',color:leagueNameMode==='code'?'#60a5fa':'#94a3b8',fontSize:9,fontWeight:600,cursor:'pointer'}}>Code</button>
+              <button onClick={()=>setLeagueNameMode('full')} title="Championship" style={{padding:'2px 7px',borderRadius:3,border:'none',background:leagueNameMode==='full'?'#1e3a5f':'transparent',color:leagueNameMode==='full'?'#60a5fa':'#94a3b8',fontSize:9,fontWeight:600,cursor:'pointer'}}>Full name</button>
+            </div>
+          </div>
+        )}
+        {!isMobile&&<div style={{fontSize:9,color:'#94a3b8',background:'#0d1220',border:'1px solid #1e2d45',borderRadius:4,padding:'2px 6px'}}>{all.length.toLocaleString()} players</div>}
       </div>
 
       {activeTab==='team'?<TeamIndex players={all} physicalData={physicalData}/>:activeTab==='club'?<ClubTool players={all}/>:activeTab==='custom'?<CustomScatter players={all} physicalData={physicalData}/>:(<div style={T.layout}>
@@ -1773,7 +1785,7 @@ export default function App(){
                           <div style={{display:'flex',alignItems:'center',gap:5,marginTop:3}}>
                             {(()=>{const c=seasonClubFor(p,seasonFilter,leagues);return(<>
                             <Crest id={c.current?p.teamFotmobId:null} name={c.team} size={14}/>
-                            <span style={{fontSize:10.5,color:'#64748b',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{c.team} · {c.league}</span></>);})()}
+                            <span style={{fontSize:10.5,color:'#64748b',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{c.team} · {leagueLabel(c.league)}</span></>);})()}
                           </div>
                         </div>
                         <div style={T.cardStat}>
@@ -1848,7 +1860,7 @@ export default function App(){
                           </td>
                           {(()=>{const c=seasonClubFor(p,seasonFilter,leagues);return(<>
                           <td style={T.td}><div style={{display:'flex',alignItems:'center',gap:5}}><Crest id={c.current?p.teamFotmobId:null} name={c.team} size={16}/><span style={{...T.tdm,fontSize:11}}>{c.team}</span></div></td>
-                          <td style={{...T.td,...T.tdm,fontSize:11}}>{c.league}</td></>);})()}
+                          <td style={{...T.td,...T.tdm,fontSize:11}}>{leagueLabel(c.league)}</td></>);})()}
                           {physicalOn&&pinnedPhysCol&&!hiddenCols.has(pinnedPhysCol)&&(()=>{
                             if(pinnedPhysCol==='athleticGrade'){
                               const bench=resolvePhysBenchmark(physicalRecordFor(p),p);

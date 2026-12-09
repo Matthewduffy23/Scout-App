@@ -30,7 +30,7 @@ import {
 import { useIsMobile, deliverPng } from './utils';
 import {
   MONTSERRAT_EMBED_CSS, CREST_BASE, countryToIso2, leagueLogo, leagueFlag,
-  photoUrl, LEAGUE_DISPLAY_NAMES, TEAM_FOTMOB_MAP,
+  photoUrl, LEAGUE_DISPLAY_NAMES, TEAM_FOTMOB_MAP, leagueLabel, leagueDisplayName,
 } from './cardAssets';
 import { quickCardSeason, POSITION_LABELS } from './QuickCard';
 import { computeClubFit, clubFitBreakdown } from './clubFit';
@@ -648,7 +648,7 @@ function NextMoveChart({ width: W, height: H, rows, cutoffs, pivotLeague, highli
         return (
           <g key={r.league + 'lab'}>
             <line x1={dx + 6} y1={dy} x2={dx + 16} y2={it.labelY} stroke={t.textFaint} strokeWidth={1} />
-            <text x={dx + 18} y={it.labelY + 4} fontSize={FS_LABEL} fontWeight={600} fill={t.text} fontFamily="Montserrat">{r.league}</text>
+            <text x={dx + 18} y={it.labelY + 4} fontSize={FS_LABEL} fontWeight={600} fill={t.text} fontFamily="Montserrat">{leagueLabel(r.league)}</text>
           </g>
         );
       })}
@@ -685,7 +685,7 @@ function NextMoveList({ title, rows, n, t }) {
       {shown.length ? shown.map(r => (
         <div key={r.league} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 2px', borderBottom: `1px solid ${t.panelBorder}` }}>
           <div style={{ width: NM_COLS.badge, display: 'flex', alignItems: 'center' }}><LeagueBadge league={r.league} size={22} /></div>
-          <div style={{ flex: 1, minWidth: 0, fontSize: FS_LIST, fontWeight: 600, color: t.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.league}</div>
+          <div style={{ flex: 1, minWidth: 0, fontSize: FS_LIST, fontWeight: 600, color: t.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{leagueLabel(r.league)}</div>
           <div style={{ width: NM_COLS.country, display: 'flex', alignItems: 'center', gap: 6 }}>
             <Flag league={r.league} w={18} h={12} />
             <span style={{ fontSize: FS_LABEL, color: t.textFaint, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{countryOf(r.league)}</span>
@@ -700,17 +700,18 @@ function NextMoveList({ title, rows, n, t }) {
 const NM_LIST_CHROME = 50, NM_ROW_H = 40;
 function NextMoveSection({ box, data, pivotDot, rows, stepUp, sameLevel, t }) {
   const pivotBare = toBareLeague(pivotDot);
+  const pivotLabel = leagueLabel(pivotDot);
   const cutoffs = data?.meta?.levelBandCutoffs;
   const highlightSet = useMemo(() => new Set([...stepUp, ...sameLevel].map(r => r.league)), [stepUp, sameLevel]);
   if (!data) return <SectionFrame title="Next Move" subtitle="Loading league styles…" style={box} t={t} />;
   if (!hasStyleData(data, pivotBare)) {
     return (
-      <SectionFrame title="Next Move" subtitle={`Not enough match data yet to place ${pivotBare} by style/level.`} style={box} t={t}>
+      <SectionFrame title="Next Move" subtitle={`Not enough match data yet to place ${pivotLabel} by style/level.`} style={box} t={t}>
         <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 40 }}>
           <div style={{ textAlign: 'center', maxWidth: 560 }}>
-            <div style={{ fontSize: FS_LIST, fontWeight: 700, color: t.text, marginBottom: 8 }}>{pivotBare} hasn't cleared the coverage threshold yet</div>
+            <div style={{ fontSize: FS_LIST, fontWeight: 700, color: t.text, marginBottom: 8 }}>{pivotLabel} hasn't cleared the coverage threshold yet</div>
             <div style={{ fontSize: FS_LABEL, color: t.textFaint, lineHeight: 1.5 }}>
-              Style/level comparisons need a minimum amount of tracked match data per league. {pivotBare} isn't there yet, so a step-up/same-level list can't be calculated reliably. It will appear automatically once enough matches are tracked.
+              Style/level comparisons need a minimum amount of tracked match data per league. {pivotLabel} isn't there yet, so a step-up/same-level list can't be calculated reliably. It will appear automatically once enough matches are tracked.
             </div>
           </div>
         </div>
@@ -739,9 +740,9 @@ function NextMoveSection({ box, data, pivotDot, rows, stepUp, sameLevel, t }) {
     rowCap = fitRows(innerH - chartH - gap, NM_LIST_CHROME, NM_ROW_H, wantRows);
   }
   return (
-    <SectionFrame title="Next Move" subtitle={`Where ${pivotBare} sits vs. every other league, by style and level.`} style={box} t={t}>
+    <SectionFrame title="Next Move" subtitle={`Where ${pivotLabel} sits vs. every other league, by style and level.`} style={box} t={t}>
       <div style={{ position: 'absolute', ...chartBox }}>
-        <NextMoveChart width={chartBox.width} height={chartBox.height} rows={rows} cutoffs={cutoffs} pivotLeague={pivotBare} highlightSet={highlightSet} t={t} />
+        <NextMoveChart width={chartBox.width} height={chartBox.height} rows={rows} cutoffs={cutoffs} pivotLeague={pivotLabel} highlightSet={highlightSet} t={t} />
       </div>
       <div style={{ position: 'absolute', ...listsBox, display: 'flex', flexDirection: listsDir, gap: 14 }}>
         <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}><NextMoveList title="Step up, closest in style" rows={stepUp} n={rowCap} t={t} /></div>
@@ -924,7 +925,7 @@ function SimilarPlayerRow({ p, rowH = SIM_ROW_H, t }) {
       <Crest id={p.teamFotmobId} size={crestSize} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: nameFs, fontWeight: 600, color: t.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</div>
-        <div style={{ fontSize: metaFs, color: t.textFaint, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.team} · {toBareLeague(p.league)} · {p.age}y</div>
+        <div style={{ fontSize: metaFs, color: t.textFaint, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.team} · {leagueLabel(p.league)} · {p.age}y</div>
       </div>
       <div style={{ width: 44, textAlign: 'right', fontSize: numFs, fontWeight: 700, color: scoreBandColor(p.careerScore) }}>{p.careerScore != null ? Math.round(p.careerScore) : '—'}</div>
       <div style={{ width: 8, flexShrink: 0 }} />
@@ -934,7 +935,7 @@ function SimilarPlayerRow({ p, rowH = SIM_ROW_H, t }) {
 }
 const SIM_SHOW_OPTIONS = [3, 5, 8, 10];
 const SIM_COLUMN_DEFS = [
-  { key: 'own', label: (player) => `In ${toBareLeague(player.league)}` },
+  { key: 'own', label: (player) => `In ${leagueLabel(player.league)}` },
   { key: 'stepup', label: () => 'One step up' },
   { key: 'samelevel', label: () => 'Same level' },
   { key: 'uk', label: () => 'UK' },
@@ -1031,7 +1032,7 @@ function SimPlayerListEditor({ label, playerIds, players, roleKey, onAdd, onRemo
           {choices.map(p => (
             <div key={p.id} onClick={() => { onAdd(p.id); setQuery(''); }}
               style={{ padding: '6px 9px', fontSize: FS_LABEL, color: '#e2e8f4', cursor: 'pointer', borderBottom: '1px solid #13233d' }}>
-              {p.name}<span style={{ color: '#64748b' }}> — {p.team}, {toBareLeague(p.league)}</span>
+              {p.name}<span style={{ color: '#64748b' }}> — {p.team}, {leagueLabel(p.league)}</span>
             </div>
           ))}
         </div>
@@ -1345,7 +1346,7 @@ function SpotlightCard({ club, crestMap, roleLabel, lvlDiff, styleTag, depthList
           <div style={{ fontSize: FS_LIST, fontWeight: 700, color: t.text, lineHeight: '17px', maxHeight: 34, whiteSpace: 'normal', overflowWrap: 'break-word', overflow: 'hidden' }}>{club.team}</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, marginTop: 2 }}>
             <LeagueBadge league={club.league} size={16} />
-            <span style={{ fontSize: FS_LABEL, color: t.textFaint, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{toBareLeague(club.league)}</span>
+            <span style={{ fontSize: FS_LABEL, color: t.textFaint, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{leagueLabel(club.league)}</span>
           </div>
         </div>
         {showMode === 'grade' ? (
@@ -1515,7 +1516,7 @@ function ProjectionClubBadge({ crestId, team, league, isCurrent, crestSize, t })
       <div style={{ fontSize: FS_TITLE, fontWeight: 800, color: t.text, marginTop: 14, lineHeight: 1.25, maxWidth: crestSize + 100 }}>{team}</div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 7, minWidth: 0 }}>
         <LeagueBadge league={league} size={18} />
-        <span style={{ fontSize: FS_LIST, color: t.textFaint, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{toBareLeague(league)}</span>
+        <span style={{ fontSize: FS_LIST, color: t.textFaint, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{leagueLabel(league)}</span>
       </div>
       {isCurrent && <div style={{ fontSize: FS_LABEL, color: t.textFaint, fontWeight: 700, marginTop: 12, textTransform: 'uppercase', letterSpacing: '.05em' }}>Current club</div>}
     </div>
@@ -1528,7 +1529,7 @@ function ProjectionLeagueBadge({ info, crestSize, crestMap, t }) {
   return (
     <div style={{ width: crestSize + 130, flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
       <LeagueBadge league={info.league} size={crestSize} />
-      <div style={{ fontSize: FS_TITLE, fontWeight: 800, color: t.text, marginTop: 14, lineHeight: 1.25 }}>{toBareLeague(info.league)}</div>
+      <div style={{ fontSize: FS_TITLE, fontWeight: 800, color: t.text, marginTop: 14, lineHeight: 1.25 }}>{leagueLabel(info.league)}</div>
       <div style={{ fontSize: FS_LIST, color: t.textFaint, marginTop: 6 }}>{countryOf(info.league)}</div>
       {info.showSuggested && info.suggestedClubs.length > 0 && (
         <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 9, width: '100%' }}>
@@ -1612,7 +1613,7 @@ function SheetHeaderFull({ player, hideScore, t }) {
   const crestId = teamFull === player.team ? player.teamFotmobId : (TEAM_FOTMOB_MAP[teamFull] || TEAM_FOTMOB_MAP[normTeam(teamFull)] || '');
   const rawPosToken = (player.position || '').split(',')[0].trim();
   const posLabel = POSITION_LABELS[rawPosToken] || rawPosToken;
-  const leagueDisplay = LEAGUE_DISPLAY_NAMES[sdLeague] || sdLeague;
+  const leagueDisplay = leagueDisplayName(sdLeague);
   const natFlagIso = countryToIso2(player.birthCountry);
   const foot = formatFoot(player.foot);
   const heightStr = player.height ? cmToFeet(player.height) : '';
@@ -1781,7 +1782,7 @@ export function ClubPickerInput({ players, value, onChange, placeholder = 'Searc
     return (
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <div style={{ ...qcInputStyle, flex: 1, display: 'flex', alignItems: 'center', overflow: 'hidden' }}>
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value.team}<span style={{ color: '#64748b' }}> — {toBareLeague(value.league)}</span></span>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value.team}<span style={{ color: '#64748b' }}> — {leagueLabel(value.league)}</span></span>
         </div>
         <button type="button" onClick={() => onChange(null)} style={{ padding: '6px 9px', background: 'none', border: '1px solid #1e2d45', borderRadius: 6, color: '#f87171', fontSize: FS_AXIS, cursor: 'pointer', flexShrink: 0 }}>✕</button>
       </div>
@@ -1795,7 +1796,7 @@ export function ClubPickerInput({ players, value, onChange, placeholder = 'Searc
           {choices.length ? choices.map(c => (
             <div key={`${c.team}|${c.league}`} onClick={() => { onChange(c); setQ(''); }}
               style={{ padding: '6px 9px', fontSize: FS_LABEL, color: '#e2e8f4', cursor: 'pointer', borderBottom: '1px solid #13233d' }}>
-              {c.team}<span style={{ color: '#64748b' }}> — {toBareLeague(c.league)}</span>
+              {c.team}<span style={{ color: '#64748b' }}> — {leagueLabel(c.league)}</span>
             </div>
           )) : <div style={{ padding: '6px 9px', fontSize: FS_AXIS, color: '#64748b' }}>No match.</div>}
         </div>
@@ -1828,7 +1829,7 @@ export function LeaguePickerInput({ players, value, onChange, placeholder = 'Sea
     return (
       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
         <div style={{ ...qcInputStyle, flex: 1, display: 'flex', alignItems: 'center', overflow: 'hidden' }}>
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{toBareLeague(value)}</span>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{leagueLabel(value)}</span>
         </div>
         <button type="button" onClick={() => onChange(null)} style={{ padding: '6px 9px', background: 'none', border: '1px solid #1e2d45', borderRadius: 6, color: '#f87171', fontSize: FS_AXIS, cursor: 'pointer', flexShrink: 0 }}>✕</button>
       </div>
@@ -1842,7 +1843,7 @@ export function LeaguePickerInput({ players, value, onChange, placeholder = 'Sea
           {choices.length ? choices.map(lg => (
             <div key={lg} onClick={() => { onChange(lg); setQ(''); }}
               style={{ padding: '6px 9px', fontSize: FS_LABEL, color: '#e2e8f4', cursor: 'pointer', borderBottom: '1px solid #13233d' }}>
-              {toBareLeague(lg)}
+              {leagueLabel(lg)}
             </div>
           )) : <div style={{ padding: '6px 9px', fontSize: FS_AXIS, color: '#64748b' }}>No match.</div>}
         </div>
@@ -1907,7 +1908,7 @@ function LeagueListEditor({ label, leagues, poolRows, count, setCount, onAdd, on
         <div style={{ border: `1px solid ${cfgBorder}`, borderRadius: 6, marginTop: 4, maxHeight: 150, overflowY: 'auto', background: '#0e1e38' }}>
           {candidates.map(r => (
             <div key={r.league} onClick={() => { onAdd(r.league); setQuery(''); }}
-              style={{ padding: '6px 9px', fontSize: FS_LABEL, color: '#e2e8f4', cursor: 'pointer', borderBottom: '1px solid #13233d' }}>{r.league}</div>
+              style={{ padding: '6px 9px', fontSize: FS_LABEL, color: '#e2e8f4', cursor: 'pointer', borderBottom: '1px solid #13233d' }}>{leagueLabel(r.league)}</div>
           ))}
         </div>
       )}
@@ -2022,7 +2023,7 @@ function SpotlightClubEditor({
               {depthCandidates.map(p => (
                 <div key={p.id} onClick={() => { onToggleDepth(p.id); setDepthQuery(''); }}
                   style={{ padding: '6px 9px', fontSize: FS_LABEL, color: '#e2e8f4', cursor: 'pointer', borderBottom: '1px solid #13233d' }}>
-                  {p.name}<span style={{ color: '#64748b' }}> · {ROLE_GROUP_LABELS[p.roleKey] || p.roleKey} · {p.team} · {toBareLeague(p.league)}</span>
+                  {p.name}<span style={{ color: '#64748b' }}> · {ROLE_GROUP_LABELS[p.roleKey] || p.roleKey} · {p.team} · {leagueLabel(p.league)}</span>
                 </div>
               ))}
             </div>
@@ -2086,6 +2087,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
   const data = useLeagueStyles();
   const teamsFinal = useTeamsFinal();
   const pivotBare = toBareLeague(player.league);
+  const pivotLabel = leagueLabel(player.league);
   const cutoffs = data?.meta?.levelBandCutoffs;
 
   // Every textWidth()-based layout measurement in this file (Similar
@@ -2645,13 +2647,13 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
           {selected.includes('similar') && (
             <div style={{ marginBottom: 16, border: `1px solid ${cfgBorder}`, borderRadius: 8, padding: 10 }}>
               <div style={sectionLabel}>Similar Players</div>
-              <ColumnAndCountPicker defs={SIM_COLUMN_DEFS.map(d => ({ key: d.key, label: d.key === 'own' ? `In ${pivotBare}` : d.label() }))}
+              <ColumnAndCountPicker defs={SIM_COLUMN_DEFS.map(d => ({ key: d.key, label: d.key === 'own' ? `In ${pivotLabel}` : d.label() }))}
                 columns={simColumns} setColumns={setSimColumns} perCol={simPerCol} setPerCol={setSimPerCol}
                 countOptions={SIM_SHOW_OPTIONS} cfgText={cfgText} cfgFaint={cfgFaint} cfgBorder={cfgBorder} />
               {simColumns.map(key => {
                 const def = SIM_COLUMN_DEFS.find(d => d.key === key);
                 return (
-                  <SimPlayerListEditor key={key} label={key === 'own' ? `In ${pivotBare}` : def.label()}
+                  <SimPlayerListEditor key={key} label={key === 'own' ? `In ${pivotLabel}` : def.label()}
                     playerIds={simManual[key] || []} players={players} roleKey={player.roleKey}
                     onAdd={id => simManualAdd(key, id)} onRemove={id => simManualRemove(key, id)} onMove={(id, dir) => simManualMove(key, id, dir)}
                     cfgText={cfgText} cfgFaint={cfgFaint} cfgBorder={cfgBorder} />
@@ -2686,7 +2688,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null }) {
                       <div style={{ fontSize: 10.5, fontWeight: 700, color: cfgFaint, marginBottom: 5, textTransform: 'uppercase', letterSpacing: '.04em' }}>My picks ({clubFitMyPicks.length})</div>
                       {clubFitMyPicks.map((p, i) => (
                         <div key={`${p.team}|${p.league}`} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 5 }}>
-                          <span style={{ flex: 1, fontSize: FS_LABEL, color: cfgText, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.team} <span style={{ color: cfgFaint }}>— {toBareLeague(p.league)}</span></span>
+                          <span style={{ flex: 1, fontSize: FS_LABEL, color: cfgText, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.team} <span style={{ color: cfgFaint }}>— {leagueLabel(p.league)}</span></span>
                           <button type="button" onClick={() => setClubFitMyPicks(ps => ps.filter((_, j) => j !== i))} style={{ padding: '4px 8px', background: 'none', border: `1px solid ${cfgBorder}`, borderRadius: 5, color: '#f87171', fontSize: 10.5, cursor: 'pointer' }}>✕</button>
                         </div>
                       ))}

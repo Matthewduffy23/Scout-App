@@ -2,6 +2,7 @@
 import React, { useState, useMemo } from 'react';
 import { scoreLabel, formatFoot, formatMV, GBE_LEAGUE_BANDS, METRIC_DISPLAY, seasonXgXa, defaultSeasonLeague, seasonDetailExact, CURRENT_SEASON, seasonBucketMatch, hasMetrics, leagueShortCode, seasonTeamContext, SCORE_TIERS } from './constants';
 import { useIsMobile, deliverPng } from './utils';
+import { leagueDisplayName as sharedLeagueDisplayName } from './cardAssets';
 
 // Player photo naming lives in photoName.js — a character-for-character port of
 // download_photos.py's safe_filename(), the function that actually names the files
@@ -435,29 +436,6 @@ export const POSITION_LABELS = {
   'RAMF':'Right Winger (RW)', 'RWF':'Right Winger (RW)', 'RW':'Right Winger (RW)',
   'LAMF':'Left Winger (LW)', 'LWF':'Left Winger (LW)', 'LW':'Left Winger (LW)',
   'CF':'Striker (CF)',
-};
-const LEAGUE_DISPLAY_NAMES = {
-  'England 1.':'Premier League','England 2.':'Championship','England 3.':'League One',
-  'England 4.':'League Two','England 5.':'National League',
-  'Spain 1.':'La Liga','Spain 2.':'Segunda División',
-  'Germany 1.':'Bundesliga','Germany 2.':'2. Bundesliga','Germany 3.':'3. Liga',
-  'Italy 1.':'Serie A','Italy 2.':'Serie B',
-  'France 1.':'Ligue 1','France 2.':'Ligue 2',
-  'Portugal 1.':'Primeira Liga','Portugal 2.':'Segunda Liga',
-  'Netherlands 1.':'Eredivisie','Belgium 1.':'Pro League',
-  'Scotland 1.':'Scottish Premiership','Scotland 2.':'Championship',
-  'Turkey 1.':'Süper Lig','Greece 1.':'Super League Greece',
-  'Brazil 1.':'Brasileirao Serie A','Argentina 1.':'Liga Profesional',
-  'USA 1.':'MLS','Mexico 1.':'Liga MX',
-  'Japan 1.':'J1 League','Korea 1.':'K League 1',
-  'Saudi 1.':'Saudi Pro League','Russia 1.':'Premier League',
-  'Ukraine 1.':'Premier League','Poland 1.':'Ekstraklasa',
-  'Austria 1.':'Austrian Bundesliga','Switzerland 1.':'Super League',
-  'Denmark 1.':'Superliga','Sweden 1.':'Allsvenskan',
-  'Norway 1.':'Eliteserien','Croatia 1.':'HNL',
-  'Czech 1.':'Chance Liga','Serbia 1.':'SuperLiga',
-  'Romania 1.':'SuperLiga','Egypt 1.':'Egyptian Premier League',
-  'Morocco 1.':'Botola Pro','Australia 1.':'A-League Men',
 };
 const TEAM_PLACEHOLDER = {
   possession: 54, verticality: 47, pressing: 61, attack: 58, passing: 66,
@@ -1384,7 +1362,7 @@ export function buildQuickCardElement(player, players, manual = {}, physicalData
 
   const isGK = rawPosToken === 'GK' || (player.roleKey || '').startsWith('GK');
 
-  const leagueDisplayName = LEAGUE_DISPLAY_NAMES[hdrLeague] || hdrLeague;
+  const leagueDisplayName = sharedLeagueDisplayName(hdrLeague);
 
   const container = document.createElement('div');
   container.style.position = 'fixed';
