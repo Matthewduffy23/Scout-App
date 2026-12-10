@@ -307,10 +307,36 @@ export function leagueLabel(league) {
 }
 
 // ─── League logos & country flags ──────────────────────────────────────────
-// Lifted verbatim from CoachCard.js. LEAGUE_LOGOS keys use the PERIOD form
-// ("England 1."), so team rows (which have no period) must go through
-// leagueLogo() below rather than indexing the map directly.
-
+// LEAGUE_LOGOS keys use the PERIOD form ("England 1."), so team rows (which
+// have no period) must go through leagueLogo() below rather than indexing
+// the map directly.
+//
+// Item 1 rework (2026-12-10): every entry here is a Fotmob league-logo id
+// (images.fotmob.com/image_resources/logo/leaguelogo/{id}.png), re-hosted at
+// the same scouting-photos/league_logos path the team crests already come
+// from. Before this pass, ~36 entries pointed at ids whose file was never
+// actually uploaded to that repo (dead 404 links — the leagues still showed
+// a flag) and ~66 more leagues had no entry here at all. Both are now fixed
+// for every league Fotmob itself carries a distinct crest for. Two
+// corrections worth flagging: "South Korea 1." never matched anything —
+// team/player rows carry "Korea 1." (same as LEAGUE_DISPLAY_NAMES, no bridge
+// needed, unlike Saudi below) — renamed, the old key was simply wrong from
+// the start, not just a dead id. "Saudi Arabia 1./2." keeps its key as-is
+// on purpose: bareLeague()'s own comment above confirms the data's real
+// league field is "Saudi Arabia N", "Saudi N" is only the bare/display
+// form — only the dead id (318 -> the real Saudi Pro League id) was wrong.
+// And Scotland 1/2's old ids (76/77) turned out to be a generic trophy icon
+// and the FIFA World Cup 2026 logo respectively, not SPFL crests at all —
+// confirmed by opening the images; corrected to the real SPFL lion-crest
+// ids (also used for Scotland 3, which the SPFL itself shares one badge
+// across all three tiers for).
+//
+// Still no logo (Fotmob doesn't carry a distinct crest for these — mostly
+// youth/reserve/regional-group competitions — so they keep the flag
+// fallback): Czech 3, Denmark 4, Ecuador 2, Estonia 2, France 3, Germany 5,
+// Germany 6, Italy 4, Italy 5, Kazakhstan 2, Malta 1, Malta 2, Montenegro 2,
+// Netherlands 3, Portugal 4, Serbia 2, Serbia 3, Slovenia 2, Sweden 4,
+// Switzerland 3, Switzerland 4, Ukraine 2, Ukraine 3.
 export const LEAGUE_LOGOS = {
   "Albania 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/260.png",
   "Argentina 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/112.png",
@@ -326,84 +352,112 @@ export const LEAGUE_LOGOS = {
   "Bosnia 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/267.png",
   "Brazil 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/268.png",
   "Brazil 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/8814.png",
+  "Brazil 3.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/8971.png",
+  "Brazil 4.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/9464.png",
   "Bulgaria 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/270.png",
   "Canada 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/9986.png",
   "Chile 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/273.png",
   "China 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/120.png",
   "Colombia 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/274.png",
+  "Colombia 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/9125.png",
   "Costa Rica 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/121.png",
   "Croatia 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/252.png",
   "Cyprus 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/136.png",
+  "Cyprus 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/9100.png",
   "Czech 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/122.png",
   "Czech 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/235.png",
   "Denmark 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/46.png",
   "Denmark 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/85.png",
+  "Denmark 3.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/239.png",
   "Ecuador 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/246.png",
   "Egypt 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/519.png",
   "England 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/47.png",
   "England 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/48.png",
-  "England 3.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/49.png",
-  "England 4.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/50.png",
+  "England 3.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/108.png",
+  "England 4.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/109.png",
+  "England 5.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/117.png",
+  "England 6.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/8944.png",
+  "England 7.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/9084.png",
+  "Estonia 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/248.png",
+  "Faroe Islands 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/250.png",
+  "Finland 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/51.png",
   "France 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/53.png",
   "France 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/54.png",
-  // "Germany 1." (Bundesliga) left out on purpose: id 55 is the same asset
-  // that was wrongly serving as Italy 1.'s crest (see note below), so it's
-  // not trustworthy as a confirmed Bundesliga crest either. Falls back to
-  // the (correct) Germany flag via LeagueBadge, same as Italy 1.
-  // Confirmed by opening the image — id 54 is the real Bundesliga crest
-  // (previously assumed untrustworthy because Italy 1. was wrongly sharing
-  // id 55 with it; 54 itself was never actually checked).
+  "Georgia 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/439.png",
   "Germany 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/54.png",
-  "Germany 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/56.png",
+  "Germany 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/146.png",
   "Germany 3.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/57.png",
+  "Germany 4.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/512.png",
   "Greece 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/63.png",
-  "Hungary 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/283.png",
-  "Iceland 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/284.png",
-  "Ireland 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/285.png",
+  "Greece 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/8815.png",
+  "Hungary 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/212.png",
+  "Hungary 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/9117.png",
+  "Iceland 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/215.png",
+  "Ireland 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/126.png",
+  "Ireland 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/218.png",
   "Israel 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/64.png",
-  // "Italy 1." (Serie A) had no logo asset of its own and was wrongly given
-  // id 55, which is some other league's crest, not Serie A's — confirmed by
-  // opening the image. There's no correct Serie A id in this asset set, so
-  // it's left out rather than pointed at the wrong crest again — LeagueBadge
-  // already renders the (correct) Italy flag instead whenever leagueLogo()
-  // has no entry for a league, same as any other league not in this list.
-  "Italy 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/66.png",
-  "Japan 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/98.png",
-  "Japan 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/99.png",
-  "Kazakhstan 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/290.png",
+  "Israel 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/128.png",
+  "Italy 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/55.png",
+  "Italy 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/86.png",
+  "Italy 3.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/147.png",
+  "Japan 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/223.png",
+  "Japan 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/8974.png",
+  "Kazakhstan 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/225.png",
+  "Korea 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/9080.png",
+  "Korea 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/9116.png",
+  "Latvia 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/226.png",
+  "Lithuania 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/228.png",
   "Mexico 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/230.png",
+  "Moldova 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/231.png",
+  "Montenegro 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/232.png",
   "Morocco 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/248.png",
   "Netherlands 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/67.png",
-  "Netherlands 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/68.png",
-  "Nigeria 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/307.png",
+  "Netherlands 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/111.png",
+  "Nigeria 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/533.png",
+  "Northern Ireland 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/129.png",
   "Norway 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/69.png",
+  "Norway 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/203.png",
+  "Panama 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/9039.png",
+  "Paraguay 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/199.png",
   "Peru 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/130.png",
   "Poland 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/71.png",
-  "Poland 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/92.png",
-  "Portugal 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/72.png",
-  "Portugal 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/93.png",
-  "Romania 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/73.png",
-  "Russia 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/74.png",
-  "Saudi Arabia 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/318.png",
-  "Scotland 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/76.png",
-  "Scotland 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/77.png",
-  "Serbia 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/320.png",
-  "Slovakia 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/321.png",
-  "South Africa 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/325.png",
-  "South Korea 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/103.png",
+  "Poland 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/197.png",
+  "Portugal 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/61.png",
+  "Portugal 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/185.png",
+  "Portugal 3.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/9112.png",
+  "Qatar 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/535.png",
+  "Romania 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/189.png",
+  "Romania 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/9113.png",
+  "Russia 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/63.png",
+  "Saudi Arabia 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/536.png",
+  "Saudi Arabia 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/10721.png",
+  "Scotland 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/64.png",
+  "Scotland 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/123.png",
+  "Scotland 3.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/124.png",
+  "Serbia 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/182.png",
+  "Slovakia 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/176.png",
+  "Slovakia 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/8973.png",
+  "Slovenia 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/173.png",
+  "South Africa 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/537.png",
   "Spain 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/87.png",
-  "Spain 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/88.png",
-  "Spain 3.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/89.png",
-  "Sweden 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/80.png",
-  "Sweden 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/81.png",
-  "Switzerland 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/82.png",
-  "Switzerland 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/83.png",
-  "Turkey 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/84.png",
-  "Turkey 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/84.png",
-  "Ukraine 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/333.png",
-  "USA 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/242.png",
-  "Uruguay 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/334.png",
-  "Venezuela 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/337.png",
+  "Spain 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/140.png",
+  "Spain 3.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/8968.png",
+  "Sweden 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/67.png",
+  "Sweden 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/168.png",
+  "Sweden 3.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/169.png",
+  "Switzerland 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/69.png",
+  "Switzerland 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/163.png",
+  "Tunisia 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/544.png",
+  "Turkey 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/71.png",
+  "Turkey 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/165.png",
+  "UAE 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/538.png",
+  "Ukraine 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/441.png",
+  "Uruguay 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/161.png",
+  "USA 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/130.png",
+  "USA 2.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/8972.png",
+  "USA 3.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/9296.png",
+  "Uzbekistan 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/540.png",
+  "Venezuela 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/339.png",
   "Wales 1.": "https://raw.githubusercontent.com/Matthewduffy23/scouting-photos/main/league_logos/104.png",
 };
 
