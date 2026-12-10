@@ -13,6 +13,7 @@ import { ATHLETIC_GRADE_METRIC_NAMES, GRADE_WEIGHTS, MIN_PHYSICAL_MINUTES, grade
 import { ALL_SEASONS } from './constants';
 import { leaguePhysicalPool, compositeOf, subjectPhysicalRecord, quartilesOf, quartileColor } from './NextMoveSheet';
 import KeyTargetsBoard from './KeyTargetsBoard';
+import ExecutiveSummary from './ExecutiveSummary';
 
 // ─── "vs Top 5 leagues" dot-scatter (Phase A item 3) ───────────────────────
 // Same live-pool benchmark engine as Next Move Sheet's own Physical
@@ -1406,6 +1407,9 @@ export default function CustomScatter({ players = [], physicalData = null }) {
   if (scatterMode === 'board') {
     return <KeyTargetsBoard players={players} onBack={() => setScatterMode('scatter')} />;
   }
+  if (scatterMode === 'summary') {
+    return <ExecutiveSummary players={players} onBack={() => setScatterMode('scatter')} />;
+  }
 
   if (!parsed) {
     return (
@@ -1418,7 +1422,10 @@ export default function CustomScatter({ players = [], physicalData = null }) {
               scoring, no tiers, nothing merged into real data. Your data isn't saved between visits (only badge fixes are, in this browser).
             </div>
           </div>
-          <button style={{ ...btn, flexShrink:0 }} onClick={() => setScatterMode('board')}>📋 Key Targets Board</button>
+          <div style={{ display:'flex', gap:6, flexShrink:0 }}>
+            <button style={btn} onClick={() => setScatterMode('board')}>📋 Key Targets Board</button>
+            <button style={btn} onClick={() => setScatterMode('summary')}>📄 Executive Summary</button>
+          </div>
         </div>
         {physicalData && <div>{manualToggleBtn}{manualPanel}</div>}
         <label style={{ ...btn, display:'inline-flex', alignItems:'center', gap:8, width:'fit-content', cursor: busy ? 'wait' : 'pointer', opacity: busy ? 0.6 : 1 }}>
@@ -1442,6 +1449,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
         <button style={{ ...btn, ...(showColumnEditor ? { borderColor:'#3b7de8', color:'#93c5fd' } : {}) }} onClick={() => setShowColumnEditor(v => !v)}>✎ Edit columns</button>
         {physicalData && manualToggleBtn}
         <button style={{ ...btn, marginLeft:'auto' }} onClick={() => setScatterMode('board')}>📋 Key Targets Board</button>
+        <button style={btn} onClick={() => setScatterMode('summary')}>📄 Executive Summary</button>
         <button style={btn} onClick={clear}>⬆ Upload a different file</button>
       </div>
       {manualPanel}
