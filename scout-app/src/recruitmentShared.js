@@ -6,7 +6,16 @@
 // user's typed edits/overrides for that club) and the few bits of config both
 // screens need identically (priority dots, the 6-group position bucket used
 // by Position Review and reused by Executive Summary's needs strip grouping).
-import { canon, posTok } from './TeamReport';
+import { canon, posTok, esc } from './TeamReport';
+
+// Minimal **bold** markdown for the typed paragraph fields on these export
+// pages — escapes HTML first (untrusted typed text), then turns the
+// survived literal "**" markers into <b>, so a club name or stat the user
+// wants to emphasise can be. Deliberately just bold: no italics/links/lists,
+// there's no editor affordance for anything richer than this.
+export function mdBold(s) {
+  return esc(s || '').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+}
 
 export const clubKey = (team) => `${String(team && team.team).trim().toLowerCase()}|${String(team && team.league).trim().toLowerCase().replace(/\.$/, '')}`;
 
@@ -66,6 +75,9 @@ export const priorityColor = (key) => (PRIORITY.find(p => p.key === key) || {}).
 // "position group" split Matty's own plans use rather than every XI slot.
 export const GROUP_ORDER = ['GK', 'CB', 'FB', 'CM', 'AM/W', 'ST'];
 export const GROUP_LABELS = { GK: 'Goalkeeper', CB: 'Centre Back', FB: 'Full Back', CM: 'Central Midfield', 'AM/W': 'Attacking Mid / Wide', ST: 'Striker' };
+// Big plural page-title form for Position Review's pink header (e.g. "CENTRE
+// BACKS"), distinct from GROUP_LABELS' singular short chip form used elsewhere.
+export const GROUP_TITLES = { GK: 'Goalkeepers', CB: 'Centre Backs', FB: 'Full Backs', CM: 'Central Midfielders', 'AM/W': 'Attacking Mid / Wide', ST: 'Strikers' };
 const CANON_TO_GROUP = {
   GK: 'GK', CB: 'CB', LCB: 'CB', RCB: 'CB',
   LB: 'FB', LWB: 'FB', RB: 'FB', RWB: 'FB',
@@ -79,39 +91,28 @@ export function groupFor(p) {
   return CANON_TO_GROUP[canon(posTok(p))] || 'CM';
 }
 
-// ─── Position Review: status chip + verdict chip vocab ─────────────────────
+// ─── Position Review: status chip vocab ────────────────────────────────────
+// Fixed labels + colours, per Matty's spec (2026-12-10 redesign) — a squad-
+// planning decision per player, not a starter/rotation/backup depth ranking
+// (that distinction is still visible in the row order + minutes bar itself).
 export const STATUS_CHIPS = [
-  { key: 'starter', label: 'Starter', color: '#22c55e' },
-  { key: 'rotation', label: 'Rotation', color: '#38bdf8' },
-  { key: 'backup', label: 'Backup', color: '#94a3b8' },
-  { key: 'loaned', label: 'Loaned out', color: '#14b8a6' },
-  { key: 'expiring', label: 'Expiring', color: '#f59e0b' },
-  { key: 'sell', label: 'Sell', color: '#ef4444' },
+  { key: 'keep', label: 'Keep', color: '#22c55e' },
+  { key: 'new_contract', label: 'New Contract', color: '#3b82f6' },
+  { key: 'unclear', label: 'Unclear', color: '#94a3b8' },
+  { key: 'sell', label: 'Sell or Release', color: '#ef4444' },
+  { key: 'loan', label: 'Loan', color: '#a855f7' },
+  { key: 'out', label: 'Out', color: '#64748b' },
 ];
 export const statusColor = (key) => (STATUS_CHIPS.find(s => s.key === key) || {}).color || '#94a3b8';
 export const statusLabel = (key) => (STATUS_CHIPS.find(s => s.key === key) || {}).label || '—';
 
-export const VERDICTS = [
-  { key: 'none', label: 'No action', color: '#64748b' },
-  { key: 'depth', label: 'Add depth', color: '#38bdf8' },
-  { key: 'upgrade', label: 'Upgrade starter', color: '#3b82f6' },
-  { key: 'replace', label: 'Replace', color: '#f97316' },
-  { key: 'sell', label: 'Sell to free slot', color: '#ef4444' },
-];
-export const verdictColor = (key) => (VERDICTS.find(v => v.key === key) || {}).color || '#64748b';
-export const verdictLabel = (key) => (VERDICTS.find(v => v.key === key) || {}).label || 'No action';
-
-// Auto status guess, same spirit as Pitch.js's depthPlayerColor priority
-// order — a starting point the user overrides per player, not a verdict.
-// `rankInGroup` is the player's 0-based minutes rank within their position
-// group this season (0 = most minutes). `yearsLeft` is contractLeft's own
-// cy-minus-seasonEndYear number (the caller already has season/contractYear
-// in scope for the contract pill it renders next to the name, so it's
-// cheaper to pass the number through than re-derive it here).
-export function autoStatus(p, rankInGroup, yearsLeft) {
-  if (p.onLoan) return 'loaned';
-  if (yearsLeft != null && yearsLeft <= 0) return 'expiring';
-  if (rankInGroup === 0) return 'starter';
-  if (rankInGroup === 1) return 'rotation';
-  return 'backup';
+// Auto status guess — a starting point the user overrides per player.
+// `yearsLeft` is contractLeft's own cy-minus-seasonEndYear number (the caller
+// already has season/contractYear in scope for the contract pill it renders
+// next to the name, so it's cheaper to pass the number through than
+// re-derive it here).
+export function autoStatus(p, yearsLeft) {
+  if (p.onLoan) return 'loan';
+  if (yearsLeft != null && yearsLeft <= 0) return 'unclear';
+  return 'keep';
 }

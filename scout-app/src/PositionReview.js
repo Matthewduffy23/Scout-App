@@ -8,30 +8,37 @@
 // Scatter (a sibling full-screen mode) exactly like ExecutiveSummary.js —
 // `initialTeam` set in the former, null in the latter where ClubPickerInput
 // picks one.
+//
+// 2026-12-10 full redesign (slide-size legibility pass): bigger minimum font
+// sizes throughout, slim/no header bar, max 6 rows sorted by minutes, a new
+// fixed Keep/New Contract/Unclear/Sell or Release/Loan/Out status vocab
+// (replacing the old Starter/Rotation/.../Expiring set), a free-typed
+// verdict headline + paragraph (replacing the old fixed verdict-chip enum),
+// and no footer/legend.
 import React, { useState, useMemo, useEffect } from 'react';
 import { MONTSERRAT_EMBED_CSS, teamCrest, leagueFlag, leagueLogo, leagueDisplayName } from './cardAssets';
 import { photoUrl } from './photoName';
 import { useIsMobile, deliverPng, extractClubColors } from './utils';
 import {
   preloadImages, setSharedImageMap, UI, esc, gradeColor, playerKey, foldIncludes,
-  bestRole, seasonMinutes, seasonEndYear,
+  bestRole, seasonEndYear,
 } from './TeamReport';
-import { CANVA_W, CANVA_H, HEADER_COLOR_PRESETS, headerInkFor, faceImage, FACE_BG, SILHOUETTE } from './Pitch';
+import { CANVA_W, CANVA_H, HEADER_COLOR_PRESETS, faceImage, FACE_BG, SILHOUETTE } from './Pitch';
 import { THEMES, ClubPickerInput } from './NextMoveSheet';
 import { currentSquadFor } from './SquadDepth';
 import {
-  GROUP_ORDER, GROUP_LABELS, groupFor, PRIORITY, priorityColor,
-  STATUS_CHIPS, statusColor, statusLabel, VERDICTS, verdictColor, verdictLabel,
-  autoStatus, positionReviewStore,
+  GROUP_ORDER, GROUP_LABELS, GROUP_TITLES, groupFor,
+  STATUS_CHIPS, statusColor, statusLabel, autoStatus, positionReviewStore, mdBold,
 } from './recruitmentShared';
 
 const W = CANVA_W, H = CANVA_H;
-const HDR_H = 150, FOOT_H = 64, GAP = 16, MARGIN_X = 48;
-const DISPLAY_CAP = 5;
+const MARGIN_X = 48, MARGIN_TOP = 6, MARGIN_BOTTOM = 48;
+const ACCENT_BAR_H = 6, HDR_H = 118; // header area starts right after the accent bar
+const DISPLAY_CAP = 6;
 const LEVEL_COLOR = { A: '#22c55e', B: '#f97316', C: '#eab308' };
 
 function emptyGroupState() {
-  return { verdict: 'none', priority: null, targetBullets: ['', '', ''], ageFeeGuidance: '', plannedDepth: [], playerOverrides: {}, order: null };
+  return { verdictHeadline: '', paragraph: '', targetBullets: ['', '', ''], ageFeeGuidance: '', plannedDepth: [], playerOverrides: {}, order: null };
 }
 function emptyOverlay() {
   return { theme: 'dark', headerColor: null, activeGroup: 'GK', groups: Object.fromEntries(GROUP_ORDER.map(g => [g, emptyGroupState()])) };
@@ -50,145 +57,172 @@ function resolveTeamRow(pick, allTeams) {
   return { ...latest, crest: pick.crest };
 }
 
+// "This season, for this club" minutes — was the real bug (showed 0 for
+// every player): the old helper (TeamReport's seasonMinutes) summed EVERY
+// competition row sharing the season label (domestic + continental +
+// international caps all added together) and had no lite-tier fallback, so
+// a player loaded without allSeasonsSummary (mobile's lite tier — see
+// App.js's own _liteCurrMins fallback for the identical problem elsewhere in
+// the app) always read as 0. This instead: matches the one domestic/
+// standard row for this season AT this club, and falls back to the
+// precomputed lite total when the full per-season breakdown isn't loaded.
+// Also returns maxMins — the data's own precomputed "this club's top
+// player's minutes this season" figure (team_comp_max, already a field on
+// every row) — so the share bar is scaled against the real squad-wide top,
+// not just whichever 6 players happen to be shown.
+function minutesForClub(p, team) {
+  const rows = Array.isArray(p.allSeasonsSummary) ? p.allSeasonsSummary : null;
+  if (!rows) {
+    const mins = p._liteCurrMins != null ? Number(p._liteCurrMins) || 0 : 0;
+    return { mins, maxMins: null };
+  }
+  if (!team || !team.season) return { mins: 0, maxMins: null };
+  const want = String(team.season);
+  const alt = want.includes('-') ? String(Number(want.slice(0, 4)) + 1) : want;
+  const teamLc = String(team.team || '').trim().toLowerCase();
+  const hit = rows.find(r => r && (String(r.s) === want || String(r.s) === alt)
+    && (!r.type || r.type === 'standard')
+    && String(r.team || '').trim().toLowerCase() === teamLc);
+  return hit ? { mins: Number(hit.mins) || 0, maxMins: Number(hit.maxMins) || null } : { mins: 0, maxMins: null };
+}
+
 function autoListFor(squad, team, group) {
   return squad.filter(p => groupFor(p) === group)
-    .sort((a, b) => (seasonMinutes(b, team.season) || 0) - (seasonMinutes(a, team.season) || 0) || (b.careerScore || 0) - (a.careerScore || 0));
+    .sort((a, b) => (minutesForClub(b, team).mins || 0) - (minutesForClub(a, team).mins || 0) || (b.careerScore || 0) - (a.careerScore || 0));
 }
 function listFor(squad, players, team, group, order) {
   if (!order) return autoListFor(squad, team, group);
   return order.map(k => players.find(p => playerKey(p) === k)).filter(Boolean);
 }
 
-// ─── Header / footer ────────────────────────────────────────────────────────
-function reviewHeaderHtml(team, th, headerColor, groupLabel, groupCode) {
-  const ink = headerInkFor(headerColor) || { bg: th.headerBg, border: th.headerBorder, text: th.text, textFaint: th.textFaint, accent: th.accent };
+// ─── Header ──────────────────────────────────────────────────────────────
+// Slim by design (per the redesign spec): no filled banner — just a thin
+// accent bar (the header-colour control's only remaining job), a big pink
+// position title top-left, and a small crest+club block top-right.
+function reviewHeaderHtml(team, th, headerColor, groupTitle) {
+  const accentColor = (headerColor && headerColor !== 'none') ? headerColor : th.accent;
+  const accentBar = headerColor === 'none' ? '' : `<div style="position:absolute;left:0;top:0;width:${W}px;height:${ACCENT_BAR_H}px;background:${accentColor};"></div>`;
   const crestUrl = teamCrest(team.team);
   const logoUrl = leagueLogo(team.league);
   const flagUrl = leagueFlag(team.league);
   const leagueName = esc(leagueDisplayName ? leagueDisplayName(team.league) : team.league);
-  const crestSize = 98, crestTop = Math.round((HDR_H - crestSize) / 2);
-  const crestHtml = crestUrl ? `<img src="${esc(crestUrl)}" style="position:absolute;left:44px;top:${crestTop}px;width:${crestSize}px;height:${crestSize}px;object-fit:contain;" />` : '';
   const badgeHtml = logoUrl
-    ? `<img src="${esc(logoUrl)}" style="width:22px;height:22px;object-fit:contain;flex-shrink:0;" />`
-    : (flagUrl ? `<img src="${esc(flagUrl)}" style="width:22px;height:15px;object-fit:cover;border-radius:2px;flex-shrink:0;" />` : '');
-  const textLeft = crestUrl ? 44 + crestSize + 24 : 44;
-  const nameMaxW = Math.max(160, Math.min(900, W - textLeft - 420));
-  return `<div style="position:absolute;top:0;left:0;width:${W}px;height:${HDR_H}px;
-              background:${ink.bg};border-bottom:1px solid ${ink.border};box-sizing:border-box;z-index:30;">
-      ${crestHtml}
-      <div style="position:absolute;left:${textLeft}px;top:26px;font-size:38px;font-weight:800;color:${ink.text};
-                  white-space:nowrap;max-width:${nameMaxW}px;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.3px;">${esc(team.team)}</div>
-      <div style="position:absolute;left:${textLeft}px;top:82px;display:flex;align-items:center;gap:9px;">
-        ${badgeHtml}<span style="font-size:19px;color:${ink.text};font-weight:600;">${leagueName}</span>
-        ${team.season ? `<span style="font-size:15px;color:${ink.textFaint};">· ${esc(team.season)}</span>` : ''}
-      </div>
-      <div style="position:absolute;right:48px;top:0;height:${HDR_H}px;display:flex;flex-direction:column;align-items:flex-end;justify-content:center;">
-        <div style="font-size:30px;font-weight:800;color:${ink.accent};letter-spacing:.01em;white-space:nowrap;">Position Review</div>
-        <div style="margin-top:4px;display:flex;align-items:center;gap:8px;">
-          <span style="font-size:15px;color:${ink.textFaint};">${esc(groupLabel)}</span>
-          <span style="display:inline-block;padding:3px 10px;border-radius:7px;background:#b8bfc9;color:#1f2937;font-size:13px;font-weight:900;letter-spacing:.05em;">${esc(groupCode)}</span>
+    ? `<img src="${esc(logoUrl)}" style="width:20px;height:20px;object-fit:contain;flex-shrink:0;" />`
+    : (flagUrl ? `<img src="${esc(flagUrl)}" style="width:20px;height:14px;object-fit:cover;border-radius:2px;flex-shrink:0;" />` : '');
+  const crestHtml = crestUrl ? `<img src="${esc(crestUrl)}" style="width:52px;height:52px;object-fit:contain;flex-shrink:0;" />` : '';
+  return `<div style="position:absolute;top:0;left:0;width:${W}px;height:${ACCENT_BAR_H + HDR_H}px;box-sizing:border-box;z-index:30;">
+      ${accentBar}
+      <div style="position:absolute;left:${MARGIN_X}px;top:${ACCENT_BAR_H + 20}px;font-size:58px;font-weight:800;color:${th.accent};
+                  text-transform:uppercase;letter-spacing:-.5px;line-height:1;">${esc(groupTitle)}</div>
+      <div style="position:absolute;right:${MARGIN_X}px;top:${ACCENT_BAR_H + 10}px;display:flex;align-items:center;gap:14px;">
+        ${crestHtml}
+        <div>
+          <div style="font-size:28px;font-weight:800;color:${th.text};white-space:nowrap;max-width:420px;overflow:hidden;text-overflow:ellipsis;">${esc(team.team)}</div>
+          <div style="margin-top:4px;display:flex;align-items:center;gap:7px;">
+            ${badgeHtml}<span style="font-size:20px;color:${th.textDim};font-weight:600;">${leagueName}${team.season ? ` · ${esc(team.season)}` : ''}</span>
+          </div>
         </div>
       </div>
-    </div>`;
-}
-function reviewFooterHtml(th) {
-  const words = PRIORITY.map(p => `<span style="color:${p.color};font-weight:700;">${esc(p.label)}</span>`).join('&ensp;&ensp;');
-  return `<div style="position:absolute;left:${MARGIN_X}px;width:${W - 2 * MARGIN_X}px;bottom:18px;height:28px;
-              display:flex;justify-content:space-between;align-items:center;z-index:30;
-              font-size:18px;color:${th.textFaint};letter-spacing:.02em;
-              border-top:1px solid ${th.headerBorder};padding-top:14px;box-sizing:content-box;">
-      <span>${words}</span>
-      <span>Verdict = 6–12 month plan</span>
+      <div style="position:absolute;left:${MARGIN_X}px;right:${MARGIN_X}px;bottom:0;height:1px;background:${th.panelBorder};"></div>
     </div>`;
 }
 
 // ─── Current Options rows (left column) ────────────────────────────────────
 function minutesBarHtml(mins, maxMins, th) {
   const pct = maxMins > 0 ? Math.max(0, Math.min(100, Math.round((mins / maxMins) * 100))) : 0;
-  return `<div style="display:flex;align-items:center;gap:8px;margin-top:5px;">
-      <div style="flex:1;height:7px;border-radius:4px;background:${th.panelBorder};overflow:hidden;">
+  return `<div style="display:flex;align-items:center;gap:12px;margin-top:6px;">
+      <div style="flex:1;height:10px;border-radius:5px;background:${th.panelBorder};overflow:hidden;">
         <div style="width:${pct}%;height:100%;background:#38bdf8;"></div>
       </div>
-      <span style="font-size:10.5px;color:${th.textFaint};flex-shrink:0;width:60px;text-align:right;">${mins} mins</span>
+      <span style="font-size:22px;font-weight:700;color:${th.textDim};flex-shrink:0;white-space:nowrap;">${mins} mins</span>
     </div>`;
 }
-function optionRowHtml(w, h, th, p, team, maxMins, override, photoOverrides) {
+function optionRowHtml(w, th, p, team, maxMins, override, photoOverrides) {
   const img = faceImage(p, photoOverrides);
-  const mins = seasonMinutes(p, team.season) || 0;
+  const mins = minutesForClub(p, team).mins || 0;
   const role = bestRole(p) || '—';
   const cy = Number(p.contractYear);
   const yrs = cy && team.season ? cy - seasonEndYear(team.season) : null;
-  const statusKey = (override && override.status) || null;
-  const verdictLine = (override && override.verdict) || '';
-  return `<div style="width:${w}px;height:${h}px;border:1px solid ${th.panelBorder};border-radius:10px;
-              background:${th.panelBg};box-sizing:border-box;padding:12px 14px;display:flex;flex-direction:column;">
-      <div style="display:flex;align-items:center;gap:12px;">
-        <div style="width:50px;height:50px;border-radius:50%;flex-shrink:0;background-color:${FACE_BG};
+  const statusKey = (override && override.status) || autoStatus(p, yrs);
+  const isOut = statusKey === 'out';
+  const note = (override && override.note) || '';
+  const metaLine = [p.age != null ? `${p.age}y` : null, cy ? `to ${cy}` : null, role].filter(Boolean).join(' · ');
+  return `<div style="width:${w}px;border:1px solid ${th.panelBorder};border-radius:12px;
+              background:${th.panelBg};box-sizing:border-box;padding:14px 18px;">
+      <div style="display:flex;align-items:center;gap:16px;">
+        <div style="width:90px;height:90px;border-radius:50%;flex-shrink:0;background-color:${FACE_BG};
                     background-image:url('${img || SILHOUETTE}');background-size:cover;background-position:center top;"></div>
         <div style="flex:1;min-width:0;">
-          <div style="display:flex;align-items:baseline;gap:8px;">
-            <span style="font-size:17px;font-weight:800;color:${th.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.name)}</span>
-            <span style="font-size:12px;color:${th.textFaint};flex-shrink:0;">${p.age != null ? `${p.age}y` : ''}${cy ? ` · to ${cy}` : ''}</span>
-          </div>
-          <div style="font-size:11.5px;color:${th.textDim};margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(role)}</div>
+          <div style="font-size:36px;font-weight:800;color:${th.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+                      ${isOut ? 'text-decoration:line-through;opacity:0.6;' : ''}">${esc(p.name)}</div>
+          <div style="font-size:22px;color:${th.textDim};margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(metaLine)}</div>
+          ${minutesBarHtml(mins, maxMins, th)}
         </div>
-        ${statusKey ? `<span style="flex-shrink:0;padding:3px 10px;border-radius:7px;background:${statusColor(statusKey)}22;
-            color:${statusColor(statusKey)};border:1px solid ${statusColor(statusKey)};font-size:11px;font-weight:700;">${esc(statusLabel(statusKey))}</span>` : ''}
-        <span style="flex-shrink:0;font-size:18px;font-weight:800;color:${gradeColor(p.careerScore)};">${p.careerScore != null ? Math.round(p.careerScore) : '—'}</span>
+        <div style="flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;gap:10px;">
+          <span style="font-size:36px;font-weight:800;color:${gradeColor(p.careerScore)};">${p.careerScore != null ? Math.round(p.careerScore) : '—'}</span>
+          <span style="padding:7px 16px;border-radius:9px;background:${statusColor(statusKey)}26;
+              color:${statusColor(statusKey)};border:1.5px solid ${statusColor(statusKey)};font-size:20px;font-weight:800;white-space:nowrap;">${esc(statusLabel(statusKey))}</span>
+        </div>
       </div>
-      ${minutesBarHtml(mins, maxMins, th)}
-      ${verdictLine ? `<div style="margin-top:5px;font-size:11.5px;font-style:italic;color:${th.textDim};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(verdictLine)}</div>` : ''}
+      ${note ? `<div style="margin-top:10px;font-size:22px;font-style:italic;color:${th.textDim};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(note)}</div>` : ''}
     </div>`;
 }
 function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides) {
   const shown = list.slice(0, DISPLAY_CAP);
-  const maxMins = Math.max(1, ...shown.map(p => seasonMinutes(p, team.season) || 0));
-  const rowH = 118, gap = 12;
-  const rows = shown.map((p, i) => `<div style="position:absolute;left:0;top:${30 + i * (rowH + gap)}px;width:${w}px;">
-      ${optionRowHtml(w, rowH, th, p, team, maxMins, groupState.playerOverrides[playerKey(p)], photoOverrides)}
-    </div>`).join('');
-  const empty = !shown.length ? `<div style="position:absolute;left:0;top:30px;width:${w}px;color:${th.textFaint};font-size:13px;">No players in this group.</div>` : '';
-  return `<div style="position:relative;width:${w}px;height:${h}px;">
-      <div style="font-size:14px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:${th.text};">Current options</div>
-      ${rows}${empty}
+  const extra = list.length - shown.length;
+  const maxMins = Math.max(1, ...shown.map(p => {
+    const d = minutesForClub(p, team);
+    return Math.max(d.maxMins || 0, d.mins || 0);
+  }));
+  const headingH = 56, gap = 14;
+  let y = headingH;
+  const rowsHtml = shown.map(p => {
+    const override = groupState.playerOverrides[playerKey(p)];
+    const rowHtml = optionRowHtml(w, th, p, team, maxMins, override, photoOverrides);
+    const rowH = (override && override.note ? 182 : 148);
+    const html = `<div style="position:absolute;left:0;top:${y}px;width:${w}px;">${rowHtml}</div>`;
+    y += rowH + gap;
+    return html;
+  }).join('');
+  const extraHtml = extra > 0 ? `<div style="position:absolute;left:4px;top:${y}px;font-size:22px;font-weight:700;color:${th.textFaint};">+${extra} others in the squad</div>` : '';
+  const empty = !shown.length ? `<div style="position:absolute;left:4px;top:${headingH}px;width:${w}px;color:${th.textFaint};font-size:24px;">No players in this group.</div>` : '';
+  return `<div style="position:relative;width:${w}px;height:${h}px;overflow:hidden;">
+      <div style="font-size:38px;font-weight:800;letter-spacing:.02em;text-transform:uppercase;color:${th.accent};">Current options</div>
+      ${rowsHtml}${empty}${extraHtml}
     </div>`;
 }
 
-// ─── 6-12 Month View (right column) ────────────────────────────────────────
-function verdictBlockHtml(w, th, groupState) {
-  const vcol = verdictColor(groupState.verdict);
-  const pdot = groupState.priority ? `<span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${priorityColor(groupState.priority)};margin-right:8px;"></span>` : '';
-  return `<div style="display:flex;align-items:center;">
-      ${pdot}
-      <span style="display:inline-block;padding:7px 16px;border-radius:8px;background:${vcol}22;border:1px solid ${vcol};
-                   color:${vcol};font-size:17px;font-weight:800;">${esc(verdictLabel(groupState.verdict))}</span>
-    </div>`;
+// ─── 6-12 Month View (right column) ─────────────────────────────────────────
+function fieldLabelHtml(th, label) {
+  return `<div style="font-size:20px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:${th.textFaint};">${esc(label)}</div>`;
 }
 function bulletsHtml(th, bullets, title) {
-  const rows = bullets.filter(b => (b || '').trim()).map(b => `<div style="display:flex;gap:9px;margin-top:8px;">
-      <span style="color:#ff66c4;font-size:14px;line-height:1.3;">●</span>
-      <span style="font-size:14.5px;color:${th.text};line-height:1.35;">${esc(b)}</span>
-    </div>`).join('') || `<div style="font-size:12px;color:${th.textFaint};margin-top:8px;">None added.</div>`;
-  return `<div><div style="font-size:12.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:${th.textFaint};">${esc(title)}</div>${rows}</div>`;
+  const rows = bullets.filter(b => (b || '').trim()).map(b => `<div style="display:flex;gap:11px;margin-top:10px;">
+      <span style="color:${th.accent};font-size:20px;line-height:1.4;">●</span>
+      <span style="font-size:24px;color:${th.text};line-height:1.35;">${esc(b)}</span>
+    </div>`).join('') || `<div style="font-size:22px;color:${th.textFaint};margin-top:10px;">None added.</div>`;
+  return `<div>${fieldLabelHtml(th, title)}${rows}</div>`;
 }
 function plannedDepthRowHtml(entry, th) {
-  if (entry.type === 'out') return `<div style="margin-top:7px;font-size:14px;color:#ef4444;text-decoration:line-through;opacity:0.85;">${esc(entry.name)}</div>`;
-  if (entry.type === 'signing') return `<div style="margin-top:7px;">
-      <span style="font-size:14px;font-weight:800;text-transform:uppercase;color:${LEVEL_COLOR[entry.level] || '#22c55e'};">${esc(entry.name)}</span>
+  if (entry.type === 'out') return `<div style="margin-top:9px;font-size:24px;color:${statusColor('out')};text-decoration:line-through;opacity:0.85;">${esc(entry.name)}</div>`;
+  if (entry.type === 'signing') return `<div style="margin-top:9px;">
+      <span style="font-size:24px;font-weight:800;text-transform:uppercase;color:${LEVEL_COLOR[entry.level] || '#22c55e'};">${esc(entry.name)}</span>
     </div>`;
-  return `<div style="margin-top:7px;font-size:14px;color:${th.text};">${esc(entry.name)}</div>`;
+  return `<div style="margin-top:9px;font-size:24px;font-weight:700;color:${statusColor('keep')};">${esc(entry.name)}</div>`;
 }
-function monthViewHtml(w, h, th, groupState) {
-  return `<div style="width:${w}px;height:${h}px;">
-      ${verdictBlockHtml(w, th, groupState)}
-      <div style="margin-top:18px;">${bulletsHtml(th, groupState.targetBullets, 'Target profile')}</div>
-      ${groupState.ageFeeGuidance ? `<div style="margin-top:16px;padding-top:12px;border-top:1px solid ${th.panelBorder};
-          font-size:14px;font-weight:700;color:#ff66c4;">${esc(groupState.ageFeeGuidance)}</div>` : ''}
-      <div style="margin-top:18px;">
-        <div style="font-size:12.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:${th.textFaint};">Planned depth after</div>
+function monthViewHtml(w, th, groupState) {
+  return `<div style="width:${w}px;box-sizing:border-box;">
+      <div style="font-size:38px;font-weight:800;letter-spacing:.02em;text-transform:uppercase;color:${th.accent};">6–12 Month View</div>
+      ${groupState.verdictHeadline ? `<div style="margin-top:18px;font-size:34px;font-weight:800;color:${th.text};line-height:1.25;">${mdBold(groupState.verdictHeadline)}</div>` : ''}
+      ${groupState.paragraph ? `<div style="margin-top:14px;font-size:24px;color:${th.textDim};line-height:1.45;">${mdBold(groupState.paragraph)}</div>` : ''}
+      <div style="margin-top:22px;">${bulletsHtml(th, groupState.targetBullets, 'Target profile')}</div>
+      ${groupState.ageFeeGuidance ? `<div style="margin-top:20px;padding-top:16px;border-top:1px solid ${th.panelBorder};
+          font-size:24px;font-weight:700;color:${th.accent};">${esc(groupState.ageFeeGuidance)}</div>` : ''}
+      <div style="margin-top:22px;">
+        ${fieldLabelHtml(th, 'Next season')}
         ${groupState.plannedDepth.length
           ? groupState.plannedDepth.map(e => plannedDepthRowHtml(e, th)).join('')
-          : `<div style="margin-top:8px;font-size:12px;color:${th.textFaint};">None added.</div>`}
+          : `<div style="margin-top:10px;font-size:22px;color:${th.textFaint};">None added.</div>`}
       </div>
     </div>`;
 }
@@ -200,12 +234,12 @@ export function buildPositionReviewElement(data, opts = {}) {
   const th = THEMES[overlay.theme] || THEMES.dark;
   const groupState = overlay.groups[overlay.activeGroup];
   const noHeader = overlay.headerColor === 'none';
-  const headerHtml = noHeader ? '' : reviewHeaderHtml(team, th, overlay.headerColor, GROUP_LABELS[overlay.activeGroup], overlay.activeGroup);
-  const bodyTop = noHeader ? GAP : HDR_H + GAP;
-  const bodyBottom = H - FOOT_H - GAP;
+  const headerHtml = noHeader ? '' : reviewHeaderHtml(team, th, overlay.headerColor, GROUP_TITLES[overlay.activeGroup]);
+  const bodyTop = (noHeader ? MARGIN_TOP : ACCENT_BAR_H + HDR_H) + 28;
+  const bodyBottom = H - MARGIN_BOTTOM;
   const bodyH = bodyBottom - bodyTop;
-  const innerW = W - 2 * MARGIN_X, colGap = 24;
-  const leftW = 1050, rightW = innerW - leftW - colGap;
+  const innerW = W - 2 * MARGIN_X, colGap = 32;
+  const leftW = 1060, rightW = innerW - leftW - colGap;
 
   const container = document.createElement('div');
   container.style.position = 'fixed';
@@ -220,10 +254,9 @@ export function buildPositionReviewElement(data, opts = {}) {
         ${currentOptionsHtml(leftW, bodyH, th, team, list, groupState, photoOverrides)}
       </div>
       <div style="position:absolute;left:${MARGIN_X + leftW + colGap}px;top:${bodyTop}px;width:${rightW}px;height:${bodyH}px;
-                  border:1px solid ${th.panelBorder};border-radius:10px;background:${th.panelBg};box-sizing:border-box;padding:18px 22px;">
-        ${monthViewHtml(rightW - 44, bodyH - 36, th, groupState)}
+                  border:1px solid ${th.panelBorder};border-radius:12px;background:${th.panelBg};box-sizing:border-box;padding:24px 28px;overflow:hidden;">
+        ${monthViewHtml(rightW - 56, th, groupState)}
       </div>
-      ${reviewFooterHtml(th)}
     </div>`;
   document.body.appendChild(container);
   return container;
@@ -392,7 +425,7 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
             </div>
 
             <div style={UI.block}>
-              <label style={UI.label}>Header colour</label>
+              <label style={UI.label}>Header colour (slim accent bar only)</label>
               <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                 {[['Theme default', null], ...HEADER_COLOR_PRESETS,
                   ...(clubColorAuto ? [['Club primary', clubColorAuto]] : []),
@@ -422,7 +455,9 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
                 const p = players.find(x => playerKey(x) === key);
                 if (!p) return null;
                 const override = groupState.playerOverrides[key] || {};
-                const autoKey = autoStatus(p, i, (Number(p.contractYear) && team.season) ? Number(p.contractYear) - seasonEndYear(team.season) : null);
+                const cy = Number(p.contractYear);
+                const yrs = cy && team.season ? cy - seasonEndYear(team.season) : null;
+                const autoKey = autoStatus(p, yrs);
                 const curStatus = override.status || autoKey;
                 return (
                   <div key={key} style={{ padding: '6px 0', borderBottom: '1px solid #101a2c' }}>
@@ -439,8 +474,8 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
                                    border: `1px solid ${s.color}`, background: curStatus === s.key ? s.color + '33' : 'transparent', color: s.color }}>{s.label}</button>
                       ))}
                     </div>
-                    <input value={override.verdict || ''} onChange={e => setPlayerOverride(p, { verdict: e.target.value })}
-                      placeholder="One-line verdict…" style={{ ...UI.input, marginTop: 4, padding: '3px 6px', fontSize: 10.5 }} />
+                    <input value={override.note || ''} onChange={e => setPlayerOverride(p, { note: e.target.value })}
+                      placeholder="One-line note…" style={{ ...UI.input, marginTop: 4, padding: '3px 6px', fontSize: 10.5 }} />
                   </div>
                 );
               })}
@@ -449,22 +484,12 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
               <label style={UI.label}>6–12 month view</label>
-              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 6 }}>
-                {VERDICTS.map(v => (
-                  <button key={v.key} onClick={() => patchGroup(activeGroup, { verdict: v.key })}
-                    style={{ padding: '5px 9px', borderRadius: 6, fontSize: 10, fontWeight: 700, cursor: 'pointer',
-                             border: `1px solid ${v.color}`, background: groupState.verdict === v.key ? v.color + '33' : 'transparent', color: v.color }}>{v.label}</button>
-                ))}
-              </div>
-              <div style={{ display: 'flex', gap: 5, marginBottom: 6 }}>
-                <span style={{ fontSize: 10.5, color: '#8b98ad', alignSelf: 'center' }}>Priority:</span>
-                {PRIORITY.map(p => (
-                  <button key={p.key} onClick={() => patchGroup(activeGroup, { priority: groupState.priority === p.key ? null : p.key })}
-                    title={p.label}
-                    style={{ width: 20, height: 20, borderRadius: '50%', cursor: 'pointer', border: `1px solid ${p.color}`,
-                             background: groupState.priority === p.key ? p.color : 'transparent' }} />
-                ))}
-              </div>
+              <input style={{ ...UI.input, marginBottom: 6 }} value={groupState.verdictHeadline}
+                onChange={e => patchGroup(activeGroup, { verdictHeadline: e.target.value })}
+                placeholder="Verdict headline, e.g. Upgrade starter: progressive LCB" />
+              <textarea style={{ ...UI.input, marginBottom: 6, minHeight: 60, resize: 'vertical', fontFamily: 'inherit' }}
+                value={groupState.paragraph} onChange={e => patchGroup(activeGroup, { paragraph: e.target.value })}
+                placeholder="Paragraph — **bold** supported, e.g. **Smith** is ready to start now." />
               {[0, 1, 2].map(i => (
                 <input key={i} style={{ ...UI.input, marginBottom: 5 }} value={groupState.targetBullets[i] || ''}
                   onChange={e => { const b = [...groupState.targetBullets]; b[i] = e.target.value; patchGroup(activeGroup, { targetBullets: b }); }}
@@ -475,7 +500,7 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Planned depth after</label>
+              <label style={UI.label}>Next season (planned depth after)</label>
               {groupState.plannedDepth.map((e, i) => (
                 <div key={e.id} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '3px 0' }}>
                   <span style={{ flex: 1, minWidth: 0, fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
