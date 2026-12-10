@@ -40,11 +40,43 @@ const W = CANVA_W, H = CANVA_H;
 const PORT_W = 1080, PORT_MARGIN_X = 48;
 const FORMATION_NAMES = Object.keys(FORMATIONS);
 
-function squadFor(players, team) {
+export function squadFor(players, team) {
   const norm = (l) => String(l || '').trim().replace(/\.$/, '').toLowerCase();
   return (players || []).filter(p =>
     String(p.team).toLowerCase() === String(team.team).toLowerCase() &&
     norm(p.league) === norm(team.league));
+}
+
+// Item 3: squadFor's team/league match alone has no idea WHEN a player was
+// there — a player whose top-level p.team field is stale (left the club,
+// retired) still passed it, which is why a departed player could show up on
+// the auto-filled depth chart just because his last-known club happens to be
+// this one. The real answer is in allSeasonsSummary (one row per season
+// actually played, {s, team, mins}): keep a squadFor() candidate only if he
+// has a row at THIS club in team.season (the club's own latest season,
+// "last 2 seasons" widens that to team.season + the one before it in
+// ALL_SEASONS). Accepts either season label form a row might use ('2026-27'
+// vs '2026'), same trick seasonMinutes() uses. Fails OPEN (keeps the player)
+// when there's no season history to check at all — a Lite-tier player with
+// no allSeasonsSummary shouldn't vanish from the roster for lack of data,
+// and neither should the whole squad if team.season itself is unset.
+const altSeasonForm = (s) => {
+  const str = String(s);
+  return str.includes('-') ? String(Number(str.slice(0, 4)) + 1) : str;
+};
+export function currentSquadFor(players, team, includeLastTwoSeasons = false) {
+  const raw = squadFor(players, team);
+  if (!team.season) return raw;
+  const idx = ALL_SEASONS.indexOf(team.season);
+  const baseList = idx === -1 ? [team.season] : ALL_SEASONS.slice(idx, includeLastTwoSeasons ? idx + 2 : idx + 1);
+  const seasons = new Set();
+  baseList.forEach(s => { seasons.add(String(s)); seasons.add(altSeasonForm(s)); });
+  const teamLc = String(team.team).trim().toLowerCase();
+  return raw.filter(p => {
+    const rows = Array.isArray(p.allSeasonsSummary) ? p.allSeasonsSummary : [];
+    if (!rows.length) return true;
+    return rows.some(r => r && seasons.has(String(r.s)) && String(r.team || '').trim().toLowerCase() === teamLc);
+  });
 }
 
 // Item 5: the "⚡" athletic-grade icon. Simplified on purpose — this reads
@@ -440,12 +472,18 @@ export default function SquadDepth({ team, players, physicalData = null, onClose
   // just reads the normal fields and needs no override-awareness of its own.
   const [allWhite, setAllWhite] = useState(false);
   const [contractOverrides, setContractOverrides] = useState({});
+  // Item 3: default auto-fill pool is this club's latest-season roster only
+  // (see currentSquadFor above) — this toggle widens it to the last 2
+  // seasons, for a squad whose season data is thin or a roster being built
+  // slightly ahead of a season's minutes landing.
+  const [includeLastTwoSeasons, setIncludeLastTwoSeasons] = useState(false);
   const applyOverride = (p) => {
     const o = contractOverrides[playerKey(p)];
     return o ? { ...p, ...o } : p;
   };
 
-  const squadRaw = useMemo(() => squadFor(players, team), [players, team]);
+  const squadRaw = useMemo(() => currentSquadFor(players, team, includeLastTwoSeasons),
+    [players, team, includeLastTwoSeasons]);
   // Contract overrides merge onto the squad buildXI auto-fills from, not
   // just the explicit-pick pool — most players on the sheet are auto-filled,
   // never individually chosen in XiSlotEditor, so an override that only
@@ -613,6 +651,13 @@ export default function SquadDepth({ team, players, physicalData = null, onClose
                            color: orientation === o ? '#93c5fd' : '#8b98ad', textTransform: 'capitalize' }}>{o}</button>
               ))}
             </div>
+          </div>
+
+          <div style={UI.block}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+              <input type="checkbox" checked={includeLastTwoSeasons} onChange={e => setIncludeLastTwoSeasons(e.target.checked)} />
+              <span style={{ fontSize: 11.5, color: '#e2e8f4' }}>Auto-fill: include last 2 seasons (default is latest season only)</span>
+            </label>
           </div>
 
           {mode === 'bestxi' && (
