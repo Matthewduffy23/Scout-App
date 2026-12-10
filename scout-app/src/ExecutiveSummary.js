@@ -10,6 +10,15 @@
 // SUMMARY button) and from Custom Scatter (a sibling full-screen mode, same
 // convention as its own "Key Targets Board" button) — `initialTeam` is set
 // in the former case and null in the latter, where ClubPickerInput picks one.
+//
+// 2026-12-10 simplification pass (slide-size legibility): bigger minimum
+// font sizes throughout, only 4 editable KPI tiles, Position Needs is now a
+// ranked list (only positions that need work, max 5) instead of a strip
+// across every formation slot, Top Targets is a compact vertical list (max
+// 4, no empty placeholder boxes), recommendations became 3 numbered
+// headline+line cards plus a budget/window pill, performance chips moved
+// behind an optional toggle, and the age/quality chart moved out to its own
+// separate "Squad Age Profile" export (buildSquadAgeProfileElement below).
 import React, { useState, useMemo, useEffect } from 'react';
 import { MONTSERRAT_EMBED_CSS, teamCrest, leagueFlag, leagueLogo, leagueDisplayName } from './cardAssets';
 import { photoUrl } from './photoName';
@@ -24,19 +33,34 @@ import {
 import { THEMES, ClubPickerInput } from './NextMoveSheet';
 import { loadBoards } from './boardStorage';
 import { currentSquadFor } from './SquadDepth';
-import { PRIORITY, priorityColor, execSummaryStore, clubKey } from './recruitmentShared';
+import { PRIORITY, execSummaryStore, clubKey } from './recruitmentShared';
 
 const W = CANVA_W, H = CANVA_H;
-const HDR_H = 150, FOOT_H = 64, GAP = 16, MARGIN_X = 48;
-const BODY_TOP = HDR_H + GAP, BODY_BOTTOM = H - FOOT_H - GAP;
+const HDR_H = 150, GAP = 18, MARGIN_X = 48, MARGIN_BOTTOM = 48;
+const LEVEL_COLOR = { A: '#22c55e', B: '#f97316', C: '#eab308' };
+
+// ─── KPI catalog — exactly 4 shown at once, user-pickable ───────────────────
+const KPI_CATALOG = [
+  { key: 'squadSize', label: 'Squad size' },
+  { key: 'avgAge', label: 'Avg age' },
+  { key: 'avgScore', label: 'Avg career score' },
+  { key: 'totalXValue', label: 'Total xValue' },
+  { key: 'contractsExpiring', label: 'Contracts expiring' },
+  { key: 'escSlots', label: 'ESC slots' },
+  { key: 'loans', label: 'Loans' },
+];
+const DEFAULT_KPI_KEYS = ['avgScore', 'avgAge', 'contractsExpiring', 'escSlots'];
 
 function emptyOverlay() {
   return {
     theme: 'dark', headerColor: null, formation: '4-2-3-1', coach: '',
     escUsed: '', escAvailable: '', loansOut: '',
+    kpiKeys: DEFAULT_KPI_KEYS.slice(),
+    showChips: false,
     needsPriority: {}, needsText: {},
     targets: null, // null = not yet touched -> auto-seed from a Key Targets board
-    recommendations: ['', '', ''], windowBudget: '',
+    recommendations: [{ headline: '', line: '' }, { headline: '', line: '' }, { headline: '', line: '' }],
+    windowBudget: '',
   };
 }
 
@@ -55,7 +79,7 @@ function autoTargetsFromBoard(board) {
     for (const t of board.targets[slotId] || []) all.push({ ...t, slotId });
   }
   all.sort((a, b) => (order[a.level] ?? 3) - (order[b.level] ?? 3));
-  return all.slice(0, 6);
+  return all.slice(0, 4);
 }
 
 function avgOf(nums) {
@@ -107,153 +131,173 @@ function targetNote(t, players) {
   return p.escEligible ? 'ESC eligible' : '';
 }
 
-// ─── KPI tile row ───────────────────────────────────────────────────────────
+// ─── KPI tile row — 4 tiles, big 64px numbers ───────────────────────────────
 function kpiTileHtml(left, w, th, label, value, sub) {
   return `<div style="position:absolute;left:${left}px;top:0;width:${w}px;height:100%;
-              border:1px solid ${th.panelBorder};border-radius:10px;box-sizing:border-box;
-              padding:14px 16px;background:${th.panelBg};">
-      <div style="font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:${th.textFaint};">${esc(label)}</div>
-      <div style="font-size:30px;font-weight:800;color:${th.text};margin-top:6px;line-height:1;">${esc(value)}</div>
-      ${sub ? `<div style="font-size:12.5px;color:${th.textDim};margin-top:5px;">${esc(sub)}</div>` : ''}
+              border:1px solid ${th.panelBorder};border-radius:12px;box-sizing:border-box;
+              padding:20px 24px;background:${th.panelBg};">
+      <div style="font-size:20px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:${th.textFaint};">${esc(label)}</div>
+      <div style="font-size:64px;font-weight:800;color:${th.text};margin-top:8px;line-height:1;">${esc(value)}</div>
+      ${sub ? `<div style="font-size:20px;color:${th.textDim};margin-top:8px;">${esc(sub)}</div>` : ''}
     </div>`;
 }
 function kpiRowHtml(y, h, th, kpis) {
-  const innerW = W - 2 * MARGIN_X, gap = 16;
+  const innerW = W - 2 * MARGIN_X, gap = 20;
   const tileW = Math.floor((innerW - gap * (kpis.length - 1)) / kpis.length);
   const tiles = kpis.map((k, i) => kpiTileHtml(i * (tileW + gap), tileW, th, k.label, k.value, k.sub)).join('');
   return `<div style="position:absolute;left:${MARGIN_X}px;top:${y}px;width:${innerW}px;height:${h}px;">${tiles}</div>`;
 }
 
-// ─── Team performance chips ─────────────────────────────────────────────────
+// ─── Team performance chips (optional toggle, off by default) ──────────────
 function chipHtml(left, w, th, label, score) {
   const pct = score == null ? 0 : Math.max(0, Math.min(100, score));
   const col = score == null ? '#475569' : gradeColor(score);
   return `<div style="position:absolute;left:${left}px;top:0;width:${w}px;height:100%;box-sizing:border-box;">
       <div style="display:flex;justify-content:space-between;align-items:baseline;">
-        <span style="font-size:14px;font-weight:700;color:${th.text};">${esc(label)}</span>
-        <span style="font-size:18px;font-weight:800;color:${col};">${score == null ? '—' : score.toFixed(1)}</span>
+        <span style="font-size:20px;font-weight:700;color:${th.text};">${esc(label)}</span>
+        <span style="font-size:22px;font-weight:800;color:${col};">${score == null ? '—' : score.toFixed(1)}</span>
       </div>
-      <div style="margin-top:7px;height:8px;border-radius:5px;background:${th.panelBorder};overflow:hidden;">
+      <div style="margin-top:8px;height:10px;border-radius:5px;background:${th.panelBorder};overflow:hidden;">
         <div style="width:${pct}%;height:100%;background:${col};"></div>
       </div>
-      <div style="margin-top:4px;font-size:10.5px;color:${th.textFaint};">League percentile</div>
     </div>`;
 }
 function chipsRowHtml(y, h, th, chips) {
-  const innerW = W - 2 * MARGIN_X, gap = 16;
+  const innerW = W - 2 * MARGIN_X, gap = 20;
   const w = Math.floor((innerW - gap * (chips.length - 1)) / chips.length);
   const html = chips.map((c, i) => chipHtml(i * (w + gap), w, th, c.label, c.score)).join('');
   return `<div style="position:absolute;left:${MARGIN_X}px;top:${y}px;width:${innerW}px;height:${h}px;">${html}</div>`;
 }
 
-// ─── Position needs strip ───────────────────────────────────────────────────
-function needItemHtml(left, w, th, slot, priority, need) {
-  const dot = priority ? `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${priorityColor(priority)};margin-right:6px;flex-shrink:0;"></span>` : '';
-  const maxChars = 56;
-  const clean = (need || '—').trim();
-  const shown = clean.length > maxChars ? `${clean.slice(0, maxChars - 1).trimEnd()}…` : clean;
-  return `<div style="position:absolute;left:${left}px;top:0;width:${w}px;height:100%;box-sizing:border-box;padding-right:10px;">
-      <div style="display:inline-block;padding:3px 10px;border-radius:7px;background:#b8bfc9;color:#1f2937;
-                  font-size:13px;font-weight:900;letter-spacing:.05em;">${esc(slot.label)}</div>
-      <div style="margin-top:6px;display:flex;align-items:flex-start;">
-        ${dot}<span style="font-size:11.5px;color:${th.textDim};line-height:1.3;">${esc(shown)}</span>
+// ─── Position needs — ranked list, only positions that need work, max 5 ────
+function needRowHtml(th, slot, priority, need) {
+  const pr = PRIORITY.find(p => p.key === priority);
+  const col = pr ? pr.color : '#64748b';
+  const wordDark = priority === 'depth'; // yellow needs dark text for contrast
+  return `<div style="border:1px solid ${th.panelBorder};border-radius:10px;padding:14px 18px;background:${th.panelBg};">
+      <div style="display:flex;align-items:center;gap:12px;">
+        <span style="display:inline-block;padding:5px 12px;border-radius:7px;background:#b8bfc9;color:#1f2937;
+                    font-size:20px;font-weight:900;letter-spacing:.04em;">${esc(slot.label)}</span>
+        <span style="display:inline-block;padding:5px 14px;border-radius:7px;background:${col};
+                    color:${wordDark ? '#1f2937' : '#fff'};font-size:20px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;">${esc(pr ? pr.label : '—')}</span>
       </div>
+      <div style="margin-top:10px;font-size:24px;color:${th.text};line-height:1.3;">${esc(need || '—')}</div>
     </div>`;
 }
-function needsStripHtml(y, h, th, slots, needsPriority, needsText, autoNeeds) {
-  const innerW = W - 2 * MARGIN_X, gap = 10;
-  const w = Math.floor((innerW - gap * (slots.length - 1)) / slots.length);
-  const html = slots.map((slot, i) => {
-    const text = (needsText[slot.id] || '').trim() || autoNeeds[slot.id] || '';
-    return needItemHtml(i * (w + gap), w, th, slot, needsPriority[slot.id], text);
-  }).join('');
-  return `<div style="position:absolute;left:${MARGIN_X}px;top:${y}px;width:${innerW}px;height:${h}px;">${html}</div>`;
+function needsListHtml(w, h, th, slots, needsPriority, needsText, autoNeeds) {
+  const order = { crucial: 0, important: 1, depth: 2 };
+  const rows = slots
+    .map(slot => ({ slot, priority: needsPriority[slot.id] || null, text: (needsText[slot.id] || '').trim() || autoNeeds[slot.id] || '' }))
+    .filter(r => r.priority || r.text)
+    .sort((a, b) => (order[a.priority] ?? 3) - (order[b.priority] ?? 3))
+    .slice(0, 5);
+  const gap = 14;
+  // Fixed per-row height — the editor's own UI caps need text to one short
+  // line, so there's no wrapping to account for.
+  const rowH = 108;
+  const stacked = rows.map((r, i) => `<div style="position:absolute;left:0;top:${i * (rowH + gap)}px;width:${w}px;">${needRowHtml(th, r.slot, r.priority, r.text)}</div>`).join('');
+  const empty = !rows.length ? `<div style="color:${th.textFaint};font-size:22px;margin-top:8px;">No position needs flagged.</div>` : '';
+  return `<div style="position:relative;width:${w}px;height:${h}px;overflow:hidden;">
+      <div style="font-size:38px;font-weight:800;text-transform:uppercase;letter-spacing:.02em;color:${th.accent};margin-bottom:18px;">Position needs</div>
+      <div style="position:relative;">${stacked}</div>
+      ${empty}
+    </div>`;
 }
 
-// ─── Top targets row ────────────────────────────────────────────────────────
-const LEVEL_COLOR = { A: '#22c55e', B: '#f97316', C: '#eab308' };
-function targetTileHtml(left, w, th, t, players) {
+// ─── Top targets — compact vertical list, max 4, no empty placeholders ──────
+function targetRowHtml(th, t, players) {
   const img = t.kind === 'player' ? photoUrl(t.name, t.team) : null;
   const crestUrl = t.kind === 'player' && t.team ? teamCrest(t.team) : null;
   const note = targetNote(t, players);
   const feeOrX = t.fee || (t.xValue != null ? formatMoney(t.xValue) : null);
-  const levelChip = t.level ? `<span style="display:inline-block;width:20px;height:20px;line-height:20px;text-align:center;
-      border-radius:5px;background:${LEVEL_COLOR[t.level] || '#64748b'};color:#0b1220;font-size:11px;font-weight:900;flex-shrink:0;">${t.level}</span>` : '';
-  return `<div style="position:absolute;left:${left}px;top:0;width:${w}px;height:100%;box-sizing:border-box;
-              border:1px solid ${th.panelBorder};border-radius:10px;padding:12px;display:flex;gap:10px;align-items:center;background:${th.panelBg};">
-      <div style="width:56px;height:56px;border-radius:50%;flex-shrink:0;background-color:#1a2233;
+  const levelChip = t.level ? `<span style="flex-shrink:0;width:40px;height:40px;line-height:40px;text-align:center;
+      border-radius:8px;background:${LEVEL_COLOR[t.level] || '#64748b'};color:#0b1220;font-size:22px;font-weight:900;">${t.level}</span>` : '';
+  return `<div style="border:1px solid ${th.panelBorder};border-radius:12px;padding:14px 18px;display:flex;gap:16px;align-items:center;background:${th.panelBg};">
+      <div style="width:70px;height:70px;border-radius:50%;flex-shrink:0;background-color:#1a2233;
                   background-image:url('${img || ''}');background-size:cover;background-position:center top;"></div>
       <div style="min-width:0;flex:1;">
-        <div style="display:flex;align-items:center;gap:6px;">
-          ${levelChip}
-          <span style="font-size:15px;font-weight:800;color:${th.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.name)}</span>
-        </div>
-        <div style="margin-top:3px;font-size:11px;color:${th.textDim};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:5px;">
-          ${crestUrl ? `<img src="${esc(crestUrl)}" style="width:13px;height:13px;object-fit:contain;flex-shrink:0;" />` : ''}
-          ${[t.team, t.age != null ? `${t.age}y` : null].filter(Boolean).join(' · ')}
-        </div>
-        <div style="margin-top:3px;font-size:11.5px;color:${th.textFaint};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-          ${[t.score != null ? `Score ${Math.round(t.score)}` : null, feeOrX, note || null].filter(Boolean).join(' · ') || '—'}
+        <div style="font-size:30px;font-weight:800;color:${th.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.name)}</div>
+        <div style="margin-top:4px;font-size:22px;color:${th.textDim};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:7px;">
+          ${crestUrl ? `<img src="${esc(crestUrl)}" style="width:20px;height:20px;object-fit:contain;flex-shrink:0;" />` : ''}
+          ${[t.team, t.age != null ? `${t.age}y` : null, feeOrX, note || null].filter(Boolean).join(' · ')}
         </div>
       </div>
+      ${levelChip}
     </div>`;
 }
-function targetsRowHtml(y, h, th, targets, players) {
-  const innerW = W - 2 * MARGIN_X, gap = 16, n = 6;
-  const w = Math.floor((innerW - gap * (n - 1)) / n);
-  const tiles = [];
-  for (let i = 0; i < n; i++) {
-    if (targets[i]) tiles.push(targetTileHtml(i * (w + gap), w, th, targets[i], players));
-    else tiles.push(`<div style="position:absolute;left:${i * (w + gap)}px;top:0;width:${w}px;height:100%;box-sizing:border-box;
-        border:1px dashed ${th.panelBorder};border-radius:10px;display:flex;align-items:center;justify-content:center;
-        color:${th.textFaint};font-size:11px;">No target</div>`);
-  }
-  return `<div style="position:absolute;left:${MARGIN_X}px;top:${y}px;width:${innerW}px;height:${h}px;">${tiles.join('')}</div>`;
+function targetsListHtml(w, h, th, targets, players) {
+  const shown = targets.slice(0, 4);
+  const gap = 14, rowH = 108;
+  const stacked = shown.map((t, i) => `<div style="position:absolute;left:0;top:${i * (rowH + gap)}px;width:${w}px;">${targetRowHtml(th, t, players)}</div>`).join('');
+  const empty = !shown.length ? `<div style="color:${th.textFaint};font-size:22px;margin-top:8px;">No targets added yet.</div>` : '';
+  return `<div style="position:relative;width:${w}px;height:${h}px;overflow:hidden;">
+      <div style="font-size:38px;font-weight:800;text-transform:uppercase;letter-spacing:.02em;color:${th.accent};margin-bottom:18px;">Top targets</div>
+      <div style="position:relative;">${stacked}</div>
+      ${empty}
+    </div>`;
 }
 
-// ─── Squad age/quality mini chart ───────────────────────────────────────────
-function ageQualityChartHtml(w, h, th, squad) {
-  const padL = 46, padR = 16, padT = 14, padB = 30;
+// ─── Squad age/quality mini chart (shared by the inline toggle — kept here
+// only for buildSquadAgeProfileElement's full-size version below) ──────────
+function ageQualityChartSvg(w, h, th, squad, { labels = false, axisTitles = false } = {}) {
+  const padL = axisTitles ? 76 : 46, padR = 24, padT = 20, padB = axisTitles ? 60 : 34;
   const plotW = w - padL - padR, plotH = h - padT - padB;
   const AGE_MIN = 16, AGE_MAX = 36;
   const xOf = (age) => padL + ((age - AGE_MIN) / (AGE_MAX - AGE_MIN)) * plotW;
   const yOf = (score) => padT + (1 - Math.max(0, Math.min(100, score)) / 100) * plotH;
   const peakX1 = xOf(24), peakX2 = xOf(29);
   const pts = squad.filter(p => typeof p.age === 'number' && typeof p.careerScore === 'number');
-  const dots = pts.map(p => `<circle cx="${xOf(p.age).toFixed(1)}" cy="${yOf(p.careerScore).toFixed(1)}" r="5.5"
-      fill="${gradeColor(p.careerScore)}" opacity="0.9" />`).join('');
+  const dots = pts.map(p => {
+    const cx = xOf(p.age), cy = yOf(p.careerScore);
+    const label = labels ? `<text x="${cx.toFixed(1)}" y="${(cy - 11).toFixed(1)}" font-size="13" text-anchor="middle" fill="${th.textDim}">${escXml(shortName(p.name))}</text>` : '';
+    return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="7" fill="${gradeColor(p.careerScore)}" opacity="0.92" stroke="${th.bg}" stroke-width="1.5" />${label}`;
+  }).join('');
   const gridY = [0, 25, 50, 75, 100].map(v => `<line x1="${padL}" y1="${yOf(v).toFixed(1)}" x2="${w - padR}" y2="${yOf(v).toFixed(1)}"
       stroke="${th.gridLine}" stroke-width="1" />
-      <text x="${padL - 8}" y="${(yOf(v) + 4).toFixed(1)}" font-size="10" text-anchor="end" fill="${th.textFaint}">${v}</text>`).join('');
-  const gridX = [18, 22, 26, 30, 34].map(a => `<text x="${xOf(a).toFixed(1)}" y="${h - padB + 16}" font-size="10" text-anchor="middle" fill="${th.textFaint}">${a}</text>`).join('');
-  return `<div style="position:relative;width:${w}px;height:${h}px;">
-      <div style="font-size:14px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:${th.text};margin-bottom:6px;">Squad age – quality</div>
-      <svg width="${w}" height="${h - 24}" viewBox="0 0 ${w} ${h - 24}">
-        <rect x="${peakX1.toFixed(1)}" y="${padT}" width="${(peakX2 - peakX1).toFixed(1)}" height="${plotH}" fill="#38bdf8" opacity="0.10" />
-        <text x="${((peakX1 + peakX2) / 2).toFixed(1)}" y="${padT + 14}" font-size="10" text-anchor="middle" fill="#7dd3fc">Peak age</text>
-        ${gridY}
-        ${gridX}
-        ${dots}
-      </svg>
-    </div>`;
+      <text x="${padL - 10}" y="${(yOf(v) + 5).toFixed(1)}" font-size="${axisTitles ? 16 : 11}" text-anchor="end" fill="${th.textFaint}">${v}</text>`).join('');
+  const gridX = [18, 22, 26, 30, 34].map(a => `<text x="${xOf(a).toFixed(1)}" y="${h - padB + 26}" font-size="${axisTitles ? 16 : 11}" text-anchor="middle" fill="${th.textFaint}">${a}</text>`).join('');
+  const axisTitleSvg = axisTitles ? `
+      <text x="${padL + plotW / 2}" y="${h - 8}" font-size="20" font-weight="700" text-anchor="middle" fill="${th.textDim}">Age</text>
+      <text x="20" y="${padT + plotH / 2}" font-size="20" font-weight="700" text-anchor="middle" fill="${th.textDim}" transform="rotate(-90 20 ${padT + plotH / 2})">Career score</text>` : '';
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
+      <rect x="${peakX1.toFixed(1)}" y="${padT}" width="${(peakX2 - peakX1).toFixed(1)}" height="${plotH}" fill="#38bdf8" opacity="0.10" />
+      <text x="${((peakX1 + peakX2) / 2).toFixed(1)}" y="${padT + (axisTitles ? 20 : 14)}" font-size="${axisTitles ? 15 : 10}" text-anchor="middle" fill="#7dd3fc">Peak age</text>
+      ${gridY}${gridX}${axisTitleSvg}${dots}
+    </svg>`;
+}
+function escXml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function shortName(name) {
+  const parts = String(name || '').trim().split(/\s+/);
+  return parts.length > 1 ? `${parts[0][0]}. ${parts.slice(1).join(' ')}` : name;
 }
 
-// ─── Recommendations panel ──────────────────────────────────────────────────
-function recommendationsHtml(w, h, th, recs, windowBudget) {
-  const bullets = recs.filter(r => (r || '').trim()).map(r => `<div style="display:flex;gap:10px;margin-top:10px;">
-      <span style="color:#ff66c4;font-size:16px;line-height:1.3;">●</span>
-      <span style="font-size:15px;color:${th.text};line-height:1.35;">${esc(r)}</span>
-    </div>`).join('') || `<div style="font-size:12.5px;color:${th.textFaint};margin-top:10px;">No recommendations added yet.</div>`;
+// ─── THE PLAN — 3 numbered recommendation cards + a budget/window pill ─────
+function planCardHtml(w, th, n, rec) {
+  return `<div style="width:${w}px;box-sizing:border-box;">
+      <div style="display:flex;align-items:flex-start;gap:12px;">
+        <span style="flex-shrink:0;font-size:32px;font-weight:900;color:${th.accent};">${n}.</span>
+        <div style="min-width:0;">
+          <div style="font-size:28px;font-weight:800;color:${th.text};line-height:1.25;">${esc(rec.headline || '—')}</div>
+          ${rec.line ? `<div style="margin-top:6px;font-size:22px;color:${th.textDim};line-height:1.3;">${esc(rec.line)}</div>` : ''}
+        </div>
+      </div>
+    </div>`;
+}
+function planHtml(w, h, th, recommendations, windowBudget) {
+  const innerGap = 28;
+  const colW = Math.floor((w - innerGap * 2) / 3);
+  const cards = recommendations.map((r, i) => `<div style="position:absolute;left:${i * (colW + innerGap)}px;top:0;width:${colW}px;">${planCardHtml(colW, th, i + 1, r)}</div>`).join('');
+  const pill = windowBudget ? `<span style="display:inline-block;margin-top:22px;padding:10px 22px;border-radius:30px;
+      background:${th.accent};color:#140a12;font-size:24px;font-weight:800;">${esc(windowBudget)}</span>` : '';
   return `<div style="width:${w}px;height:${h}px;box-sizing:border-box;">
-      <div style="font-size:14px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:${th.text};">Key recommendations</div>
-      ${bullets}
-      ${windowBudget ? `<div style="margin-top:16px;padding-top:14px;border-top:1px solid ${th.panelBorder};
-          font-size:14px;font-weight:700;color:#ff66c4;">${esc(windowBudget)}</div>` : ''}
+      <div style="font-size:38px;font-weight:800;text-transform:uppercase;letter-spacing:.02em;color:${th.accent};margin-bottom:18px;">The Plan</div>
+      <div style="position:relative;height:140px;">${cards}</div>
+      ${pill}
     </div>`;
 }
 
-// ─── Header / footer ────────────────────────────────────────────────────────
-function execHeaderHtml(team, th, headerColor, coach, formation) {
+// ─── Header (shared by both exports; title text is parameterised) ─────────
+function summaryHeaderHtml(team, th, headerColor, coach, formation, titleText) {
   const ink = headerInkFor(headerColor) || { bg: th.headerBg, border: th.headerBorder, text: th.text, textFaint: th.textFaint, accent: th.accent };
   const crestUrl = teamCrest(team.team);
   const logoUrl = leagueLogo(team.league);
@@ -265,12 +309,12 @@ function execHeaderHtml(team, th, headerColor, coach, formation) {
     ? `<img src="${esc(logoUrl)}" style="width:22px;height:22px;object-fit:contain;flex-shrink:0;" />`
     : (flagUrl ? `<img src="${esc(flagUrl)}" style="width:22px;height:15px;object-fit:cover;border-radius:2px;flex-shrink:0;" />` : '');
   const textLeft = crestUrl ? 44 + crestSize + 24 : 44;
-  const nameMaxW = Math.max(160, Math.min(900, W - textLeft - 320));
+  const nameMaxW = Math.max(160, Math.min(900, W - textLeft - 420));
   const subtitle = [
-    `<span style="font-size:19px;color:${ink.text};font-weight:600;">${leagueName}</span>`,
-    team.season ? `<span style="font-size:15px;color:${ink.textFaint};">${esc(team.season)}</span>` : null,
-    `<span style="font-size:15px;color:${ink.textFaint};">${esc(formation)}</span>`,
-    coach ? `<span style="font-size:15px;color:${ink.textFaint};">Coach: ${esc(coach)}</span>` : null,
+    `<span style="font-size:20px;color:${ink.text};font-weight:600;">${leagueName}</span>`,
+    team.season ? `<span style="font-size:20px;color:${ink.textFaint};">${esc(team.season)}</span>` : null,
+    formation ? `<span style="font-size:20px;color:${ink.textFaint};">${esc(formation)}</span>` : null,
+    coach ? `<span style="font-size:20px;color:${ink.textFaint};">Coach: ${esc(coach)}</span>` : null,
   ].filter(Boolean).join('<span style="color:' + ink.textFaint + ';margin:0 8px;">·</span>');
   return `<div style="position:absolute;top:0;left:0;width:${W}px;height:${HDR_H}px;
               background:${ink.bg};border-bottom:1px solid ${ink.border};box-sizing:border-box;z-index:30;">
@@ -281,46 +325,37 @@ function execHeaderHtml(team, th, headerColor, coach, formation) {
         ${badgeHtml}${subtitle}
       </div>
       <div style="position:absolute;right:48px;top:0;height:${HDR_H}px;display:flex;align-items:center;">
-        <div style="font-size:30px;font-weight:800;color:${ink.accent};letter-spacing:.01em;white-space:nowrap;">Executive Summary</div>
+        <div style="font-size:30px;font-weight:800;color:${ink.accent};letter-spacing:.01em;white-space:nowrap;">${esc(titleText)}</div>
       </div>
-    </div>`;
-}
-function execFooterHtml(th) {
-  const words = PRIORITY.map(p => `<span style="color:${p.color};font-weight:700;">${esc(p.label)}</span>`).join('&ensp;&ensp;');
-  return `<div style="position:absolute;left:${MARGIN_X}px;width:${W - 2 * MARGIN_X}px;bottom:18px;height:28px;
-              display:flex;justify-content:space-between;align-items:center;z-index:30;
-              font-size:18px;color:${th.textFaint};letter-spacing:.02em;
-              border-top:1px solid ${th.headerBorder};padding-top:14px;box-sizing:content-box;">
-      <span>${words}</span>
-      <span>Board-level one-page summary</span>
     </div>`;
 }
 
 export function buildExecutiveSummaryElement(data, opts = {}) {
   const { images = {} } = opts;
   setSharedImageMap(images);
-  const { team, overlay, squad, targets, players, chips, kpis, slots, autoNeeds } = data;
+  const { team, overlay, targets, players, chips, kpis, slots, autoNeeds } = data;
   const th = THEMES[overlay.theme] || THEMES.dark;
   const noHeader = overlay.headerColor === 'none';
-  const headerHtml = noHeader ? '' : execHeaderHtml(team, th, overlay.headerColor, overlay.coach, overlay.formation);
-  const bodyTop = noHeader ? GAP : BODY_TOP;
+  const headerHtml = noHeader ? '' : summaryHeaderHtml(team, th, overlay.headerColor, overlay.coach, overlay.formation, 'Executive Summary');
+  const bodyTop = (noHeader ? 24 : HDR_H + GAP);
+  const bodyBottom = H - MARGIN_BOTTOM;
 
-  const kpiH = 110, chipsH = 80, needsH = 100, targetsH = 180, bottomH = 260, gap = 14;
+  const kpiH = 166, chipsH = overlay.showChips ? 92 : 0, planH = 290, gap = GAP;
   let y = bodyTop;
   const kpiHtml = kpiRowHtml(y, kpiH, th, kpis); y += kpiH + gap;
-  const chipsHtml = chipsRowHtml(y, chipsH, th, chips); y += chipsH + gap;
-  const needsHtml = needsStripHtml(y, needsH, th, slots, overlay.needsPriority, overlay.needsText, autoNeeds); y += needsH + gap;
-  const targHtml = targetsRowHtml(y, targetsH, th, targets, players); y += targetsH + gap;
-  const bottomLeftW = 1100, bottomGap = 24, bottomRightW = (W - 2 * MARGIN_X) - bottomLeftW - bottomGap;
-  const bottomHtml = `<div style="position:absolute;left:${MARGIN_X}px;top:${y}px;width:${W - 2 * MARGIN_X}px;height:${bottomH}px;">
-      <div style="position:absolute;left:0;top:0;width:${bottomLeftW}px;height:${bottomH}px;border:1px solid ${th.panelBorder};
-                  border-radius:10px;background:${th.panelBg};box-sizing:border-box;padding:14px 18px;">
-        ${ageQualityChartHtml(bottomLeftW - 36, bottomH - 28, th, squad)}
-      </div>
-      <div style="position:absolute;left:${bottomLeftW + bottomGap}px;top:0;width:${bottomRightW}px;height:${bottomH}px;
-                  border:1px solid ${th.panelBorder};border-radius:10px;background:${th.panelBg};box-sizing:border-box;padding:16px 20px;">
-        ${recommendationsHtml(bottomRightW - 40, bottomH - 32, th, overlay.recommendations, overlay.windowBudget)}
-      </div>
+  const chipsHtml = overlay.showChips ? chipsRowHtml(y, chipsH, th, chips) : '';
+  if (overlay.showChips) y += chipsH + gap;
+  const midTop = y;
+  const midBottom = bodyBottom - planH - gap;
+  const midH = midBottom - midTop;
+  const innerW = W - 2 * MARGIN_X, midGap = 32;
+  const leftW = Math.floor((innerW - midGap) * 0.52), rightW = innerW - leftW - midGap;
+  const midHtml = `<div style="position:absolute;left:${MARGIN_X}px;top:${midTop}px;width:${innerW}px;height:${midH}px;">
+      <div style="position:absolute;left:0;top:0;width:${leftW}px;height:${midH}px;">${needsListHtml(leftW, midH, th, slots, overlay.needsPriority, overlay.needsText, autoNeeds)}</div>
+      <div style="position:absolute;left:${leftW + midGap}px;top:0;width:${rightW}px;height:${midH}px;">${targetsListHtml(rightW, midH, th, targets, players)}</div>
+    </div>`;
+  const planHtmlStr = `<div style="position:absolute;left:${MARGIN_X}px;top:${bodyBottom - planH}px;width:${innerW}px;height:${planH}px;">
+      ${planHtml(innerW, planH, th, overlay.recommendations, overlay.windowBudget)}
     </div>`;
 
   const container = document.createElement('div');
@@ -334,10 +369,40 @@ export function buildExecutiveSummaryElement(data, opts = {}) {
       ${headerHtml}
       ${kpiHtml}
       ${chipsHtml}
-      ${needsHtml}
-      ${targHtml}
-      ${bottomHtml}
-      ${execFooterHtml(th)}
+      ${midHtml}
+      ${planHtmlStr}
+    </div>`;
+  document.body.appendChild(container);
+  return container;
+}
+
+// ─── Squad Age Profile — a separate, standalone 1920x1080 export ──────────
+export function buildSquadAgeProfileElement(data, opts = {}) {
+  const { images = {} } = opts;
+  setSharedImageMap(images);
+  const { team, overlay, squad } = data;
+  const th = THEMES[overlay.theme] || THEMES.dark;
+  const noHeader = overlay.headerColor === 'none';
+  const headerHtml = noHeader ? '' : summaryHeaderHtml(team, th, overlay.headerColor, overlay.coach, overlay.formation, 'Squad Age Profile');
+  const bodyTop = (noHeader ? 24 : HDR_H + GAP);
+  const bodyBottom = H - MARGIN_BOTTOM;
+  const bodyH = bodyBottom - bodyTop;
+  const innerW = W - 2 * MARGIN_X;
+
+  const chart = ageQualityChartSvg(innerW - 40, bodyH - 40, th, squad, { labels: true, axisTitles: true });
+  const container = document.createElement('div');
+  container.style.position = 'fixed';
+  container.style.left = '-10000px';
+  container.style.top = '0';
+  container.innerHTML = `
+    <div id="sap-root" style="width:${W}px;height:${H}px;position:relative;overflow:hidden;
+                background:${th.bg};font-family:'Montserrat',sans-serif;color:#fff;">
+      <style>${MONTSERRAT_EMBED_CSS}</style>
+      ${headerHtml}
+      <div style="position:absolute;left:${MARGIN_X}px;top:${bodyTop}px;width:${innerW}px;height:${bodyH}px;
+                  border:1px solid ${th.panelBorder};border-radius:12px;background:${th.panelBg};box-sizing:border-box;padding:20px;">
+        ${chart}
+      </div>
     </div>`;
   document.body.appendChild(container);
   return container;
@@ -370,7 +435,7 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
   useEffect(() => {
     if (!team) return;
     const saved = execSummaryStore.load(team);
-    if (saved) { setOverlay({ ...emptyOverlay(), ...saved }); return; }
+    if (saved) { setOverlay({ ...emptyOverlay(), ...saved, kpiKeys: (saved.kpiKeys && saved.kpiKeys.length === 4) ? saved.kpiKeys : DEFAULT_KPI_KEYS.slice() }); return; }
     const board = boardForClub(team);
     setOverlay({
       ...emptyOverlay(),
@@ -416,15 +481,19 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
   const loansIn = useMemo(() => squad.filter(p => p.onLoan).length, [squad]);
   const leagueSize = team ? leagueSizeFor(team, allTeams) : null;
 
-  const kpis = [
-    { label: 'Squad size', value: squad.length || '—' },
-    { label: 'Avg age', value: avgAge != null ? avgAge.toFixed(1) : '—' },
-    { label: 'Avg career score', value: avgScore != null ? avgScore.toFixed(1) : '—', sub: scoreRank ? `${scoreRank.rank} of ${scoreRank.size} in league` : (leagueSize ? `of ${leagueSize} in league` : '') },
-    { label: 'Total xValue', value: totalXValue ? formatMoney(totalXValue) : '—' },
-    { label: 'Contracts expiring', value: `${contractCounts.thisSeason} / ${contractCounts.next}`, sub: 'This season / next' },
-    { label: 'ESC slots', value: `${overlay.escUsed || '0'} / ${overlay.escAvailable || '?'}`, sub: 'Used / available' },
-    { label: 'Loans', value: `${loansIn} / ${overlay.loansOut || '0'}`, sub: 'In / out' },
-  ];
+  const kpiValueFor = (key) => {
+    switch (key) {
+      case 'squadSize': return { label: 'Squad size', value: squad.length || '—' };
+      case 'avgAge': return { label: 'Avg age', value: avgAge != null ? avgAge.toFixed(1) : '—' };
+      case 'avgScore': return { label: 'Avg career score', value: avgScore != null ? avgScore.toFixed(1) : '—', sub: scoreRank ? `${scoreRank.rank} of ${scoreRank.size} in league` : (leagueSize ? `of ${leagueSize} in league` : '') };
+      case 'totalXValue': return { label: 'Total xValue', value: totalXValue ? formatMoney(totalXValue) : '—' };
+      case 'contractsExpiring': return { label: 'Contracts expiring', value: `${contractCounts.thisSeason} / ${contractCounts.next}`, sub: 'This season / next' };
+      case 'escSlots': return { label: 'ESC slots', value: `${overlay.escUsed || '0'} / ${overlay.escAvailable || '—'}`, sub: 'Used / available' };
+      case 'loans': return { label: 'Loans', value: `${loansIn} / ${overlay.loansOut || '0'}`, sub: 'In / out' };
+      default: return { label: key, value: '—' };
+    }
+  };
+  const kpis = overlay.kpiKeys.map(kpiValueFor);
   const chips = [
     { label: 'Possession', score: team ? team.possession : null },
     { label: 'Pressing', score: team ? team.pressing : null },
@@ -437,20 +506,36 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
   const patch = (p) => setOverlay(o => ({ ...o, ...p }));
   const save = () => { if (team) execSummaryStore.save(team, overlay); };
 
-  const handleDownload = async () => {
+  const toggleKpi = (key) => {
+    const has = overlay.kpiKeys.includes(key);
+    if (has) {
+      if (overlay.kpiKeys.length <= 1) return;
+      patch({ kpiKeys: overlay.kpiKeys.filter(k => k !== key) });
+    } else {
+      if (overlay.kpiKeys.length >= 4) return;
+      patch({ kpiKeys: [...overlay.kpiKeys, key] });
+    }
+  };
+
+  const handleDownload = async (kind = 'summary') => {
     if (!team) return;
     setDownloading(true); setProgress('Loading images…'); setError('');
     let el = null;
     try {
       const { toPng } = await import('html-to-image');
       const urls = [teamCrest(team.team), leagueLogo(team.league), leagueFlag(team.league)];
-      targets.forEach(t => {
-        if (t.kind === 'player') { urls.push(photoUrl(t.name, t.team)); if (t.team) urls.push(teamCrest(t.team)); }
-      });
+      if (kind === 'summary') {
+        targets.forEach(t => {
+          if (t.kind === 'player') { urls.push(photoUrl(t.name, t.team)); if (t.team) urls.push(teamCrest(t.team)); }
+        });
+      }
       const images = await preloadImages(urls.filter(Boolean), (d, t2) => setProgress(`Images ${d}/${t2}`));
       setProgress('Rendering…');
-      el = buildExecutiveSummaryElement({ team, overlay, squad, targets, players, chips, kpis, slots, autoNeeds }, { images });
-      const cardNode = el.querySelector('#es-root') || el;
+      el = kind === 'summary'
+        ? buildExecutiveSummaryElement({ team, overlay, targets, players, chips, kpis, slots, autoNeeds }, { images })
+        : buildSquadAgeProfileElement({ team, overlay, squad }, { images });
+      const rootId = kind === 'summary' ? '#es-root' : '#sap-root';
+      const cardNode = el.querySelector(rootId) || el;
       const opts = {
         width: W, height: H, pixelRatio: 1, backgroundColor: THEMES[overlay.theme].bg,
         cacheBust: false, fontEmbedCSS: MONTSERRAT_EMBED_CSS,
@@ -458,7 +543,8 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
       };
       await toPng(cardNode, opts);
       const dataUrl = await toPng(cardNode, opts);
-      await deliverPng(dataUrl, `${String(team.team).replace(/\s+/g, '_')}_executive_summary.png`);
+      const suffix = kind === 'summary' ? 'executive_summary' : 'squad_age_profile';
+      await deliverPng(dataUrl, `${String(team.team).replace(/\s+/g, '_')}_${suffix}.png`);
     } catch (e) {
       console.error('[ExecutiveSummary] download failed:', e);
       setError(String((e && e.message) || e));
@@ -494,7 +580,7 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
             </div>
 
             <div style={UI.block}>
-              <label style={UI.label}>Formation (needs strip)</label>
+              <label style={UI.label}>Formation (position needs source)</label>
               <select style={UI.select} value={overlay.formation} onChange={e => patch({ formation: e.target.value })}>
                 {Object.keys(FORMATIONS).map(f => <option key={f} value={f}>{f}</option>)}
               </select>
@@ -539,6 +625,22 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+              <label style={UI.label}>KPI tiles — pick exactly 4</label>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {KPI_CATALOG.map(k => {
+                  const on = overlay.kpiKeys.includes(k.key);
+                  return (
+                    <button key={k.key} onClick={() => toggleKpi(k.key)}
+                      style={{ padding: '5px 9px', borderRadius: 6, fontSize: 10.5, fontWeight: 700, cursor: 'pointer',
+                               border: `1px solid ${on ? '#3b7de8' : '#1e2d45'}`, background: on ? '#0e2040' : 'transparent',
+                               color: on ? '#93c5fd' : '#8b98ad' }}>{k.label}</button>
+                  );
+                })}
+              </div>
+              <div style={UI.note}>{overlay.kpiKeys.length}/4 selected.</div>
+            </div>
+
+            <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
               <label style={UI.label}>ESC &amp; loans (no data field — type if known)</label>
               <div style={{ display: 'flex', gap: 6 }}>
                 <input style={{ ...UI.input, flex: 1 }} value={overlay.escUsed} onChange={e => patch({ escUsed: e.target.value })} placeholder="ESC used" />
@@ -549,7 +651,14 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Position needs (auto-pulled from a saved Key Targets board where one exists)</label>
+              <label style={{ ...UI.label, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                <input type="checkbox" checked={overlay.showChips} onChange={e => patch({ showChips: e.target.checked })} />
+                Show team performance chips (optional, off by default)
+              </label>
+            </div>
+
+            <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+              <label style={UI.label}>Position needs (auto-pulled from a saved Key Targets board where one exists — only flagged positions show, max 5)</label>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 260, overflowY: 'auto' }}>
                 {slots.map(slot => (
                   <div key={slot.id} style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
@@ -569,26 +678,31 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Top targets (up to 6 — auto-seeded from a saved Key Targets board)</label>
+              <label style={UI.label}>Top targets (max 4 — auto-seeded from a saved Key Targets board)</label>
               {targets.map((t, i) => (
                 <div key={t.id || i} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 0', borderBottom: '1px solid #101a2c' }}>
                   <span style={{ flex: 1, minWidth: 0, fontSize: 11, color: '#c8d2e0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.name}</span>
                   <button onClick={() => patch({ targets: targets.filter((_, j) => j !== i) })} style={{ background: 'transparent', border: 'none', color: '#64748b', fontSize: 13, cursor: 'pointer' }}>×</button>
                 </div>
               ))}
-              {targets.length < 6 && (
+              {targets.length < 4 && (
                 <TargetAdder players={players} onAdd={(t) => patch({ targets: [...targets, t] })} />
               )}
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Key recommendations (3 bullets)</label>
+              <label style={UI.label}>The Plan — 3 numbered recommendations</label>
               {[0, 1, 2].map(i => (
-                <input key={i} style={{ ...UI.input, marginBottom: 6 }} value={overlay.recommendations[i] || ''}
-                  onChange={e => { const r = [...overlay.recommendations]; r[i] = e.target.value; patch({ recommendations: r }); }}
-                  placeholder={`Recommendation ${i + 1}`} />
+                <div key={i} style={{ marginBottom: 8, paddingBottom: 8, borderBottom: i < 2 ? '1px solid #101a2c' : 'none' }}>
+                  <input style={{ ...UI.input, marginBottom: 4 }} value={overlay.recommendations[i]?.headline || ''}
+                    onChange={e => { const r = overlay.recommendations.map(x => ({ ...x })); r[i].headline = e.target.value; patch({ recommendations: r }); }}
+                    placeholder={`Recommendation ${i + 1} headline`} />
+                  <input style={UI.input} value={overlay.recommendations[i]?.line || ''}
+                    onChange={e => { const r = overlay.recommendations.map(x => ({ ...x })); r[i].line = e.target.value; patch({ recommendations: r }); }}
+                    placeholder="Short line" />
+                </div>
               ))}
-              <input style={UI.input} value={overlay.windowBudget} onChange={e => patch({ windowBudget: e.target.value })} placeholder="Window / budget line, e.g. January 2027 · £20m net" />
+              <input style={UI.input} value={overlay.windowBudget} onChange={e => patch({ windowBudget: e.target.value })} placeholder="Budget / window pill, e.g. Budget £5m · January 2027" />
             </div>
 
             <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
@@ -597,10 +711,15 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
 
             {error && <div style={{ ...UI.note, color: '#f87171' }}>{error}</div>}
 
-            <button onClick={handleDownload} disabled={downloading}
+            <button onClick={() => handleDownload('summary')} disabled={downloading}
               style={{ width: '100%', padding: '10px 0', borderRadius: 8, border: 'none', cursor: downloading ? 'default' : 'pointer',
                        background: downloading ? '#1e2d45' : '#3b7de8', color: '#fff', fontWeight: 800, fontSize: 12.5 }}>
-              {downloading ? (progress || 'Working…') : 'Download PNG (1920×1080)'}
+              {downloading ? (progress || 'Working…') : 'Download Executive Summary (1920×1080)'}
+            </button>
+            <button onClick={() => handleDownload('ageProfile')} disabled={downloading}
+              style={{ width: '100%', marginTop: 8, padding: '10px 0', borderRadius: 8, cursor: downloading ? 'default' : 'pointer',
+                       border: '1px solid #3b7de8', background: 'transparent', color: '#93c5fd', fontWeight: 800, fontSize: 12.5 }}>
+              {downloading ? (progress || 'Working…') : 'Download Squad Age Profile (1920×1080)'}
             </button>
           </>
         )}
@@ -614,7 +733,7 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
 
 // Minimal search-to-add control for the Top Targets list — the same
 // search-then-pick shape as KeyTargetsBoard's TargetSlotEditor, simplified
-// to a flat max-6 list rather than one search per formation slot.
+// to a flat max-4 list rather than one search per formation slot.
 function TargetAdder({ players, onAdd }) {
   const [q, setQ] = useState('');
   const results = useMemo(() => {
