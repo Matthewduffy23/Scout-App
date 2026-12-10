@@ -7,6 +7,8 @@
 // screens need identically (priority dots, the 6-group position bucket used
 // by Position Review and reused by Executive Summary's needs strip grouping).
 import { canon, posTok, esc } from './TeamReport';
+import { CANVA_W, headerInkFor } from './Pitch';
+import { teamCrest, leagueFlag, leagueLogo, leagueDisplayName } from './cardAssets';
 
 // Minimal **bold** markdown for the typed paragraph fields on these export
 // pages — escapes HTML first (untrusted typed text), then turns the
@@ -18,6 +20,54 @@ export function mdBold(s) {
 }
 
 export const clubKey = (team) => `${String(team && team.team).trim().toLowerCase()}|${String(team && team.league).trim().toLowerCase().replace(/\.$/, '')}`;
+
+// ─── Shared slim page header — "all three pages share one look" (2026-12-10):
+// pink caps title top-left, small crest+club+league+season top-right, thin
+// divider, no filled colour band by default (headerColor stays an opt-in
+// slim accent bar only). Ported from Position Review's original
+// reviewHeaderHtml and now the one header every recruitment-plan export
+// (Position Review / Executive Summary / Key Targets) renders through, so
+// none of the three can silently drift from the others again.
+export const PAGE_W = CANVA_W;
+export const PAGE_MARGIN_X = 48;
+const ACCENT_BAR_H = 6, HDR_H = 118;
+export const PAGE_HEADER_H = ACCENT_BAR_H + HDR_H;
+export function pageHeaderHtml(team, th, headerColor, titleText) {
+  const accentColor = (headerColor && headerColor !== 'none') ? headerColor : th.accent;
+  const accentBar = headerColor === 'none' ? '' : `<div style="position:absolute;left:0;top:0;width:${PAGE_W}px;height:${ACCENT_BAR_H}px;background:${accentColor};"></div>`;
+  const crestUrl = team ? teamCrest(team.team) : null;
+  const logoUrl = team ? leagueLogo(team.league) : null;
+  const flagUrl = team ? leagueFlag(team.league) : null;
+  const leagueName = team ? esc(leagueDisplayName ? leagueDisplayName(team.league) : team.league) : '';
+  const badgeHtml = logoUrl
+    ? `<img src="${esc(logoUrl)}" style="width:20px;height:20px;object-fit:contain;flex-shrink:0;" />`
+    : (flagUrl ? `<img src="${esc(flagUrl)}" style="width:20px;height:14px;object-fit:cover;border-radius:2px;flex-shrink:0;" />` : '');
+  const crestHtml = crestUrl ? `<img src="${esc(crestUrl)}" style="width:52px;height:52px;object-fit:contain;flex-shrink:0;" />` : '';
+  const clubBlock = team ? `<div style="position:absolute;right:${PAGE_MARGIN_X}px;top:${ACCENT_BAR_H + 10}px;display:flex;align-items:center;gap:14px;">
+        ${crestHtml}
+        <div>
+          <div style="font-size:28px;font-weight:800;color:${th.text};white-space:nowrap;max-width:420px;overflow:hidden;text-overflow:ellipsis;">${esc(team.team)}</div>
+          <div style="margin-top:4px;display:flex;align-items:center;gap:7px;">
+            ${badgeHtml}<span style="font-size:20px;color:${th.textDim};font-weight:600;">${leagueName}${team.season ? ` · ${esc(team.season)}` : ''}</span>
+          </div>
+        </div>
+      </div>` : '';
+  return `<div style="position:absolute;top:0;left:0;width:${PAGE_W}px;height:${PAGE_HEADER_H}px;box-sizing:border-box;z-index:30;">
+      ${accentBar}
+      <div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${ACCENT_BAR_H + 20}px;font-size:58px;font-weight:800;color:${th.accent};
+                  text-transform:uppercase;letter-spacing:-.5px;line-height:1;">${esc(titleText)}</div>
+      ${clubBlock}
+      <div style="position:absolute;left:${PAGE_MARGIN_X}px;right:${PAGE_MARGIN_X}px;bottom:0;height:1px;background:${th.panelBorder};"></div>
+    </div>`;
+}
+
+// Ordinal formatter for league-rank display (Position Review's "4th of 24
+// CBs" / Key Targets' optional rank column) — one small shared helper rather
+// than reimplementing 1st/2nd/3rd/4th twice.
+export function ordinal(n) {
+  const s = ['th', 'st', 'nd', 'rd'], v = n % 100;
+  return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
+}
 
 function loadStore(key) {
   try {
@@ -92,19 +142,57 @@ export function groupFor(p) {
 }
 
 // ─── Position Review: status chip vocab ────────────────────────────────────
-// Fixed labels + colours, per Matty's spec (2026-12-10 redesign) — a squad-
-// planning decision per player, not a starter/rotation/backup depth ranking
-// (that distinction is still visible in the row order + minutes bar itself).
+// Fixed keys/colours, per Matty's 2026-12-10 tidy-up spec — a squad-planning
+// decision per player, not a starter/rotation/backup depth ranking (that
+// distinction is still visible in the row order + minutes bar itself).
+// "On Loan" (yellow, currently out at another club) is now distinct from
+// "Loaned Out" (purple, club's decision to send this player out) — the old
+// single 'loan' key covered both, which was the thing being split apart.
+// Labels are editable per club (see resolveStatusLabel) — these are only the
+// defaults shown until the user types a replacement.
 export const STATUS_CHIPS = [
   { key: 'keep', label: 'Keep', color: '#22c55e' },
   { key: 'new_contract', label: 'New Contract', color: '#3b82f6' },
+  { key: 'on_loan', label: 'On Loan', color: '#eab308' },
   { key: 'unclear', label: 'Unclear', color: '#94a3b8' },
   { key: 'sell', label: 'Sell or Release', color: '#ef4444' },
-  { key: 'loan', label: 'Loan', color: '#a855f7' },
+  { key: 'loaned_out', label: 'Loaned Out', color: '#a855f7' },
   { key: 'out', label: 'Out', color: '#64748b' },
 ];
 export const statusColor = (key) => (STATUS_CHIPS.find(s => s.key === key) || {}).color || '#94a3b8';
 export const statusLabel = (key) => (STATUS_CHIPS.find(s => s.key === key) || {}).label || '—';
+// Per-club editable override of a status's display label (colour/key stay
+// fixed) — `labels` is overlay.statusLabels, a plain {key: text} map.
+export const resolveStatusLabel = (key, labels) => (labels && labels[key]) || statusLabel(key);
+
+// Small tag-chip catalog for Position Review's optional per-player tags
+// (multi-select presets + free-typed, stored as a string array on the
+// player's override) — "Covers" is added automatically (not listed here)
+// when a player from another position group is added to a group's list.
+export const TAG_CATALOG = ['Youth prospect', 'Can cover here', 'Loaned out'];
+export const COVERS_TAG = 'Covers';
+
+// Role tags for Position Review's "N DEPTH (PLANNED)" list.
+export const DEPTH_ROLES = [
+  { key: 'starter', label: 'Starter' },
+  { key: 'rotation', label: 'Rotation' },
+  { key: 'cover', label: 'Cover' },
+];
+
+// ─── Key Targets list / Executive Summary "Lead Targets": a different,
+// recruitment-stage status vocab from Position Review's own (these describe
+// how badly a transfer target is wanted, not what to do with an existing
+// squad player) — editable labels, same convention as STATUS_CHIPS.
+export const TARGET_STATUS_CHIPS = [
+  { key: 'top_target', label: 'Top Target', color: '#22c55e' },
+  { key: 'priority', label: 'Priority', color: '#f97316' },
+  { key: 'monitor', label: 'Monitor', color: '#eab308' },
+  { key: 'depth_option', label: 'Depth Option', color: '#3b82f6' },
+  { key: 'unavailable', label: 'Unavailable', color: '#64748b' },
+];
+export const targetStatusColor = (key) => (TARGET_STATUS_CHIPS.find(s => s.key === key) || {}).color || '#94a3b8';
+export const targetStatusLabel = (key) => (TARGET_STATUS_CHIPS.find(s => s.key === key) || {}).label || '—';
+export const resolveTargetStatusLabel = (key, labels) => (labels && labels[key]) || targetStatusLabel(key);
 
 // Auto status guess — a starting point the user overrides per player.
 // `yearsLeft` is contractLeft's own cy-minus-seasonEndYear number (the caller
@@ -112,7 +200,7 @@ export const statusLabel = (key) => (STATUS_CHIPS.find(s => s.key === key) || {}
 // next to the name, so it's cheaper to pass the number through than
 // re-derive it here).
 export function autoStatus(p, yearsLeft) {
-  if (p.onLoan) return 'loan';
+  if (p.onLoan) return 'on_loan';
   if (yearsLeft != null && yearsLeft <= 0) return 'unclear';
   return 'keep';
 }
