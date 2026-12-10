@@ -26,6 +26,7 @@ import CoachPanel from './CoachPanel';
 import TeamReport from './TeamReport';
 import SquadDepth from './SquadDepth';
 import ExecutiveSummary from './ExecutiveSummary';
+import PositionReview from './PositionReview';
 import TeamScatter from './TeamScatter';
 import { useIsMobile } from './utils';
 import { leagueLabel } from './cardAssets';
@@ -169,6 +170,7 @@ export default function TeamIndex({ players = [], physicalData = null }) {
   const [reportTeam, setReportTeam] = useState(null); // Team All-in-One report (TeamReport.js)
   const [depthTeam, setDepthTeam] = useState(null); // Squad Depth / Best XI (SquadDepth.js)
   const [summaryTeam, setSummaryTeam] = useState(null); // Executive Summary (ExecutiveSummary.js)
+  const [reviewTeam, setReviewTeam] = useState(null); // Position Review (PositionReview.js)
   const [mainView, setMainView] = useState('table'); // 'table' | 'scatter' — results as table or scatter chart
 
   useEffect(() => {
@@ -1083,6 +1085,11 @@ export default function TeamIndex({ players = [], physicalData = null }) {
                               onClick={e => { e.stopPropagation(); setSummaryTeam({ ...t, crest: teamCrest(t.team) }); }}
                               style={{ marginLeft: 4, padding: '1px 6px', borderRadius: 4, border: '1px solid #1e2d45', background: 'transparent', color: '#64748b', fontSize: 9, fontWeight: 700, letterSpacing: '0.06em', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
                             >SUMMARY</button>
+                            <button
+                              title="Position Review (1920x1080 export)"
+                              onClick={e => { e.stopPropagation(); setReviewTeam({ ...t, crest: teamCrest(t.team) }); }}
+                              style={{ marginLeft: 4, padding: '1px 6px', borderRadius: 4, border: '1px solid #1e2d45', background: 'transparent', color: '#64748b', fontSize: 9, fontWeight: 700, letterSpacing: '0.06em', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
+                            >REVIEW</button>
                           </span>
                         </td>
                         <td style={T.td}>{leagueLabel(t.league)}</td>
@@ -1186,6 +1193,16 @@ export default function TeamIndex({ players = [], physicalData = null }) {
                         borderRadius: 12, overflow: 'hidden', display: 'flex', border: '1px solid #1e2d45',
                         boxShadow: '0 8px 40px rgba(0,0,0,.7)' }}>
             <ExecutiveSummary players={players} allTeams={all} initialTeam={summaryTeam} onClose={() => setSummaryTeam(null)} />
+          </div>
+        </div>
+      )}
+      {reviewTeam && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.85)', zIndex: 9999, display: 'flex' }}
+             onClick={e => { if (e.target === e.currentTarget) setReviewTeam(null); }}>
+          <div style={{ background: '#09111e', margin: 'auto', width: '94vw', maxWidth: 1400, height: '90vh',
+                        borderRadius: 12, overflow: 'hidden', display: 'flex', border: '1px solid #1e2d45',
+                        boxShadow: '0 8px 40px rgba(0,0,0,.7)' }}>
+            <PositionReview players={players} allTeams={all} initialTeam={reviewTeam} onClose={() => setReviewTeam(null)} />
           </div>
         </div>
       )}

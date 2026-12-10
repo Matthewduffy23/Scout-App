@@ -14,6 +14,7 @@ import { ALL_SEASONS } from './constants';
 import { leaguePhysicalPool, compositeOf, subjectPhysicalRecord, quartilesOf, quartileColor } from './NextMoveSheet';
 import KeyTargetsBoard from './KeyTargetsBoard';
 import ExecutiveSummary from './ExecutiveSummary';
+import PositionReview from './PositionReview';
 
 // ─── "vs Top 5 leagues" dot-scatter (Phase A item 3) ───────────────────────
 // Same live-pool benchmark engine as Next Move Sheet's own Physical
@@ -1410,6 +1411,9 @@ export default function CustomScatter({ players = [], physicalData = null }) {
   if (scatterMode === 'summary') {
     return <ExecutiveSummary players={players} onBack={() => setScatterMode('scatter')} />;
   }
+  if (scatterMode === 'review') {
+    return <PositionReview players={players} onBack={() => setScatterMode('scatter')} />;
+  }
 
   if (!parsed) {
     return (
@@ -1425,6 +1429,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
           <div style={{ display:'flex', gap:6, flexShrink:0 }}>
             <button style={btn} onClick={() => setScatterMode('board')}>📋 Key Targets Board</button>
             <button style={btn} onClick={() => setScatterMode('summary')}>📄 Executive Summary</button>
+            <button style={btn} onClick={() => setScatterMode('review')}>📝 Position Review</button>
           </div>
         </div>
         {physicalData && <div>{manualToggleBtn}{manualPanel}</div>}
@@ -1450,6 +1455,7 @@ export default function CustomScatter({ players = [], physicalData = null }) {
         {physicalData && manualToggleBtn}
         <button style={{ ...btn, marginLeft:'auto' }} onClick={() => setScatterMode('board')}>📋 Key Targets Board</button>
         <button style={btn} onClick={() => setScatterMode('summary')}>📄 Executive Summary</button>
+        <button style={btn} onClick={() => setScatterMode('review')}>📝 Position Review</button>
         <button style={btn} onClick={clear}>⬆ Upload a different file</button>
       </div>
       {manualPanel}
