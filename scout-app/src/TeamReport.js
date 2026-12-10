@@ -3052,7 +3052,7 @@ export function newSigningsPanelHtml(w, h, rows, season, feeValues = {}, xValueO
 
 // Compact money for the departures row — the squad-value formatter lives in
 // constants.js and isn't imported here.
-function formatMoney(v) {
+export function formatMoney(v) {
   const n = Number(v);
   if (!n || isNaN(n)) return '';
   if (n >= 1e6) return `£${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}m`;
