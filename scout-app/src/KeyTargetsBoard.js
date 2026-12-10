@@ -26,7 +26,7 @@
 // and Next Move Sheet's ClubPickerInput + THEMES, rather than building a
 // second club-search control or a second light/dark token set.
 import React, { useState, useMemo, useEffect } from 'react';
-import { MONTSERRAT_EMBED_CSS, teamCrest, leagueFlag, leagueDisplayName } from './cardAssets';
+import { MONTSERRAT_EMBED_CSS, teamCrest, leagueFlag } from './cardAssets';
 import { useIsMobile, deliverPng, extractClubColors } from './utils';
 import { photoUrl } from './photoName';
 import {
@@ -35,12 +35,16 @@ import {
 } from './TeamReport';
 import {
   FORMATIONS, buildXI, faceImage, FACE_BG, SILHOUETTE,
-  CANVA_W, CANVA_H, CPX, CPY, CPW, CPH, landscapePitchHtml, canvaSlotPx, canvaBadgeHtml, headerInkFor,
+  CANVA_W, CANVA_H, CPX, CPY, CPW, CPH, landscapePitchHtml, canvaSlotPx, canvaBadgeHtml,
   HEADER_COLOR_PRESETS,
 } from './Pitch';
 import { THEMES, ClubPickerInput } from './NextMoveSheet';
 import { loadBoards, upsertBoard, deleteBoard } from './boardStorage';
 import { squadFor } from './SquadDepth';
+import {
+  pageHeaderHtml, PAGE_HEADER_H, leagueRankFor, targetListRowHtml, targetListRowHeight,
+  TARGET_STATUS_CHIPS, resolveTargetStatusLabel,
+} from './recruitmentShared';
 
 const W = CANVA_W, H = CANVA_H;
 const FORMATION_NAMES = Object.keys(FORMATIONS);
@@ -68,8 +72,9 @@ const GROUP_ORDER = ['GK', 'Defence', 'Midfield', 'Attack'];
 
 function emptyBoard(formation) {
   return {
-    id: null, name: 'Untitled board', formation, theme: 'dark', headerColor: null, layout: 'pitch',
+    id: null, name: 'Untitled board', formation, theme: 'dark', headerColor: null, layout: 'list',
     club: null, needs: {}, targets: {}, hideEmpty: false, levelLabels: {}, showCurrentSquad: false,
+    scoreMode: 'hidden', statusLabels: {},
   };
 }
 function templateBoard(formation) {
@@ -152,6 +157,15 @@ function TargetSlotEditor({ slot, board, setBoard, players }) {
                 placeholder="Window (e.g. January 2027)"
                 style={{ ...UI.input, flex: 1, padding: '2px 5px', fontSize: 9.5 }} />
             </div>
+            <div style={{ display: 'flex', gap: 3, marginTop: 4, flexWrap: 'wrap' }}>
+              {TARGET_STATUS_CHIPS.map(s => (
+                <button key={s.key} onClick={() => patchTarget(t.id, { status: t.status === s.key ? null : s.key })}
+                  style={{ padding: '2px 6px', borderRadius: 4, fontSize: 8.5, fontWeight: 700, cursor: 'pointer',
+                           border: `1px solid ${s.color}`, background: t.status === s.key ? s.color + '33' : 'transparent', color: s.color }}>{resolveTargetStatusLabel(s.key, board.statusLabels)}</button>
+              ))}
+            </div>
+            <input value={t.note ?? ''} onChange={e => patchTarget(t.id, { note: e.target.value })}
+              placeholder="Note (list view only, up to 2 lines)…" style={{ ...UI.input, marginTop: 4, padding: '2px 5px', fontSize: 9.5 }} />
           </div>
         ))}
         {open && (
@@ -187,7 +201,7 @@ function TargetSlotEditor({ slot, board, setBoard, players }) {
 // + "current squad" carries the same guarantee).
 const TARGETS_SHOWN = 2;
 const CURRENT_SQUAD_DEPTH = 1; // starter + 1 bench, shown in white under targets
-const KTB_HDR_H = 150, KTB_FOOT_H = 64, KTB_GAP = 16;
+const KTB_FOOT_H = 64, KTB_GAP = 16;
 
 // Big bold caps name in the target's level colour, with one small faint line
 // underneath — fee (typed, or the model's xValue if no fee was typed), age,
@@ -278,44 +292,73 @@ function boardColumnsHtml(slots, board, th, topY, squadXi, showCurrentSquad) {
   return `<div style="position:absolute;left:0;top:0;width:${W}px;height:${H}px;z-index:10;">${cols}</div>`;
 }
 
-// ─── Header / footer bars (Item 6) ─────────────────────────────────────────
-// Same look as Squad Depth's header/footer (squadDepthHeaderHtml/
-// squadDepthFooterHtml in SquadDepth.js — identical sizes, fonts and layout,
-// kept as a local copy here rather than importing those directly, since
-// Squad Depth's version is keyed to a required `team` + depth/Best-XI mode
-// and this board's identity (optional club, board name, formation/layout)
-// doesn't map cleanly onto that without changing Squad Depth's own, already-
-// proven function).
-function keyTargetsHeaderHtml(board, th, headerColor) {
-  const ink = headerInkFor(headerColor) || { bg: th.headerBg, border: th.headerBorder, text: th.text, textFaint: th.textFaint, accent: th.accent };
-  const crestUrl = board.club ? teamCrest(board.club.team) : null;
-  const flagUrl = board.club ? leagueFlag(board.club.league) : null;
-  const crestSize = 98, crestTop = Math.round((KTB_HDR_H - crestSize) / 2);
-  const crestHtml = crestUrl
-    ? `<img src="${esc(crestUrl)}" style="position:absolute;left:44px;top:${crestTop}px;width:${crestSize}px;height:${crestSize}px;object-fit:contain;" />`
-    : '';
-  const textLeft = crestUrl ? 44 + crestSize + 24 : 44;
-  const nameMaxW = Math.max(160, Math.min(900, W - textLeft - 260));
-  const bigName = board.club ? board.club.team : (board.name || 'Key Targets');
-  const subtitleParts = [];
-  if (board.club) {
-    subtitleParts.push(flagUrl ? `<img src="${esc(flagUrl)}" style="width:24px;height:16px;object-fit:cover;border-radius:2px;flex-shrink:0;" />` : '');
-    subtitleParts.push(`<span style="font-size:19px;color:${ink.text};font-weight:600;white-space:nowrap;">${esc(leagueDisplayName ? leagueDisplayName(board.club.league) : board.club.league)}</span>`);
+// ─── List layout (2026-12-10 tidy-up) — the new default: a flat, grouped
+// shortlist (GK / Defence / Midfield / Attack, the same 4 recruiter buckets
+// Columns already uses) rather than a pitch or formation-slot grid, paced to
+// fit ~12-15 targets on one page and auto-paginating past that by real pixel
+// budget (not a hardcoded row count), so a page of unusually note-heavy rows
+// can never silently clip.
+function listTargetsFlat(board, slots) {
+  const out = [];
+  for (const slot of slots) {
+    const group = GROUP_FOR_LABEL[slot.label] || 'Midfield';
+    for (const t of (board.targets[slot.id] || [])) out.push({ ...t, position: slot.label, group });
   }
-  subtitleParts.push(`<span style="font-size:15px;color:${ink.textFaint};">${board.club ? '· ' : ''}${esc(board.layout === 'columns' ? 'Columns' : board.formation)}</span>`);
-  return `<div style="position:absolute;top:0;left:0;width:${W}px;height:${KTB_HDR_H}px;
-              background:${ink.bg};border-bottom:1px solid ${ink.border};box-sizing:border-box;z-index:30;">
-      ${crestHtml}
-      <div style="position:absolute;left:${textLeft}px;top:26px;font-size:38px;font-weight:800;color:${ink.text};
-                  white-space:nowrap;max-width:${nameMaxW}px;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.3px;">${esc(bigName)}</div>
-      <div style="position:absolute;left:${textLeft}px;top:82px;display:flex;align-items:center;gap:9px;">
-        ${subtitleParts.join('')}
-      </div>
-      <div style="position:absolute;right:48px;top:0;height:${KTB_HDR_H}px;display:flex;align-items:center;">
-        <div style="font-size:30px;font-weight:800;color:${ink.accent};letter-spacing:.01em;white-space:nowrap;">${esc(board.club ? (board.name || 'Key Targets') : 'Key Targets')}</div>
-      </div>
-    </div>`;
+  return out;
 }
+const LIST_ROW_GAP = 10, LIST_GROUP_HEADER_H = 40;
+export function computeListPages(board, slots, bodyH) {
+  const flat = listTargetsFlat(board, slots);
+  const groups = GROUP_ORDER.map(g => ({ group: g, items: flat.filter(t => t.group === g) })).filter(g => g.items.length);
+  const pages = [];
+  let current = [], used = 0, openGroup = null;
+  const pushRow = (entry, h) => { current.push(entry); used += h; };
+  for (const g of groups) {
+    openGroup = null;
+    for (const item of g.items) {
+      const rowH = targetListRowHeight(item) + LIST_ROW_GAP;
+      const headerNeeded = openGroup !== g.group;
+      const headerH = headerNeeded ? LIST_GROUP_HEADER_H : 0;
+      if (used + headerH + rowH > bodyH && current.length) {
+        pages.push(current);
+        current = []; used = 0; openGroup = null;
+      }
+      if (openGroup !== g.group) {
+        pushRow({ type: 'header', group: g.group }, LIST_GROUP_HEADER_H);
+        openGroup = g.group;
+      }
+      pushRow({ type: 'row', item }, rowH);
+    }
+  }
+  pages.push(current);
+  return pages;
+}
+function rankInfoFor(t, players) {
+  if (t.kind !== 'player') return null;
+  const p = (players || []).find(x => playerKey(x) === t.key);
+  return p ? leagueRankFor(p, t.league, players) : null;
+}
+function listPageHtml(entries, w, th, scoreMode, statusLabels, players) {
+  let y = 0;
+  const html = entries.map(e => {
+    if (e.type === 'header') {
+      const out = `<div style="position:absolute;left:0;top:${y}px;font-size:22px;font-weight:800;letter-spacing:.08em;
+          text-transform:uppercase;color:${th.textFaint};">${esc(e.group)}</div>`;
+      y += LIST_GROUP_HEADER_H;
+      return out;
+    }
+    const rankInfo = scoreMode === 'rank' ? rankInfoFor(e.item, players) : null;
+    const rowHtml = targetListRowHtml(th, e.item, { scoreMode, rankInfo, statusLabels });
+    const out = `<div style="position:absolute;left:0;top:${y}px;width:${w}px;">${rowHtml}</div>`;
+    y += targetListRowHeight(e.item) + LIST_ROW_GAP;
+    return out;
+  }).join('');
+  return `<div style="position:relative;width:${w}px;">${html}</div>`;
+}
+
+// ─── Footer legend bar (pitch/columns only — the list layout's status chips
+// are self-explanatory and use a small page indicator instead; see
+// buildBoardElement) ─────────────────────────────────────────────────────
 function keyTargetsFooterHtml({ words, caption, marginX, th }) {
   const wordsHtml = (words || []).map(w =>
     `<span style="color:${w.color};font-weight:700;">${w.label}</span>`).join('&ensp;&ensp;');
@@ -329,27 +372,57 @@ function keyTargetsFooterHtml({ words, caption, marginX, th }) {
 }
 
 export function buildBoardElement(board, opts = {}) {
-  const { images = {}, squadXi = null } = opts;
+  const { images = {}, squadXi = null, players = [], page = 0 } = opts;
   setSharedImageMap(images);
   const th = THEMES[board.theme] || THEMES.dark;
   const slots = FORMATIONS[board.formation] || FORMATIONS['4-2-3-1'];
   const isColumns = board.layout === 'columns';
+  const isList = board.layout === 'list';
   const showCurrentSquad = !!board.showCurrentSquad;
   // "No header" removes the whole identity bar, same convention as Squad
-  // Depth — the pitch/columns area grows to fill the freed space.
+  // Depth — the pitch/columns/list area grows to fill the freed space. The
+  // header itself is now the shared slim pink-title bar every recruitment
+  // export uses (pageHeaderHtml) — "KEY TARGETS", not the board name, is the
+  // title; the club (if any) still shows top-right.
   const noHeader = board.headerColor === 'none';
-  const headerHtml = noHeader ? '' : keyTargetsHeaderHtml(board, th, board.headerColor);
-
-  const legendWords = LEVELS.map(l => ({ color: LEVEL_COLOR[l], label: `${l} = ${levelLabel(board, l)}` }));
-  if (showCurrentSquad) legendWords.push({ color: '#ffffff', label: 'Current squad' });
-  const caption = 'Level = priority  ·  Window = target signing period';
+  const headerHtml = noHeader ? '' : pageHeaderHtml(board.club, th, board.headerColor, 'Key Targets');
+  const bodyTop = noHeader ? 24 : PAGE_HEADER_H + 28;
 
   const container = document.createElement('div');
   container.style.position = 'fixed';
   container.style.left = '-10000px';
   container.style.top = '0';
 
-  const pitchTop = noHeader ? KTB_GAP : KTB_HDR_H + KTB_GAP;
+  if (isList) {
+    const bodyBottom = H - 48;
+    const bodyH = bodyBottom - bodyTop;
+    const innerW = W - 2 * 48;
+    const pages = computeListPages(board, slots, bodyH);
+    const totalPages = pages.length;
+    const pageIdx = Math.min(page, totalPages - 1);
+    const pageEntries = pages[pageIdx] || [];
+    const pageHtml = pageEntries.length
+      ? listPageHtml(pageEntries, innerW, th, board.scoreMode || 'hidden', board.statusLabels, players)
+      : `<div style="color:${th.textFaint};font-size:24px;">No targets added yet.</div>`;
+    const pageIndicator = totalPages > 1
+      ? `<div style="position:absolute;right:48px;bottom:18px;font-size:18px;color:${th.textFaint};">Page ${pageIdx + 1}/${totalPages}</div>`
+      : '';
+    container.innerHTML = `
+      <div id="ktb-root" style="width:${W}px;height:${H}px;position:relative;overflow:hidden;
+                  background:${th.bg};font-family:'Montserrat',sans-serif;color:#fff;">
+        <style>${MONTSERRAT_EMBED_CSS}</style>
+        ${headerHtml}
+        <div style="position:absolute;left:48px;top:${bodyTop}px;width:${innerW}px;height:${bodyH}px;overflow:hidden;">${pageHtml}</div>
+        ${pageIndicator}
+      </div>`;
+    document.body.appendChild(container);
+    return container;
+  }
+
+  const legendWords = LEVELS.map(l => ({ color: LEVEL_COLOR[l], label: `${l} = ${levelLabel(board, l)}` }));
+  if (showCurrentSquad) legendWords.push({ color: '#ffffff', label: 'Current squad' });
+  const caption = 'Level = priority  ·  Window = target signing period';
+  const pitchTop = bodyTop;
 
   if (isColumns) {
     const nodes = boardColumnsHtml(slots, board, th, pitchTop + 10, squadXi, showCurrentSquad);
@@ -398,6 +471,7 @@ export default function KeyTargetsBoard({ players, onBack }) {
   const [savedBoards, setSavedBoards] = useState(() => loadBoards());
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState('');
+  const [listPage, setListPage] = useState(0);
   const [error, setError] = useState('');
   const [clubColorAuto, setClubColorAuto] = useState(null);
   const [clubColorSecondary, setClubColorSecondary] = useState(null);
@@ -443,6 +517,15 @@ export default function KeyTargetsBoard({ players, onBack }) {
     return map;
   }, [clubSquad, board.formation]);
 
+  const isList = (board.layout || 'pitch') === 'list';
+  const noHeader = board.headerColor === 'none';
+  const bodyTop = noHeader ? 24 : PAGE_HEADER_H + 28;
+  const listTotalPages = useMemo(
+    () => (isList ? computeListPages(board, slots, H - 48 - bodyTop).length : 1),
+    [isList, board, slots, bodyTop]
+  );
+  const listPageClamped = Math.min(listPage, listTotalPages - 1);
+
   const handleDownload = async () => {
     setDownloading(true); setProgress('Loading images…'); setError('');
     let el = null;
@@ -462,16 +545,24 @@ export default function KeyTargetsBoard({ players, onBack }) {
       }
       const images = await preloadImages(urls.filter(Boolean), (d, t) => setProgress(`Images ${d}/${t}`));
       setProgress('Rendering…');
-      el = buildBoardElement(board, { images, squadXi });
-      const cardNode = el.querySelector('#ktb-root') || el;
       const opts = {
         width: W, height: H, pixelRatio: 1, backgroundColor: THEMES[board.theme].bg,
         cacheBust: false, fontEmbedCSS: MONTSERRAT_EMBED_CSS,
         imagePlaceholder: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
       };
+      // List layout can exceed one page. Chrome blocks a same-click loop of
+      // several auto-triggered downloads after the first, so pages are
+      // downloaded one at a time via the page stepper below, not a loop here.
+      const baseName = String(board.name || 'key_targets').replace(/\s+/g, '_');
+      const page = isList ? listPageClamped : 0;
+      el = buildBoardElement(board, { images, squadXi, players, page });
+      const cardNode = el.querySelector('#ktb-root') || el;
       await toPng(cardNode, opts);
       const dataUrl = await toPng(cardNode, opts);
-      await deliverPng(dataUrl, `${String(board.name || 'key_targets').replace(/\s+/g, '_')}.png`);
+      const suffix = isList && listTotalPages > 1 ? `_page${page + 1}of${listTotalPages}` : '';
+      await deliverPng(dataUrl, `${baseName}${suffix}.png`);
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+      el = null;
     } catch (e) {
       console.error('[KeyTargetsBoard] download failed:', e);
       setError(String((e && e.message) || e));
@@ -516,9 +607,9 @@ export default function KeyTargetsBoard({ players, onBack }) {
         </div>
 
         <div style={UI.block}>
-          <label style={UI.label}>Layout</label>
+          <label style={UI.label}>Layout (List is the default — a flat shortlist; Pitch stays available)</label>
           <div style={{ display: 'flex', gap: 6 }}>
-            {[['pitch', 'Pitch'], ['columns', 'Columns']].map(([v, label]) => (
+            {[['list', 'List'], ['pitch', 'Pitch'], ['columns', 'Columns']].map(([v, label]) => (
               <button key={v} onClick={() => setBoard(b => ({ ...b, layout: v }))}
                 style={{ flex: 1, padding: '6px 0', borderRadius: 5, cursor: 'pointer', fontSize: 11, fontWeight: 700,
                          border: `1px solid ${(board.layout || 'pitch') === v ? '#3b7de8' : '#1e2d45'}`,
@@ -528,13 +619,43 @@ export default function KeyTargetsBoard({ players, onBack }) {
           </div>
         </div>
 
-        {(board.layout || 'pitch') === 'pitch' && (
+        {(board.layout || 'pitch') !== 'columns' && (
           <div style={UI.block}>
-            <label style={UI.label}>Formation</label>
+            <label style={UI.label}>Formation (also decides the List view's slots)</label>
             <select style={UI.select} value={board.formation} onChange={e => setFormation(e.target.value)}>
               {FORMATION_NAMES.map(f => <option key={f} value={f}>{f}</option>)}
             </select>
           </div>
+        )}
+
+        {(board.layout || 'pitch') === 'list' && (
+          <>
+            <div style={UI.block}>
+              <label style={UI.label}>Score display (default hidden)</label>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {[['hidden', 'Hidden'], ['score', 'Score'], ['rank', 'League rank']].map(([v, label]) => (
+                  <button key={v} onClick={() => setBoard(b => ({ ...b, scoreMode: v }))}
+                    style={{ flex: 1, padding: '6px 0', borderRadius: 5, cursor: 'pointer', fontSize: 10.5, fontWeight: 700,
+                             border: `1px solid ${(board.scoreMode || 'hidden') === v ? '#3b7de8' : '#1e2d45'}`,
+                             background: (board.scoreMode || 'hidden') === v ? '#0e2040' : 'transparent',
+                             color: (board.scoreMode || 'hidden') === v ? '#93c5fd' : '#8b98ad' }}>{label}</button>
+                ))}
+              </div>
+            </div>
+            <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+              <label style={UI.label}>Status labels (editable)</label>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                {TARGET_STATUS_CHIPS.map(s => (
+                  <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ width: 13, height: 13, borderRadius: '50%', flexShrink: 0, background: s.color }} />
+                    <input style={{ ...UI.input, flex: 1, padding: '4px 7px', fontSize: 11 }}
+                      value={(board.statusLabels && board.statusLabels[s.key]) ?? ''} placeholder={s.label}
+                      onChange={e => setBoard(b => ({ ...b, statusLabels: { ...b.statusLabels, [s.key]: e.target.value } }))} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </>
         )}
 
         <div style={UI.block}>
@@ -623,12 +744,26 @@ export default function KeyTargetsBoard({ players, onBack }) {
           </div>
         )}
 
+        {isList && listTotalPages > 1 && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
+            <button onClick={() => setListPage(p => Math.max(0, p - 1))} disabled={listPageClamped === 0}
+              style={{ padding: '6px 10px', borderRadius: 5, border: '1px solid #1e2d45', background: 'transparent',
+                       color: listPageClamped === 0 ? '#3a4760' : '#93c5fd', fontSize: 11, fontWeight: 700,
+                       cursor: listPageClamped === 0 ? 'default' : 'pointer' }}>← Prev</button>
+            <span style={{ fontSize: 11, color: '#8b98ad', fontWeight: 700 }}>Page {listPageClamped + 1} of {listTotalPages} (download one page at a time)</span>
+            <button onClick={() => setListPage(p => Math.min(listTotalPages - 1, p + 1))} disabled={listPageClamped === listTotalPages - 1}
+              style={{ padding: '6px 10px', borderRadius: 5, border: '1px solid #1e2d45', background: 'transparent',
+                       color: listPageClamped === listTotalPages - 1 ? '#3a4760' : '#93c5fd', fontSize: 11, fontWeight: 700,
+                       cursor: listPageClamped === listTotalPages - 1 ? 'default' : 'pointer' }}>Next →</button>
+          </div>
+        )}
+
         {error && <div style={{ ...UI.note, color: '#f87171' }}>{error}</div>}
 
         <button onClick={handleDownload} disabled={downloading}
           style={{ width: '100%', padding: '10px 0', borderRadius: 8, border: 'none', cursor: downloading ? 'default' : 'pointer',
                    background: downloading ? '#1e2d45' : '#3b7de8', color: '#fff', fontWeight: 800, fontSize: 12.5 }}>
-          {downloading ? (progress || 'Working…') : 'Download PNG (1920×1080)'}
+          {downloading ? (progress || 'Working…') : isList && listTotalPages > 1 ? `Download page ${listPageClamped + 1} PNG (1920×1080)` : 'Download PNG (1920×1080)'}
         </button>
       </div>
       <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#475569', fontSize: 12, padding: 20, textAlign: 'center' }}>

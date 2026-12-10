@@ -31,7 +31,7 @@ import {
   GROUP_ORDER, GROUP_LABELS, GROUP_TITLES, groupFor,
   STATUS_CHIPS, statusColor, resolveStatusLabel, autoStatus, positionReviewStore, mdBold,
   PRIORITY, priorityColor, TAG_CATALOG, COVERS_TAG, DEPTH_ROLES,
-  pageHeaderHtml, PAGE_HEADER_H, ordinal,
+  pageHeaderHtml, PAGE_HEADER_H, ordinal, leagueRankFor,
 } from './recruitmentShared';
 
 const W = CANVA_W, H = CANVA_H;
@@ -111,24 +111,6 @@ function autoListFor(squad, team, group) {
 function listFor(squad, players, team, group, order) {
   if (!order) return autoListFor(squad, team, group);
   return order.map(k => players.find(p => playerKey(p) === k)).filter(Boolean);
-}
-
-// Rank of a player's careerScore among every player sharing his league +
-// position group (a league-wide comparison, not just this club's squad) —
-// the alternative to showing the raw score, e.g. "4th of 24 CBs". League
-// strings need the same trim/period/case normalisation TeamReport.js's own
-// squad-match helper uses — raw string equality misses real matches (e.g.
-// "Spain 1." vs "Spain 1").
-const normLeague = (l) => String(l || '').trim().replace(/\.$/, '').toLowerCase();
-function leagueRankFor(p, group, team, players) {
-  if (!team || !team.league) return null;
-  const want = normLeague(team.league);
-  const peers = (players || []).filter(x => x && normLeague(x.league) === want && groupFor(x) === group && typeof x.careerScore === 'number');
-  if (!peers.length) return null;
-  const sorted = peers.slice().sort((a, b) => b.careerScore - a.careerScore);
-  const idx = sorted.findIndex(x => playerKey(x) === playerKey(p));
-  if (idx < 0) return null;
-  return { rank: idx + 1, total: sorted.length, group };
 }
 
 // Next season's label off the subject club's current season, e.g.
@@ -214,7 +196,7 @@ function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, ov
   let y = headingH;
   const rowsHtml = shown.map(p => {
     const override = groupState.playerOverrides[playerKey(p)];
-    const rankInfo = overlay.scoreMode === 'rank' ? leagueRankFor(p, groupFor(p), team, players) : null;
+    const rankInfo = overlay.scoreMode === 'rank' ? leagueRankFor(p, team && team.league, players) : null;
     const rowHtml = optionRowHtml(w, th, p, team, maxMins, override, photoOverrides, overlay.scoreMode, overlay.statusLabels, rankInfo);
     const rowH = rowHeightFor(override);
     const html = `<div style="position:absolute;left:0;top:${y}px;width:${w}px;">${rowHtml}</div>`;

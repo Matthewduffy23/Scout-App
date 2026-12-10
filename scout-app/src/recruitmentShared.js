@@ -6,9 +6,10 @@
 // user's typed edits/overrides for that club) and the few bits of config both
 // screens need identically (priority dots, the 6-group position bucket used
 // by Position Review and reused by Executive Summary's needs strip grouping).
-import { canon, posTok, esc } from './TeamReport';
+import { canon, posTok, esc, playerKey, formatMoney } from './TeamReport';
 import { CANVA_W, headerInkFor } from './Pitch';
 import { teamCrest, leagueFlag, leagueLogo, leagueDisplayName } from './cardAssets';
+import { photoUrl } from './photoName';
 
 // Minimal **bold** markdown for the typed paragraph fields on these export
 // pages — escapes HTML first (untrusted typed text), then turns the
@@ -141,6 +142,28 @@ export function groupFor(p) {
   return CANON_TO_GROUP[canon(posTok(p))] || 'CM';
 }
 
+// League strings need trim/period/case normalisation before comparing —
+// TeamReport.js's own squad-match helper does the same (e.g. "Spain 1."
+// vs "Spain 1" are the same league); raw string equality silently drops
+// real matches.
+const normLeague = (l) => String(l || '').trim().replace(/\.$/, '').toLowerCase();
+
+// Rank of a player's careerScore among every OTHER player sharing his league
+// + position group — the alternative to showing a raw score, e.g. "4th of
+// 24 CBs" (Position Review) or "12th of 40 STs" (Key Targets/Executive
+// Summary target rows). Shared so all three tools compute it identically.
+export function leagueRankFor(p, league, players) {
+  if (!league) return null;
+  const want = normLeague(league);
+  const group = groupFor(p);
+  const peers = (players || []).filter(x => x && normLeague(x.league) === want && groupFor(x) === group && typeof x.careerScore === 'number');
+  if (!peers.length) return null;
+  const sorted = peers.slice().sort((a, b) => b.careerScore - a.careerScore);
+  const idx = sorted.findIndex(x => playerKey(x) === playerKey(p));
+  if (idx < 0) return null;
+  return { rank: idx + 1, total: sorted.length, group };
+}
+
 // ─── Position Review: status chip vocab ────────────────────────────────────
 // Fixed keys/colours, per Matty's 2026-12-10 tidy-up spec — a squad-planning
 // decision per player, not a starter/rotation/backup depth ranking (that
@@ -193,6 +216,55 @@ export const TARGET_STATUS_CHIPS = [
 export const targetStatusColor = (key) => (TARGET_STATUS_CHIPS.find(s => s.key === key) || {}).color || '#94a3b8';
 export const targetStatusLabel = (key) => (TARGET_STATUS_CHIPS.find(s => s.key === key) || {}).label || '—';
 export const resolveTargetStatusLabel = (key, labels) => (labels && labels[key]) || targetStatusLabel(key);
+
+// ─── Shared target row — one row look for both the Key Targets list and
+// Executive Summary's "Lead Targets" (spec: "max 3 rows in the exact same
+// row style as the Target List"), so the two can never visually drift.
+// `t` is a board target object ({kind, name, team, league, age, score,
+// xValue, fee, position, status, note, contractYear?}) or a typed
+// placeholder (kind:'text'). `opts.scoreMode` is 'hidden'|'score'|'rank'.
+// Deliberately compact — the Key Targets list needs ~12-15 of these to a
+// single 1920x1080 page, so this trades the bigger type scale used
+// elsewhere on these pages for density; still legible at the page's real
+// (not thumbnail) resolution.
+export function targetListRowHtml(th, t, opts = {}) {
+  const { scoreMode = 'hidden', rankInfo = null, statusLabels = null } = opts;
+  const img = t.kind === 'player' ? photoUrl(t.name, t.team) : null;
+  const crestUrl = t.kind === 'player' && t.team ? teamCrest(t.team) : null;
+  const feeOrX = (t.fee && String(t.fee).trim()) || (t.xValue != null ? formatMoney(t.xValue) : null);
+  const scoreText = scoreMode === 'score' && t.score != null ? `Score ${Math.round(t.score)}`
+    : (scoreMode === 'rank' && rankInfo ? `${ordinal(rankInfo.rank)} of ${rankInfo.total} ${rankInfo.group}s` : null);
+  const metaBits = [t.kind === 'player' ? t.team : null, t.age != null ? `${t.age}y` : null,
+    t.contractYear ? `Contract ${t.contractYear}` : null, feeOrX, scoreText].filter(Boolean);
+  const statusChip = t.status ? `<span style="flex-shrink:0;padding:4px 12px;border-radius:7px;
+      background:${targetStatusColor(t.status)}26;color:${targetStatusColor(t.status)};
+      border:1.5px solid ${targetStatusColor(t.status)};font-size:17px;font-weight:800;white-space:nowrap;">${esc(resolveTargetStatusLabel(t.status, statusLabels))}</span>` : '';
+  const note = (t.note || '').trim();
+  return `<div style="border:1px solid ${th.panelBorder};border-radius:9px;padding:8px 14px;
+              display:flex;align-items:center;gap:12px;background:${th.panelBg};box-sizing:border-box;">
+      <div style="width:44px;height:44px;border-radius:50%;flex-shrink:0;background-color:#1a2233;
+                  background-image:url('${img || ''}');background-size:cover;background-position:center top;"></div>
+      <div style="min-width:0;flex:1;">
+        <div style="display:flex;align-items:baseline;gap:8px;">
+          <span style="font-size:23px;font-weight:800;color:${th.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.name)}</span>
+          ${t.position ? `<span style="flex-shrink:0;font-size:14px;font-weight:700;color:${th.textFaint};text-transform:uppercase;letter-spacing:.03em;">${esc(t.position)}</span>` : ''}
+        </div>
+        <div style="margin-top:2px;display:flex;align-items:center;gap:6px;font-size:17px;color:${th.textDim};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+          ${crestUrl ? `<img src="${esc(crestUrl)}" style="width:16px;height:16px;object-fit:contain;flex-shrink:0;" />` : ''}
+          <span style="overflow:hidden;text-overflow:ellipsis;">${esc(metaBits.join(' · '))}</span>
+        </div>
+        ${note ? `<div style="margin-top:2px;font-size:16px;font-style:italic;color:${th.textFaint};line-height:1.25;
+            display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${esc(note)}</div>` : ''}
+      </div>
+      ${statusChip}
+    </div>`;
+}
+// Static per-row height estimate matching the CSS above — used to paginate
+// by real pixel budget rather than a fixed row count, so a page of
+// unusually note-heavy rows can never silently clip.
+export function targetListRowHeight(t) {
+  return (t && (t.note || '').trim()) ? 118 : 78;
+}
 
 // Auto status guess — a starting point the user overrides per player.
 // `yearsLeft` is contractLeft's own cy-minus-seasonEndYear number (the caller
