@@ -172,22 +172,25 @@ export function leagueRankFor(p, league, players) {
 }
 
 // ─── Position Review: status chip vocab ────────────────────────────────────
-// Fixed keys/colours, per Matty's 2026-12-10 tidy-up spec — a squad-planning
+// Fixed keys/colours, per Matty's 2026-12-11 tidy-up spec — a squad-planning
 // decision per player, not a starter/rotation/backup depth ranking (that
 // distinction is still visible in the row order + minutes bar itself).
-// "On Loan" (yellow, currently out at another club) is now distinct from
-// "Loaned Out" (purple, club's decision to send this player out) — the old
-// single 'loan' key covered both, which was the thing being split apart.
-// Labels are editable per club (see resolveStatusLabel) — these are only the
-// defaults shown until the user types a replacement.
+// "Sell" and "Release" are now two separate statuses (the old single 'sell'
+// key covered both as "Sell or Release"); "Loaned Out" and the catch-all
+// "Out" are gone. Several share a colour deliberately (Unclear/Loan Out both
+// yellow, Upgradable/On Loan both orange) — the spec gives colours by family,
+// not one unique hue per status. Labels are editable per club (see
+// resolveStatusLabel) — these are only the defaults shown until the user
+// types a replacement.
 export const STATUS_CHIPS = [
-  { key: 'keep', label: 'Keep', color: '#22c55e' },
-  { key: 'new_contract', label: 'New Contract', color: '#3b82f6' },
-  { key: 'on_loan', label: 'On Loan', color: '#eab308' },
-  { key: 'unclear', label: 'Unclear', color: '#94a3b8' },
-  { key: 'sell', label: 'Sell or Release', color: '#ef4444' },
-  { key: 'loaned_out', label: 'Loaned Out', color: '#a855f7' },
-  { key: 'out', label: 'Out', color: '#64748b' },
+  { key: 'keep', label: 'Keep', color: '#15803d' },
+  { key: 'new_contract', label: 'New Contract', color: '#4ade80' },
+  { key: 'sell', label: 'Sell', color: '#ef4444' },
+  { key: 'release', label: 'Release', color: '#ef4444' },
+  { key: 'unclear', label: 'Unclear', color: '#eab308' },
+  { key: 'upgradable', label: 'Upgradable', color: '#f97316' },
+  { key: 'loan_out', label: 'Loan Out', color: '#eab308' },
+  { key: 'on_loan', label: 'On Loan', color: '#f97316' },
 ];
 export const statusColor = (key) => (STATUS_CHIPS.find(s => s.key === key) || {}).color || '#94a3b8';
 export const statusLabel = (key) => (STATUS_CHIPS.find(s => s.key === key) || {}).label || '—';
@@ -227,16 +230,34 @@ export const DEPTH_SHAPES = {
 // recruitment-stage status vocab from Position Review's own (these describe
 // how badly a transfer target is wanted, not what to do with an existing
 // squad player) — editable labels, same convention as STATUS_CHIPS.
+// 2026-12-11: replaced the old 5-status (Top Target/Priority/Monitor/Depth
+// Option/Unavailable) scale with a 4-status one, all shades of green except
+// Monitor — see migrateTargetStatus for how a saved target's old key becomes
+// one of these on load.
 export const TARGET_STATUS_CHIPS = [
-  { key: 'top_target', label: 'Top Target', color: '#22c55e' },
-  { key: 'priority', label: 'Priority', color: '#f97316' },
-  { key: 'monitor', label: 'Monitor', color: '#eab308' },
-  { key: 'depth_option', label: 'Depth Option', color: '#3b82f6' },
-  { key: 'unavailable', label: 'Unavailable', color: '#64748b' },
+  { key: 'key_target', label: 'Key Target', color: '#16a34a' },
+  { key: 'longlist', label: 'Longlist', color: '#4ade80' },
+  { key: 'enquire_situation', label: 'Enquire Situation', color: '#a7f3d0' },
+  { key: 'monitor', label: 'Monitor', color: '#60a5fa' },
 ];
 export const targetStatusColor = (key) => (TARGET_STATUS_CHIPS.find(s => s.key === key) || {}).color || '#94a3b8';
 export const targetStatusLabel = (key) => (TARGET_STATUS_CHIPS.find(s => s.key === key) || {}).label || '—';
 export const resolveTargetStatusLabel = (key, labels) => (labels && labels[key]) || targetStatusLabel(key);
+// Maps a target's OLD status key (from a board/overlay saved before the
+// 2026-12-11 rebuild) onto the new 4-status vocab above, so existing saved
+// targets keep a sensible status instead of silently falling back to the
+// "—"/grey unknown-key display. Any key already in the new vocab (or null)
+// passes through unchanged.
+const TARGET_STATUS_MIGRATE = {
+  top_target: 'key_target',
+  priority: 'longlist',
+  depth_option: 'monitor',
+  unavailable: 'monitor',
+};
+export function migrateTargetStatus(status) {
+  if (!status) return status;
+  return TARGET_STATUS_MIGRATE[status] || status;
+}
 
 // ─── Shared "player profile" row — photo, name, club · age · fee, status —
 // used by Executive Summary's "Who We Want", Key Targets' Needs layout and
