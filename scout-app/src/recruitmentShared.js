@@ -11,13 +11,17 @@ import { CANVA_W, headerInkFor } from './Pitch';
 import { teamCrest, leagueFlag, leagueLogo, leagueDisplayName } from './cardAssets';
 import { photoUrl } from './photoName';
 
-// Minimal **bold** markdown for the typed paragraph fields on these export
-// pages — escapes HTML first (untrusted typed text), then turns the
-// survived literal "**" markers into <b>, so a club name or stat the user
-// wants to emphasise can be. Deliberately just bold: no italics/links/lists,
-// there's no editor affordance for anything richer than this.
+// Minimal **bold**/*bold* markdown for the typed paragraph fields on these
+// export pages — escapes HTML first (untrusted typed text), then turns
+// survived literal "**" markers into <b> (checked first so "**x**" isn't
+// half-eaten by the single-marker pass), then turns any remaining single
+// "*" markers into <b> too, so either convention bolds with no leftover
+// literal asterisks in the rendered output. Deliberately just bold: no
+// italics/links/lists, there's no editor affordance for anything richer.
 export function mdBold(s) {
-  return esc(s || '').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+  return esc(s || '')
+    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+    .replace(/\*(.+?)\*/g, '<b>$1</b>');
 }
 // Same **bold** markdown, but the survived marker becomes a coloured
 // (pink, by convention) highlight span instead of a plain <b> — Executive

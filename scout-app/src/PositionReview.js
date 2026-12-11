@@ -39,7 +39,7 @@ import { YOUTH_LEAGUES } from './constants';
 import {
   GROUP_ORDER, GROUP_LABELS, GROUP_TITLES, groupFor,
   STATUS_CHIPS, statusColor, resolveStatusLabel, autoStatus, positionReviewStore, mdBold,
-  PRIORITY, priorityColor, DEPTH_SHAPES,
+  PRIORITY, priorityColor, DEPTH_SHAPES, quartileColor,
   pageHeaderHtml, PAGE_HEADER_H,
 } from './recruitmentShared';
 
@@ -56,7 +56,7 @@ function shapeFor(group, key) {
 function emptyGroupState(group) {
   const shape = shapeFor(group, null);
   return {
-    verdictHeadline: '', paragraph: '',
+    verdictHeadline: '', paragraph: '', eyebrow: '',
     targetBullets: [emptyBullet(), emptyBullet(), emptyBullet()],
     viewHeading: 'Summer View',
     order: null, playerOverrides: {},
@@ -68,7 +68,7 @@ function emptyGroupState(group) {
 function emptyOverlay() {
   return {
     theme: 'dark', headerColor: null, activeGroup: 'GK',
-    statusLabels: {},
+    statusLabels: {}, showFooter: true,
     groups: Object.fromEntries(GROUP_ORDER.map(g => [g, emptyGroupState(g)])),
   };
 }
@@ -127,9 +127,44 @@ function minutesForClub(p, team) {
   return hit ? { mins: Number(hit.mins) || 0, maxMins: Number(hit.maxMins) || null } : { mins: 0, maxMins: null };
 }
 
+// A player who shows 0 mins at the club being reviewed this season (new
+// arrival, injury, or — the common case — out on loan: allSeasonsSummary
+// keeps one row per club actually played for, and a loaned player's parent
+// club row can sit at 0 while their loan club's row carries the real
+// minutes) falls back to whichever OTHER club's row has the most minutes
+// this season, so the export shows where they actually played rather than
+// a blank "0 mins". The league-rank number itself needs no equivalent
+// fallback: seasonRankLookup already resolves through seasonRowFor, which
+// prefers the row matching the player's own current league — i.e. the loan
+// club's row — so it's already correct wherever minutesForClub reads 0.
+function loanFallbackFor(p, team) {
+  const rows = Array.isArray(p.allSeasonsSummary) ? p.allSeasonsSummary : null;
+  if (!rows || !team || !team.season) return null;
+  const want = String(team.season);
+  const alt = want.includes('-') ? String(Number(want.slice(0, 4)) + 1) : want;
+  const teamLc = String(team.team || '').trim().toLowerCase();
+  const candidates = rows.filter(r => r && (String(r.s) === want || String(r.s) === alt)
+    && (!r.type || r.type === 'standard')
+    && String(r.team || '').trim().toLowerCase() !== teamLc
+    && (Number(r.mins) || 0) > 0);
+  if (!candidates.length) return null;
+  const best = candidates.reduce((a, b) => ((Number(b.mins) || 0) > (Number(a.mins) || 0) ? b : a));
+  return { mins: Number(best.mins) || 0, maxMins: Number(best.maxMins) || null, team: best.team };
+}
+// Resolved minutes to actually show for a row: the direct club figure, the
+// loan-club fallback above (tagged with a note), or a bare "—" when neither
+// has any minutes on record at all (never a bald, unexplained "0 mins").
+function minutesDisplayFor(p, team) {
+  const direct = minutesForClub(p, team);
+  if (direct.mins > 0) return { mins: direct.mins, maxMins: direct.maxMins, note: null, none: false };
+  const loan = loanFallbackFor(p, team);
+  if (loan) return { mins: loan.mins, maxMins: loan.maxMins, note: `on loan at ${loan.team}`, none: false };
+  return { mins: 0, maxMins: direct.maxMins, note: null, none: true };
+}
+
 function autoListFor(squad, team, group) {
   return squad.filter(p => groupFor(p) === group)
-    .sort((a, b) => (minutesForClub(b, team).mins || 0) - (minutesForClub(a, team).mins || 0) || (b.careerScore || 0) - (a.careerScore || 0));
+    .sort((a, b) => (minutesDisplayFor(b, team).mins || 0) - (minutesDisplayFor(a, team).mins || 0) || (b.careerScore || 0) - (a.careerScore || 0));
 }
 function listFor(squad, players, team, group, order) {
   if (!order) return autoListFor(squad, team, group);
@@ -173,72 +208,188 @@ function buildSeasonRanks(players, season) {
 }
 
 // ─── Current Options rows (left column) ────────────────────────────────────
-function minutesBlockHtml(mins, maxMins, w, th) {
-  const pct = maxMins > 0 ? Math.max(0, Math.min(100, Math.round((mins / maxMins) * 100))) : 0;
+// Character-count line-wrap estimate (same convention as the right panel's
+// estimateWrapHeight) — used to size the full-row-width note and to decide
+// when it needs to shrink/clip, not a live DOM measurement.
+function estimateLines(text, fontSize, widthPx) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return 0;
+  const avgCharW = fontSize * 0.56;
+  const charsPerLine = Math.max(1, Math.floor(widthPx / avgCharW));
+  let lines = 1, lineLen = 0;
+  for (const word of words) {
+    const wl = word.length + 1;
+    if (lineLen + wl > charsPerLine && lineLen > 0) { lines++; lineLen = wl; }
+    else lineLen += wl;
+  }
+  return lines;
+}
+// Largest font size (down to minFsz) that keeps `text` on one line within
+// maxW — used anywhere a label must never wrap (status chip, depth slots).
+function fitLineFontSize(text, maxW, maxFsz, minFsz, charW = 0.56) {
+  const len = String(text || '').length || 1;
+  for (let fsz = maxFsz; fsz >= minFsz; fsz--) {
+    if (len * fsz * charW <= maxW) return fsz;
+  }
+  return minFsz;
+}
+function minutesBlockHtml(info, w, th) {
+  if (info.none) return `<div style="width:${w}px;font-size:22px;font-weight:700;color:${th.textFaint};">—</div>`;
+  const pct = info.maxMins > 0 ? Math.max(0, Math.min(100, Math.round((info.mins / info.maxMins) * 100))) : 0;
   const barW = Math.round(w * 0.56);
-  return `<div style="width:${w}px;display:flex;align-items:center;gap:14px;">
-      <div style="width:${barW}px;height:10px;border-radius:5px;background:${th.panelBorder};overflow:hidden;flex-shrink:0;">
-        <div style="width:${pct}%;height:100%;background:#38bdf8;"></div>
+  return `<div style="width:${w}px;">
+      <div style="display:flex;align-items:center;gap:14px;">
+        <div style="width:${barW}px;height:10px;border-radius:5px;background:${th.panelBorder};overflow:hidden;flex-shrink:0;">
+          <div style="width:${pct}%;height:100%;background:#38bdf8;"></div>
+        </div>
+        <span style="font-size:22px;font-weight:700;color:${th.textDim};white-space:nowrap;">${info.mins.toLocaleString()} mins${info.maxMins > 0 ? ` · ${pct}%` : ''}</span>
       </div>
-      <span style="font-size:22px;font-weight:700;color:${th.textDim};white-space:nowrap;">${mins.toLocaleString()} mins</span>
+      ${info.note ? `<div style="margin-top:4px;font-size:15px;font-style:italic;color:${th.textFaint};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(info.note)}</div>` : ''}
     </div>`;
 }
-function rankBlockHtml(th, rankInfo, w) {
+// Rank coloured by tier (quartileColor's own top-quarter-green/bottom-red
+// scale, {rank,size} shape — adapted here from {rank,n}) plus a small "of N
+// CBs" sub-label so a bare number always reads against its pool.
+const RANK_GROUP_PLURAL = { GK: 'GKs', CB: 'CBs', FB: 'FBs', CM: 'CMs', 'AM/W': 'AM/Ws', ST: 'STs' };
+function rankBlockHtml(th, rankInfo, w, group) {
   if (!rankInfo) return `<div style="width:${w}px;text-align:right;font-size:30px;font-weight:800;color:${th.textFaint};">—</div>`;
+  const color = quartileColor({ rank: rankInfo.rank, size: rankInfo.n });
+  const plural = RANK_GROUP_PLURAL[group] || `${group}s`;
+  const subLabel = `of ${rankInfo.n} ${plural}`;
+  const subFsz = fitLineFontSize(subLabel, w - 4, 14, 10, 0.58);
   return `<div style="width:${w}px;text-align:right;">
-      <div style="font-size:38px;font-weight:900;color:${th.text};line-height:1;">${rankInfo.rank}</div>
-      <div style="font-size:19px;font-weight:700;color:${th.textFaint};margin-top:4px;">/ ${rankInfo.n}</div>
+      <div style="font-size:38px;font-weight:900;color:${color};line-height:1;">${rankInfo.rank}</div>
+      <div style="font-size:${subFsz}px;font-weight:700;color:${th.textFaint};margin-top:4px;white-space:nowrap;overflow:hidden;">${esc(subLabel)}</div>
     </div>`;
 }
+// Status text must never wrap ("NEW" / "CONTRACT" on two lines) — shrink the
+// font to whatever keeps the (possibly user-retyped, possibly long) label on
+// one line within the reserved column instead.
 function statusTextHtml(th, statusKey, statusLabels, w) {
-  return `<div style="width:${w}px;text-align:right;font-size:26px;font-weight:800;line-height:1.18;
-      text-transform:uppercase;color:${statusColor(statusKey)};">${esc(resolveStatusLabel(statusKey, statusLabels))}</div>`;
+  const label = resolveStatusLabel(statusKey, statusLabels);
+  // Bold ALL-CAPS text runs noticeably wider per character than the 0.56
+  // estimate calibrated for mixed-case body copy — a label like "New
+  // Contract" rendered uppercase at 26px previously came out ~250px wide
+  // against a 200px column (not just clipped at the edge but visually
+  // painted over by the right panel, since it's drawn after this column).
+  // 0.72 plus a few px of safety margin keeps the shrink genuinely
+  // conservative enough that one line always actually fits.
+  const fsz = fitLineFontSize(label, w - 6, 26, 12, 0.72);
+  return `<div style="width:${w}px;text-align:right;font-size:${fsz}px;font-weight:800;line-height:1.1;
+      white-space:nowrap;overflow:hidden;text-transform:uppercase;color:${statusColor(statusKey)};">${esc(label)}</div>`;
 }
-function optionRowHtml(dims, th, p, team, maxMins, override, photoOverrides, statusLabels, rankInfo, rowH) {
-  const { barW, barGap, photoD, photoGap, nameW, colGap, minutesW, rankW, statusW } = dims;
+// Age · contract year (red if it expires this coming summer, amber if the
+// summer after) · role (the app's own bestRole by default, overridable per
+// player in the editor) — built as HTML directly (not a plain joined
+// string) so only the contract-year segment can carry its own colour.
+function metaLineHtml(th, p, team, role) {
+  const parts = [];
+  if (p.age != null) parts.push(`<span>${esc(String(p.age))}</span>`);
+  const cy = Number(p.contractYear);
+  if (cy) {
+    const yrs = team.season ? cy - seasonEndYear(team.season) : null;
+    const color = yrs === 0 ? '#f87171' : yrs === 1 ? '#fbbf24' : th.textDim;
+    parts.push(`<span style="color:${color};">${esc(String(cy))}</span>`);
+  }
+  if (role) parts.push(`<span>${esc(role)}</span>`);
+  return parts.join(` <span style="color:${th.textFaint};">·</span> `);
+}
+function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, noteMaxH, noteFsz) {
+  const { barW, barGap, photoD, photoGap, nameW, colGap, minutesW, rankW, statusW, topBandH } = dims;
+  const noteW = nameW + 2 * colGap + minutesW + rankW + statusW; // full row width, under the name to the row's right edge
   const img = faceImage(p, photoOverrides);
-  const mins = minutesForClub(p, team).mins || 0;
-  const role = bestRole(p) || '—';
+  const minsInfo = minutesDisplayFor(p, team);
+  const role = (override && override.role) || bestRole(p) || '—';
   const cy = Number(p.contractYear);
   const yrs = cy && team.season ? cy - seasonEndYear(team.season) : null;
   const statusKey = (override && override.status) || autoStatus(p, yrs);
   const isOut = statusKey === 'out';
   const note = (override && override.note) || '';
-  const metaLine = [p.age != null ? String(p.age) : null, cy || null, role].filter(Boolean).join(' · ');
+  const starHtml = (override && override.star) ? ` <span style="color:#fbbf24;font-size:28px;vertical-align:1px;">★</span>` : '';
+  const noteHtml = (note && noteMaxH > 0)
+    ? `<div style="position:absolute;left:${barW + barGap + photoD + photoGap}px;top:${topBandH + 10}px;width:${noteW}px;max-height:${noteMaxH}px;
+          font-size:${noteFsz}px;font-style:italic;color:${th.textFaint};line-height:1.3;overflow:hidden;">${esc(note)}</div>` : '';
   return `<div style="position:relative;height:${rowH}px;">
       <div style="position:absolute;left:0;top:0;width:${barW}px;height:100%;background:${statusColor(statusKey)};border-radius:3px;"></div>
-      <div style="position:absolute;left:${barW + barGap}px;top:50%;transform:translateY(-50%);width:${photoD}px;height:${photoD}px;border-radius:50%;
+      <div style="position:absolute;left:${barW + barGap}px;top:${topBandH / 2}px;transform:translateY(-50%);width:${photoD}px;height:${photoD}px;border-radius:50%;
                   background-color:${FACE_BG};background-image:url('${img || SILHOUETTE}');background-size:cover;background-position:center top;${isOut ? 'opacity:0.55;' : ''}"></div>
-      <div style="position:absolute;left:${barW + barGap + photoD + photoGap}px;top:50%;transform:translateY(-50%);width:${nameW}px;min-width:0;">
-        <div style="font-size:34px;font-weight:800;color:${th.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${isOut ? 'opacity:0.6;' : ''}">${esc(p.name)}</div>
-        <div style="margin-top:3px;font-size:21px;color:${th.textDim};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(metaLine)}</div>
-        ${note ? `<div style="margin-top:7px;font-size:20px;font-style:italic;color:${th.textFaint};line-height:1.28;
-            display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${esc(note)}</div>` : ''}
+      <div style="position:absolute;left:${barW + barGap + photoD + photoGap}px;top:${topBandH / 2}px;transform:translateY(-50%);width:${nameW}px;min-width:0;">
+        <div style="font-size:34px;font-weight:800;color:${th.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${isOut ? 'opacity:0.6;' : ''}">${esc(p.name)}${starHtml}</div>
+        <div style="margin-top:3px;font-size:21px;color:${th.textDim};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${metaLineHtml(th, p, team, role)}</div>
       </div>
-      <div style="position:absolute;left:${barW + barGap + photoD + photoGap + nameW + colGap}px;top:50%;transform:translateY(-50%);">${minutesBlockHtml(mins, maxMins, minutesW, th)}</div>
-      <div style="position:absolute;left:${barW + barGap + photoD + photoGap + nameW + 2 * colGap + minutesW}px;top:50%;transform:translateY(-50%);">${rankBlockHtml(th, rankInfo, rankW)}</div>
-      <div style="position:absolute;left:${barW + barGap + photoD + photoGap + nameW + 3 * colGap + minutesW + rankW}px;top:50%;transform:translateY(-50%);">${statusTextHtml(th, statusKey, statusLabels, statusW)}</div>
+      <div style="position:absolute;left:${barW + barGap + photoD + photoGap + nameW + colGap}px;top:${topBandH / 2}px;transform:translateY(-50%);">${minutesBlockHtml(minsInfo, minutesW, th)}</div>
+      <div style="position:absolute;left:${barW + barGap + photoD + photoGap + nameW + 2 * colGap + minutesW}px;top:${topBandH / 2}px;transform:translateY(-50%);">${rankBlockHtml(th, rankInfo, rankW, group)}</div>
+      <div style="position:absolute;left:${barW + barGap + photoD + photoGap + nameW + 3 * colGap + minutesW + rankW}px;top:${topBandH / 2}px;transform:translateY(-50%);">${statusTextHtml(th, statusKey, statusLabels, statusW)}</div>
+      ${noteHtml}
     </div>`;
 }
-const ROW_DIMS = { barW: 6, barGap: 22, photoD: 70, photoGap: 22, colGap: 26, minutesW: 290, rankW: 84, statusW: 200 };
-// Rows are natural-height, never stretched to fill the column — capped at
-// ~150px so a 3-player list doesn't balloon into oversized rows; spare
-// vertical space is just left at the bottom. The lower floor (80px) only
-// matters once enough players are shown (up to DISPLAY_CAP=7) that natural
-// height would overflow the available space — shrinking there is what keeps
-// "everything fits the page, always" true even for a full list.
-function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, statusLabels, players, seasonRanks) {
+const ROW_DIMS = { barW: 6, barGap: 22, photoD: 70, photoGap: 22, colGap: 26, minutesW: 290, rankW: 94, statusW: 200, topBandH: 84 };
+const NOTE_FONT_MAX = 19, NOTE_FONT_MIN = 17, NOTE_LINE_H = 1.3, NOTE_MAX_LINES = 3, NOTE_GAP = 10;
+// Per-row plan: the note font size (19 down to a floor of 17) and each
+// row's own note "budget" height, computed so the WHOLE list — fixed-height
+// top bands plus however tall each note wants to be — always fits availH.
+// Natural note height wins whenever it fits; only once even the 17px floor
+// doesn't, every note's budget is scaled down proportionally (never any one
+// row stretching past its fair share) and `fits` goes false, the signal the
+// editor uses for its "notes won't all fit" warning.
+function computeRowPlan(shown, groupState, noteW, availH) {
+  const { topBandH } = ROW_DIMS;
+  const gap = 16;
+  const n = Math.max(shown.length, 1);
+  const notes = shown.map(p => ((groupState.playerOverrides[playerKey(p)] || {}).note || '').trim());
+  const natural = (fsz) => notes.map(note => {
+    if (!note) return 0;
+    const lines = Math.min(NOTE_MAX_LINES, Math.max(1, estimateLines(note, fsz, noteW)));
+    return Math.ceil(lines * fsz * NOTE_LINE_H);
+  });
+  let fsz = NOTE_FONT_MAX, noteHeights = natural(fsz);
+  const totalFor = (heights) => topBandH * shown.length + gap * (n - 1)
+    + heights.reduce((a, h) => a + (h > 0 ? NOTE_GAP + h : 0), 0);
+  if (totalFor(noteHeights) > availH) { fsz = NOTE_FONT_MIN; noteHeights = natural(fsz); }
+  let fits = totalFor(noteHeights) <= availH;
+  if (!fits) {
+    const fixedH = topBandH * shown.length + gap * (n - 1) + noteHeights.reduce((a, h) => a + (h > 0 ? NOTE_GAP : 0), 0);
+    const noteBudget = Math.max(0, availH - fixedH);
+    // Snap every allocation to a whole number of lines at the floor font, so
+    // a clip (unavoidable once even 17px doesn't fit) always lands on a
+    // clean line break rather than slicing through mid-line. A plain
+    // proportional split can round every row down to zero at once when the
+    // budget is this tight (one line each costing more than its fair
+    // share) — instead guarantee one line to as many rows as the budget
+    // actually covers (in list order) before anything grows past that, so
+    // an overloaded page degrades to "some rows keep a one-line note" never
+    // "every note vanishes" while the ones that still fit stay readable.
+    const lineH = NOTE_FONT_MIN * NOTE_LINE_H;
+    const noteRows = noteHeights.map((h, i) => (h > 0 ? i : -1)).filter(i => i >= 0);
+    const guaranteed = noteRows.length * lineH;
+    const newHeights = noteHeights.map(() => 0);
+    if (guaranteed <= noteBudget) {
+      const leftover = noteBudget - guaranteed;
+      const extraWeights = noteRows.map(i => Math.max(0, noteHeights[i] - lineH));
+      const sumExtra = extraWeights.reduce((a, b) => a + b, 0);
+      noteRows.forEach((i, k) => {
+        const extra = sumExtra > 0 ? leftover * (extraWeights[k] / sumExtra) : 0;
+        newHeights[i] = Math.floor((lineH + extra) / lineH) * lineH;
+      });
+    } else {
+      let remaining = noteBudget;
+      for (const i of noteRows) {
+        if (remaining >= lineH) { newHeights[i] = lineH; remaining -= lineH; }
+      }
+    }
+    noteHeights = newHeights;
+  }
+  const rowHeights = noteHeights.map(h => topBandH + (h > 0 ? NOTE_GAP + h : 0));
+  return { fsz, noteHeights, rowHeights, fits, gap };
+}
+function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, statusLabels, players, seasonRanks, group) {
   const shown = list.slice(0, DISPLAY_CAP);
   const extra = list.length - shown.length;
-  const maxMins = Math.max(1, ...shown.map(p => {
-    const d = minutesForClub(p, team);
-    return Math.max(d.maxMins || 0, d.mins || 0);
-  }));
   const dims = { ...ROW_DIMS, nameW: w - ROW_DIMS.barW - ROW_DIMS.barGap - ROW_DIMS.photoD - ROW_DIMS.photoGap - ROW_DIMS.minutesW - ROW_DIMS.rankW - ROW_DIMS.statusW - 3 * ROW_DIMS.colGap };
-  const headingH = 54, headerRowH = 36, gap = 16;
-  const n = Math.max(shown.length, 1);
+  const noteW = dims.nameW + 2 * dims.colGap + dims.minutesW + dims.rankW + dims.statusW;
+  const headingH = 54, headerRowH = 36;
   const availH = Math.max(0, h - headingH - headerRowH);
-  const rowH = Math.max(80, Math.min(150, Math.floor((availH - gap * (n - 1)) / n)));
+  const plan = computeRowPlan(shown, groupState, noteW, availH);
 
   const headerColsW = dims.minutesW + dims.rankW + dims.statusW + 2 * dims.colGap;
   const headerLabel = `MINUTES ${shortSeason(team.season)} · LEAGUE RANK · STATUS`;
@@ -246,12 +397,13 @@ function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, st
       font-size:18px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:${th.textFaint};">${esc(headerLabel)}</div>`;
 
   let y = headingH + headerRowH;
-  const rowsHtml = shown.map(p => {
+  const rowsHtml = shown.map((p, i) => {
     const override = groupState.playerOverrides[playerKey(p)] || {};
     const rankInfo = seasonRanks ? seasonRankLookup(seasonRanks, p, team.season, null) : null;
-    const rowHtml = optionRowHtml(dims, th, p, team, maxMins, override, photoOverrides, statusLabels, rankInfo, rowH);
+    const rowH = plan.rowHeights[i];
+    const rowHtml = optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, plan.noteHeights[i], plan.fsz);
     const html = `<div style="position:absolute;left:0;top:${y}px;width:${w}px;">${rowHtml}</div>`;
-    y += rowH + gap;
+    y += rowH + plan.gap;
     return html;
   }).join('');
   const extraHtml = extra > 0 ? `<div style="position:absolute;left:4px;top:${y}px;font-size:21px;font-weight:700;color:${th.textFaint};">+${extra} others in the squad</div>` : '';
@@ -260,7 +412,7 @@ function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, st
       <div style="font-size:38px;font-weight:800;letter-spacing:.02em;text-transform:uppercase;color:${th.accent};">Current options</div>
       ${headerRowHtml}${rowsHtml}${empty}${extraHtml}
     </div>`;
-  return { html, bottomY: shown.length ? y - gap : headingH + headerRowH };
+  return { html, bottomY: shown.length ? y - plan.gap : headingH + headerRowH, notesFit: plan.fits };
 }
 
 // "Can also cover" — a compact subtle line under the list, any player from
@@ -307,36 +459,62 @@ function targetProfileHtml(th, bullets) {
 function depthHeaderHtml(th, label) {
   return fieldLabelHtml(th, label);
 }
+// Slot content only — no card border (the mockup's "no boxes around slots"):
+// a small grey position badge, a 19px bold starter name (an existing squad
+// player in plain text, or one of the group's own numbered target profiles
+// in that profile's importance colour, sentence case — "#1 Athletic LCB",
+// never shouted caps), and a 16px grey depth name underneath. Both lines
+// are shrunk (never wrapped) to whatever font keeps them on one line.
 function depthSlotCardHtml(w, th, slotLabel, entry, groupState, players) {
+  const innerW = Math.max(40, w - 20);
   const badge = `<span style="display:inline-block;padding:3px 11px;border-radius:6px;background:${th.panelBorder};
-      color:${th.textDim};font-size:17px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;">${esc(slotLabel)}</span>`;
+      color:${th.textDim};font-size:15px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;">${esc(slotLabel)}</span>`;
   let topHtml = '';
   if (entry && entry.starterKind === 'target' && entry.starterTargetIdx != null) {
     const b = groupState.targetBullets[entry.starterTargetIdx];
     if (b && b.name) {
       const color = priorityColor(b.importance);
-      topHtml = `<div style="margin-top:10px;font-size:21px;font-weight:800;text-transform:uppercase;color:${color};line-height:1.22;">#${entry.starterTargetIdx + 1} ${esc(b.name)}</div>`;
+      const text = `#${entry.starterTargetIdx + 1} ${b.name}`;
+      const fsz = fitLineFontSize(text, innerW, 19, 13);
+      topHtml = `<div style="margin-top:12px;font-size:${fsz}px;font-weight:800;color:${color};line-height:1.22;white-space:nowrap;overflow:hidden;">${esc(text)}</div>`;
     }
   } else if (entry && entry.starterKind === 'player' && entry.starterKey) {
     const p = players.find(x => playerKey(x) === entry.starterKey);
-    if (p) topHtml = `<div style="margin-top:10px;font-size:24px;font-weight:800;color:${th.text};line-height:1.22;">${esc(p.name)}</div>`;
+    if (p) {
+      const fsz = fitLineFontSize(p.name, innerW, 19, 13);
+      topHtml = `<div style="margin-top:12px;font-size:${fsz}px;font-weight:800;color:${th.text};line-height:1.22;white-space:nowrap;overflow:hidden;">${esc(p.name)}</div>`;
+    }
   }
   let bottomHtml = '';
   if (entry && entry.depthKey) {
     const p = players.find(x => playerKey(x) === entry.depthKey);
-    if (p) bottomHtml = `<div style="margin-top:4px;font-size:20px;font-weight:600;color:${th.textDim};line-height:1.2;">${esc(p.name)}</div>`;
+    if (p) {
+      const fsz = fitLineFontSize(p.name, innerW, 16, 12);
+      bottomHtml = `<div style="margin-top:4px;font-size:${fsz}px;font-weight:600;color:${th.textFaint};line-height:1.2;white-space:nowrap;overflow:hidden;">${esc(p.name)}</div>`;
+    }
   }
-  return `<div style="width:${w}px;box-sizing:border-box;border:1px solid ${th.panelBorder};border-radius:10px;
-              padding:12px 16px;height:158px;overflow:hidden;">
+  return `<div style="width:${w}px;box-sizing:border-box;text-align:center;padding:0 10px;overflow:hidden;">
       ${badge}${topHtml}${bottomHtml}
     </div>`;
 }
+// The "clean and light" mockup restyle: a thin pitch outline rather than a
+// boxed card per slot — one slim rounded-rect border standing for the
+// touchline around the whole slice, plus a small open-topped rectangle
+// centred on the bottom edge standing for the penalty-box line. No border
+// on the individual slot columns themselves.
+const DEPTH_CARD_H = 172;
 function depthSlotsRowHtml(w, th, shape, groupState, players) {
   const slots = shape.slots;
   const gap = 16;
   const slotW = Math.floor((w - gap * (slots.length - 1)) / slots.length);
   const cards = slots.map((label, i) => `<div style="width:${slotW}px;">${depthSlotCardHtml(slotW, th, label, groupState.depthSlots[i], groupState, players)}</div>`).join(`<div style="width:${gap}px;flex-shrink:0;"></div>`);
-  return `<div style="display:flex;">${cards}</div>`;
+  const boxW = Math.round(w * 0.32);
+  return `<div style="position:relative;width:${w}px;height:${DEPTH_CARD_H}px;box-sizing:border-box;
+              border:1px solid ${th.panelBorder};border-radius:14px;padding:22px 16px 0;overflow:hidden;">
+      <div style="display:flex;">${cards}</div>
+      <div style="position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:${boxW}px;height:20px;
+                  border:1px solid ${th.panelBorder};border-bottom:none;border-radius:6px 6px 0 0;"></div>
+    </div>`;
 }
 
 // ─── Right panel fit budget ─────────────────────────────────────────────────
@@ -380,7 +558,7 @@ function targetProfilesHeight(w, bullets) {
   });
   return h;
 }
-const DEPTH_BLOCK_H = 26 + 26 + 14 + 158; // margin + header label + margin + fixed-height cards
+const DEPTH_BLOCK_H = 26 + 26 + 14 + DEPTH_CARD_H; // margin + header label + margin + fixed-height cards
 // Returns the font size (24..18) the paragraph should render at, how tall
 // its reserved box is, and whether it still doesn't fit even at the floor
 // (the signal the editor uses to show its "trim it" warning).
@@ -450,8 +628,21 @@ export function buildPositionReviewElement(data, opts = {}) {
   const alsoCoverKeys = groupState.alsoCover || [];
   const alsoCoverH = alsoCoverKeys.length ? 44 : 0;
   const optsH = L.bodyH - alsoCoverH;
-  const opts1 = currentOptionsHtml(L.leftW, optsH, th, team, list, groupState, photoOverrides, overlay.statusLabels, players, seasonRanks);
+  const opts1 = currentOptionsHtml(L.leftW, optsH, th, team, list, groupState, photoOverrides, overlay.statusLabels, players, seasonRanks, group);
   const alsoCoverHtml = alsoCoverLineHtml(th, alsoCoverKeys, players);
+
+  // Optional small eyebrow line above the pink page title — only meaningful
+  // when there's a title to sit above (a header is actually showing).
+  const eyebrow = (groupState.eyebrow || '').trim();
+  const eyebrowHtml = (eyebrow && !L.noHeader)
+    ? `<div style="position:absolute;left:${MARGIN_X}px;top:12px;font-size:14px;font-weight:800;letter-spacing:.08em;
+          text-transform:uppercase;color:${th.textFaint};z-index:31;">${esc(eyebrow)}</div>` : '';
+
+  // Tiny "Data: ..." footer, bottom-left, defaulting ON (opt-out, not opt-in).
+  const showFooter = overlay.showFooter !== false;
+  const todayStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  const footerHtml = showFooter
+    ? `<div style="position:absolute;left:${MARGIN_X}px;bottom:14px;font-size:14px;color:${th.textFaint};">Data: Wyscout · Scout Index · ${esc(todayStr)}</div>` : '';
 
   const container = document.createElement('div');
   container.style.position = 'fixed';
@@ -462,6 +653,7 @@ export function buildPositionReviewElement(data, opts = {}) {
                 background:${th.bg};font-family:'Montserrat',sans-serif;color:#fff;">
       <style>${MONTSERRAT_EMBED_CSS}</style>
       ${headerHtml}
+      ${eyebrowHtml}
       <div style="position:absolute;left:${MARGIN_X}px;top:${L.bodyTop}px;width:${L.leftW}px;height:${L.bodyH}px;">
         ${opts1.html}
         ${alsoCoverHtml ? `<div style="position:absolute;left:4px;top:${optsH + 10}px;width:${L.leftW}px;">${alsoCoverHtml}</div>` : ''}
@@ -470,6 +662,7 @@ export function buildPositionReviewElement(data, opts = {}) {
                   border:1px solid ${th.panelBorder};border-radius:12px;background:${th.panelBg};box-sizing:border-box;padding:${PANEL_PAD_Y}px ${PANEL_PAD_X}px;overflow:hidden;">
         ${monthViewHtml(L.rightInnerW, L.rightInnerH, th, groupState, team, players, group)}
       </div>
+      ${footerHtml}
     </div>`;
   document.body.appendChild(container);
   return container;
@@ -524,6 +717,19 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
     const L = computeLayout(overlay.headerColor);
     return paragraphFitFont(L.rightInnerW, L.rightInnerH, groupState);
   }, [overlay.headerColor, groupState]);
+  // Same "will it fit" question for the left column's full-row-width notes,
+  // mirroring what currentOptionsHtml itself will compute at export time —
+  // the editor's warning must never disagree with what actually renders.
+  const rowFit = useMemo(() => {
+    const L = computeLayout(overlay.headerColor);
+    const shown = list.slice(0, DISPLAY_CAP);
+    const alsoCoverH = (groupState.alsoCover || []).length ? 44 : 0;
+    const optsH = L.bodyH - alsoCoverH;
+    const dims = { ...ROW_DIMS, nameW: L.leftW - ROW_DIMS.barW - ROW_DIMS.barGap - ROW_DIMS.photoD - ROW_DIMS.photoGap - ROW_DIMS.minutesW - ROW_DIMS.rankW - ROW_DIMS.statusW - 3 * ROW_DIMS.colGap };
+    const noteW = dims.nameW + 2 * dims.colGap + dims.minutesW + dims.rankW + dims.statusW;
+    const availH = Math.max(0, optsH - 54 - 36);
+    return computeRowPlan(shown, groupState, noteW, availH).fits;
+  }, [overlay.headerColor, list, groupState]);
 
   const patchGroup = (g, patch) => setOverlay(o => ({ ...o, groups: { ...o.groups, [g]: { ...o.groups[g], ...patch } } }));
   const setActiveGroup = (g) => setOverlay(o => ({ ...o, activeGroup: g }));
@@ -674,6 +880,18 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+              <label style={UI.label}>Page extras</label>
+              <input style={{ ...UI.input, marginBottom: 6 }} value={groupState.eyebrow || ''}
+                onChange={e => patchGroup(activeGroup, { eyebrow: e.target.value })}
+                placeholder="Eyebrow above the title, e.g. RECRUITMENT PLAN · JANUARY 2027" />
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#8b98ad', cursor: 'pointer' }}>
+                <input type="checkbox" checked={overlay.showFooter !== false}
+                  onChange={e => setOverlay(o => ({ ...o, showFooter: e.target.checked }))} />
+                Footer: "Data: Wyscout · Scout Index · {new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}"
+              </label>
+            </div>
+
+            <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
               <label style={UI.label}>Status labels (editable)</label>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                 {STATUS_CHIPS.map(s => (
@@ -689,6 +907,7 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
               <label style={UI.label}>Current options — {GROUP_LABELS[activeGroup]} (auto-filled, editable; shown capped at {DISPLAY_CAP} on the export)</label>
+              {!rowFit && <div style={{ ...UI.note, color: '#f87171' }}>Some notes won't fully fit even at the smallest export font — trim them.</div>}
               {effectiveOrder.map((key, i) => {
                 const p = players.find(x => playerKey(x) === key);
                 if (!p) return null;
@@ -700,6 +919,8 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
                 return (
                   <div key={key} style={{ padding: '6px 0', borderBottom: '1px solid #101a2c' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <button onClick={() => setPlayerOverride(p, { star: !override.star })} title="Mark as crucial"
+                        style={{ background: 'transparent', border: 'none', padding: 0, fontSize: 13, cursor: 'pointer', color: override.star ? '#fbbf24' : '#334155' }}>★</button>
                       <span style={{ flex: 1, minWidth: 0, fontSize: 11.5, color: '#c8d2e0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</span>
                       <button onClick={() => reorder(i, i - 1)} disabled={i === 0} style={{ background: 'transparent', border: 'none', color: i === 0 ? '#334155' : '#8b98ad', cursor: i === 0 ? 'default' : 'pointer', fontSize: 11 }}>↑</button>
                       <button onClick={() => reorder(i, i + 1)} disabled={i === effectiveOrder.length - 1} style={{ background: 'transparent', border: 'none', color: i === effectiveOrder.length - 1 ? '#334155' : '#8b98ad', cursor: i === effectiveOrder.length - 1 ? 'default' : 'pointer', fontSize: 11 }}>↓</button>
@@ -712,8 +933,11 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
                                    border: `1px solid ${s.color}`, background: curStatus === s.key ? s.color + '33' : 'transparent', color: s.color }}>{resolveStatusLabel(s.key, overlay.statusLabels)}</button>
                       ))}
                     </div>
+                    <input value={override.role || ''} onChange={e => setPlayerOverride(p, { role: e.target.value })}
+                      placeholder={`Role, default: ${bestRole(p) || '—'}`}
+                      style={{ ...UI.input, marginTop: 4, padding: '3px 6px', fontSize: 10.5 }} />
                     <textarea value={override.note || ''} onChange={e => setPlayerOverride(p, { note: e.target.value })} rows={2}
-                      placeholder="Note (wraps to up to 2 lines)…" style={{ ...UI.input, marginTop: 4, padding: '3px 6px', fontSize: 10.5, resize: 'vertical', fontFamily: 'inherit' }} />
+                      placeholder="Note (spans the full row, wraps up to 3 lines)…" style={{ ...UI.input, marginTop: 4, padding: '3px 6px', fontSize: 10.5, resize: 'vertical', fontFamily: 'inherit' }} />
                   </div>
                 );
               })}
@@ -758,7 +982,7 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
                 placeholder="Verdict headline, e.g. Require a starter & cover" />
               <textarea style={{ ...UI.input, minHeight: 60, resize: 'vertical', fontFamily: 'inherit' }}
                 value={groupState.paragraph} onChange={e => patchGroup(activeGroup, { paragraph: e.target.value })}
-                placeholder="Paragraph — **bold** supported, e.g. Keep **Johnson** as the core CB." />
+                placeholder="Paragraph — **bold** or *bold* supported, e.g. Keep **Johnson** as the core CB." />
               {!paragraphFit.fits && <div style={{ ...UI.note, color: '#f87171' }}>Paragraph too long, trim it — it won't all fit even at the smallest export font.</div>}
             </div>
 
