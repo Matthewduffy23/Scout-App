@@ -221,6 +221,12 @@ function optionRowHtml(dims, th, p, team, maxMins, override, photoOverrides, sta
     </div>`;
 }
 const ROW_DIMS = { barW: 6, barGap: 22, photoD: 70, photoGap: 22, colGap: 26, minutesW: 290, rankW: 84, statusW: 200 };
+// Rows are natural-height, never stretched to fill the column — capped at
+// ~150px so a 3-player list doesn't balloon into oversized rows; spare
+// vertical space is just left at the bottom. The lower floor (80px) only
+// matters once enough players are shown (up to DISPLAY_CAP=7) that natural
+// height would overflow the available space — shrinking there is what keeps
+// "everything fits the page, always" true even for a full list.
 function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, statusLabels, players, seasonRanks) {
   const shown = list.slice(0, DISPLAY_CAP);
   const extra = list.length - shown.length;
@@ -232,7 +238,7 @@ function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, st
   const headingH = 54, headerRowH = 36, gap = 16;
   const n = Math.max(shown.length, 1);
   const availH = Math.max(0, h - headingH - headerRowH);
-  const rowH = Math.max(104, Math.min(178, Math.floor((availH - gap * (n - 1)) / n)));
+  const rowH = Math.max(80, Math.min(150, Math.floor((availH - gap * (n - 1)) / n)));
 
   const headerColsW = dims.minutesW + dims.rankW + dims.statusW + 2 * dims.colGap;
   const headerLabel = `MINUTES ${shortSeason(team.season)} · LEAGUE RANK · STATUS`;
@@ -294,16 +300,12 @@ function targetProfileHtml(th, bullets) {
   return `<div>${fieldLabelHtml(th, 'Target profiles')}${rows || `<div style="font-size:22px;color:${th.textFaint};margin-top:10px;">None added.</div>`}</div>`;
 }
 
-// "<next season> DEPTH" shape toggle — a static annotation in the PNG (this
-// export has no interactive controls), the active shape highlighted.
-function depthHeaderHtml(th, label, shapes, activeKey) {
-  const toggle = shapes.length > 1 ? `<div style="display:flex;border:1px solid ${th.panelBorder};border-radius:8px;overflow:hidden;flex-shrink:0;">
-      ${shapes.map((s, i) => `<span style="padding:5px 14px;font-size:16px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;
-          color:${s.key === activeKey ? th.text : th.textFaint};${i < shapes.length - 1 ? `border-right:1px solid ${th.panelBorder};` : ''}">${esc(s.label)}</span>`).join('')}
-    </div>` : '';
-  return `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
-      ${fieldLabelHtml(th, label)}${toggle}
-    </div>`;
+// "<next season> DEPTH" section label. The Back 4/Back 3 (etc) shape toggle
+// is EDITOR-ONLY (the sidebar's own real buttons, below) — it used to also
+// render here as a static annotation baked into the PNG, which it no longer
+// does.
+function depthHeaderHtml(th, label) {
+  return fieldLabelHtml(th, label);
 }
 function depthSlotCardHtml(w, th, slotLabel, entry, groupState, players) {
   const badge = `<span style="display:inline-block;padding:3px 11px;border-radius:6px;background:${th.panelBorder};
@@ -337,20 +339,101 @@ function depthSlotsRowHtml(w, th, shape, groupState, players) {
   return `<div style="display:flex;">${cards}</div>`;
 }
 
-function monthViewHtml(w, th, groupState, team, players, group) {
+// ─── Right panel fit budget ─────────────────────────────────────────────────
+// This page must always fit the fixed 1920×1080 canvas, and the depth slice
+// at the bottom must never be the thing that gives: everything ABOVE it
+// (heading/headline/target profiles) is treated as a fixed, reserved cost,
+// the depth slice itself is a fixed, reserved cost, and the one genuinely
+// variable-length field — the typed paragraph — gets whatever's left, with
+// its own font shrinking (24px down to a floor of 18px) to make that work.
+// Heights below are estimates (character-count word-wrap, the same approach
+// the rest of this codebase already uses for pagination — e.g.
+// recruitmentShared.js's targetListRowHeight — rather than a live DOM
+// measurement mid-export), deliberately generous for every block EXCEPT the
+// paragraph, so the one thing the estimate might get wrong errs toward
+// shrinking the paragraph sooner, never toward letting it overflow into the
+// depth slice. The paragraph's own container also gets a hard CSS
+// max-height+overflow:hidden as a second, unconditional guarantee.
+const PARA_FONT_MAX = 24, PARA_FONT_MIN = 18;
+function estimateWrapHeight(text, fontSize, widthPx, lineHeight = 1.4) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return 0;
+  const avgCharW = fontSize * 0.56;
+  const charsPerLine = Math.max(1, Math.floor(widthPx / avgCharW));
+  let lines = 1, lineLen = 0;
+  for (const word of words) {
+    const wl = word.length + 1;
+    if (lineLen + wl > charsPerLine && lineLen > 0) { lines++; lineLen = wl; }
+    else lineLen += wl;
+  }
+  return Math.ceil(lines * fontSize * lineHeight);
+}
+function targetProfilesHeight(w, bullets) {
+  const active = (bullets || []).filter(b => b && (b.name || '').trim());
+  if (!active.length) return 26 + 10 + 29; // field label + "None added" line
+  let h = 26; // field label line
+  active.forEach(b => {
+    h += 16 + 35; // margin-top + #n/name/chip header line
+    if (b.attributes) h += 6 + estimateWrapHeight(b.attributes, 22, w, 1.3);
+    const details = [b.ageRange, b.budget].filter(Boolean).join(' · ');
+    if (details) h += 3 + 27;
+  });
+  return h;
+}
+const DEPTH_BLOCK_H = 26 + 26 + 14 + 158; // margin + header label + margin + fixed-height cards
+// Returns the font size (24..18) the paragraph should render at, how tall
+// its reserved box is, and whether it still doesn't fit even at the floor
+// (the signal the editor uses to show its "trim it" warning).
+function paragraphFitFont(w, availH, groupState) {
+  const headingH = 46;
+  const headlineH = (groupState.verdictHeadline || '').trim()
+    ? 18 + estimateWrapHeight(groupState.verdictHeadline, 34, w, 1.25) : 0;
+  const tpH = 24 + targetProfilesHeight(w, groupState.targetBullets);
+  const reserved = headingH + headlineH + tpH + DEPTH_BLOCK_H;
+  const text = (groupState.paragraph || '').trim();
+  const budget = Math.max(0, availH - reserved - (text ? 14 : 0));
+  if (!text) return { fontSize: PARA_FONT_MAX, fits: true, budget };
+  // Snap the box to a whole number of lines at whichever font size is used,
+  // so a clip (when even the floor size doesn't fit) lands on a line break
+  // rather than slicing through the middle of a line of text.
+  const snap = (fs) => Math.floor(budget / (fs * 1.4)) * (fs * 1.4);
+  for (let fs = PARA_FONT_MAX; fs >= PARA_FONT_MIN; fs--) {
+    if (estimateWrapHeight(text, fs, w) <= budget) return { fontSize: fs, fits: true, budget: snap(fs) };
+  }
+  return { fontSize: PARA_FONT_MIN, fits: false, budget: snap(PARA_FONT_MIN) };
+}
+
+function monthViewHtml(w, availH, th, groupState, team, players, group) {
   const heading = groupState.viewHeading || 'Summer View';
-  const shapes = DEPTH_SHAPES[group] || [];
   const activeShape = shapeFor(group, groupState.depthShape);
+  const { fontSize: paraFsz, budget: paraBudget } = paragraphFitFont(w, availH, groupState);
   return `<div style="width:${w}px;box-sizing:border-box;">
       <div style="font-size:38px;font-weight:800;letter-spacing:.02em;text-transform:uppercase;color:${th.accent};">${esc(heading)}</div>
       ${groupState.verdictHeadline ? `<div style="margin-top:18px;font-size:34px;font-weight:800;color:${th.text};line-height:1.25;">${mdBold(groupState.verdictHeadline)}</div>` : ''}
-      ${groupState.paragraph ? `<div style="margin-top:14px;font-size:24px;color:${th.textDim};line-height:1.45;">${mdBold(groupState.paragraph)}</div>` : ''}
+      ${groupState.paragraph ? `<div style="margin-top:14px;max-height:${paraBudget}px;overflow:hidden;font-size:${paraFsz}px;color:${th.textDim};line-height:1.4;">${mdBold(groupState.paragraph)}</div>` : ''}
       <div style="margin-top:24px;">${targetProfileHtml(th, groupState.targetBullets)}</div>
       ${activeShape ? `<div style="margin-top:26px;">
-        ${depthHeaderHtml(th, `${nextSeasonLabel(team)} DEPTH`, shapes, activeShape.key)}
+        ${depthHeaderHtml(th, `${nextSeasonLabel(team)} DEPTH`)}
         <div style="margin-top:14px;">${depthSlotsRowHtml(w, th, activeShape, groupState, players)}</div>
       </div>` : ''}
     </div>`;
+}
+
+// Page geometry shared by the export and the editor's own "will this fit"
+// warning, so the two can never silently disagree about how much room the
+// right panel's paragraph actually has.
+const PANEL_PAD_X = 30, PANEL_PAD_Y = 26;
+export function computeLayout(headerColor) {
+  const noHeader = headerColor === 'none';
+  const bodyTop = (noHeader ? MARGIN_TOP : PAGE_HEADER_H) + 28;
+  const bodyBottom = H - MARGIN_BOTTOM;
+  const bodyH = bodyBottom - bodyTop;
+  const innerW = W - 2 * MARGIN_X, colGap = 36;
+  const leftW = 1140, rightW = innerW - leftW - colGap;
+  return {
+    noHeader, bodyTop, bodyH, innerW, colGap, leftW, rightW,
+    rightInnerW: rightW - 2 * PANEL_PAD_X, rightInnerH: bodyH - 2 * PANEL_PAD_Y,
+  };
 }
 
 export function buildPositionReviewElement(data, opts = {}) {
@@ -360,19 +443,14 @@ export function buildPositionReviewElement(data, opts = {}) {
   const th = THEMES[overlay.theme] || THEMES.dark;
   const group = overlay.activeGroup;
   const groupState = overlay.groups[group];
-  const noHeader = overlay.headerColor === 'none';
-  const headerHtml = noHeader ? '' : pageHeaderHtml(team, th, overlay.headerColor, GROUP_TITLES[group]);
-  const bodyTop = (noHeader ? MARGIN_TOP : PAGE_HEADER_H) + 28;
-  const bodyBottom = H - MARGIN_BOTTOM;
-  const bodyH = bodyBottom - bodyTop;
-  const innerW = W - 2 * MARGIN_X, colGap = 36;
-  const leftW = 1140, rightW = innerW - leftW - colGap;
+  const headerHtml = overlay.headerColor === 'none' ? '' : pageHeaderHtml(team, th, overlay.headerColor, GROUP_TITLES[group]);
+  const L = computeLayout(overlay.headerColor);
 
   const seasonRanks = buildSeasonRanks(players, team.season);
   const alsoCoverKeys = groupState.alsoCover || [];
   const alsoCoverH = alsoCoverKeys.length ? 44 : 0;
-  const optsH = bodyH - alsoCoverH;
-  const opts1 = currentOptionsHtml(leftW, optsH, th, team, list, groupState, photoOverrides, overlay.statusLabels, players, seasonRanks);
+  const optsH = L.bodyH - alsoCoverH;
+  const opts1 = currentOptionsHtml(L.leftW, optsH, th, team, list, groupState, photoOverrides, overlay.statusLabels, players, seasonRanks);
   const alsoCoverHtml = alsoCoverLineHtml(th, alsoCoverKeys, players);
 
   const container = document.createElement('div');
@@ -384,13 +462,13 @@ export function buildPositionReviewElement(data, opts = {}) {
                 background:${th.bg};font-family:'Montserrat',sans-serif;color:#fff;">
       <style>${MONTSERRAT_EMBED_CSS}</style>
       ${headerHtml}
-      <div style="position:absolute;left:${MARGIN_X}px;top:${bodyTop}px;width:${leftW}px;height:${bodyH}px;">
+      <div style="position:absolute;left:${MARGIN_X}px;top:${L.bodyTop}px;width:${L.leftW}px;height:${L.bodyH}px;">
         ${opts1.html}
-        ${alsoCoverHtml ? `<div style="position:absolute;left:4px;top:${optsH + 10}px;width:${leftW}px;">${alsoCoverHtml}</div>` : ''}
+        ${alsoCoverHtml ? `<div style="position:absolute;left:4px;top:${optsH + 10}px;width:${L.leftW}px;">${alsoCoverHtml}</div>` : ''}
       </div>
-      <div style="position:absolute;left:${MARGIN_X + leftW + colGap}px;top:${bodyTop}px;width:${rightW}px;height:${bodyH}px;
-                  border:1px solid ${th.panelBorder};border-radius:12px;background:${th.panelBg};box-sizing:border-box;padding:26px 30px;overflow:hidden;">
-        ${monthViewHtml(rightW - 60, th, groupState, team, players, group)}
+      <div style="position:absolute;left:${MARGIN_X + L.leftW + L.colGap}px;top:${L.bodyTop}px;width:${L.rightW}px;height:${L.bodyH}px;
+                  border:1px solid ${th.panelBorder};border-radius:12px;background:${th.panelBg};box-sizing:border-box;padding:${PANEL_PAD_Y}px ${PANEL_PAD_X}px;overflow:hidden;">
+        ${monthViewHtml(L.rightInnerW, L.rightInnerH, th, groupState, team, players, group)}
       </div>
     </div>`;
   document.body.appendChild(container);
@@ -442,6 +520,10 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
     [squad, players, team, activeGroup, groupState.order]);
   const activeShape = shapeFor(activeGroup, groupState.depthShape);
   const shapesForGroup = DEPTH_SHAPES[activeGroup] || [];
+  const paragraphFit = useMemo(() => {
+    const L = computeLayout(overlay.headerColor);
+    return paragraphFitFont(L.rightInnerW, L.rightInnerH, groupState);
+  }, [overlay.headerColor, groupState]);
 
   const patchGroup = (g, patch) => setOverlay(o => ({ ...o, groups: { ...o.groups, [g]: { ...o.groups[g], ...patch } } }));
   const setActiveGroup = (g) => setOverlay(o => ({ ...o, activeGroup: g }));
@@ -677,6 +759,7 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
               <textarea style={{ ...UI.input, minHeight: 60, resize: 'vertical', fontFamily: 'inherit' }}
                 value={groupState.paragraph} onChange={e => patchGroup(activeGroup, { paragraph: e.target.value })}
                 placeholder="Paragraph — **bold** supported, e.g. Keep **Johnson** as the core CB." />
+              {!paragraphFit.fits && <div style={{ ...UI.note, color: '#f87171' }}>Paragraph too long, trim it — it won't all fit even at the smallest export font.</div>}
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
