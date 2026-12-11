@@ -44,7 +44,7 @@ import { currentSquadFor } from './SquadDepth';
 import {
   PRIORITY, execSummaryStore, clubKey, mdPink,
   pageHeaderHtml, PAGE_HEADER_H, PAGE_MARGIN_X, ordinal,
-  TARGET_STATUS_CHIPS, resolveTargetStatusLabel, targetProfileRowHtml,
+  TARGET_STATUS_CHIPS, resolveTargetStatusLabel, targetProfileRowHtml, migrateTargetStatus,
   getNeed, emptyNeed, teamStatRank, quartileColor,
 } from './recruitmentShared';
 
@@ -59,6 +59,7 @@ const KPI_CATALOG = [
   { key: 'contractsExpiring', label: 'Contracts expiring' },
   { key: 'escSlots', label: 'ESC slots' },
   { key: 'xValue', label: 'xValue' },
+  { key: 'squadCost', label: 'Squad cost' },
 ];
 const DEFAULT_KPI_KEYS = ['squadQualityRank', 'avgAge', 'contractsExpiring'];
 
@@ -83,6 +84,7 @@ function emptyOverlay() {
     needsPriority: {}, needsTitle: {}, needsText: {},
     targets: null, // null = not yet touched -> auto-seed from a Key Targets board
     budgetText: '', windowText: '', escSlotsText: '', outgoingText: '',
+    squadCostValue: '', squadCostSub: '',
   };
 }
 
@@ -98,7 +100,7 @@ function boardForClub(team) {
 // itself — Key Targets only attaches it at render time), ranks by the
 // newer `status` vocab where set and falls back to the older `level` (A/B/C)
 // a board may still carry, then keeps the best 3 — "max 3 rows" per spec.
-const STATUS_RANK = { top_target: 0, priority: 1, monitor: 2, depth_option: 3, unavailable: 4 };
+const STATUS_RANK = Object.fromEntries(TARGET_STATUS_CHIPS.map((s, i) => [s.key, i]));
 const LEVEL_RANK = { A: 0, B: 1, C: 2 };
 function autoTargetsFromBoard(board) {
   if (!board) return [];
@@ -426,6 +428,7 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
         ...emptyOverlay(), ...saved,
         kpiKeys: (saved.kpiKeys && saved.kpiKeys.length) ? saved.kpiKeys : DEFAULT_KPI_KEYS.slice(),
         perfKeys: (saved.perfKeys && saved.perfKeys.length) ? saved.perfKeys : DEFAULT_PERF_KEYS.slice(),
+        targets: Array.isArray(saved.targets) ? saved.targets.map(t => ({ ...t, status: migrateTargetStatus(t.status) })) : saved.targets,
       });
       return;
     }
@@ -473,6 +476,7 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
       case 'contractsExpiring': return { label: 'contracts expire this summer', value: contractCounts.thisSeason || '—' };
       case 'escSlots': return { label: 'ESC slots used / available', value: `${overlay.escUsed || '0'} / ${overlay.escAvailable || '—'}` };
       case 'xValue': return { label: 'total xValue', value: totalXValue ? formatMoney(totalXValue) : '—' };
+      case 'squadCost': return { label: (overlay.squadCostSub || '').trim() || 'squad cost', value: (overlay.squadCostValue || '').trim() || '—' };
       default: return { label: key, value: '—' };
     }
   };
@@ -666,6 +670,14 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
                   <input style={{ ...UI.input, flex: 1 }} value={overlay.escUsed} onChange={e => patch({ escUsed: e.target.value })} placeholder="Used" />
                   <input style={{ ...UI.input, flex: 1 }} value={overlay.escAvailable} onChange={e => patch({ escAvailable: e.target.value })} placeholder="Available" />
                 </div>
+              </div>
+            )}
+
+            {overlay.kpiKeys.includes('squadCost') && (
+              <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+                <label style={UI.label}>Squad cost (manually typed)</label>
+                <input style={{ ...UI.input, marginBottom: 6 }} value={overlay.squadCostValue} onChange={e => patch({ squadCostValue: e.target.value })} placeholder="e.g. £14.2m" />
+                <input style={UI.input} value={overlay.squadCostSub} onChange={e => patch({ squadCostSub: e.target.value })} placeholder="Optional sub-label, e.g. annual wages / total fees" />
               </div>
             )}
 
