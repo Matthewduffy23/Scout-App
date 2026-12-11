@@ -19,6 +19,13 @@ import { photoUrl } from './photoName';
 export function mdBold(s) {
   return esc(s || '').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
 }
+// Same **bold** markdown, but the survived marker becomes a coloured
+// (pink, by convention) highlight span instead of a plain <b> — Executive
+// Summary's typed headline sentence (summary.png) is the one field that
+// wants this instead of mdBold's plain white bold.
+export function mdPink(s, color = '#ff66c4') {
+  return esc(s || '').replace(/\*\*(.+?)\*\*/g, `<span style="color:${color};font-weight:900;">$1</span>`);
+}
 
 export const clubKey = (team) => `${String(team && team.team).trim().toLowerCase()}|${String(team && team.league).trim().toLowerCase().replace(/\.$/, '')}`;
 
@@ -289,4 +296,48 @@ export function autoStatus(p, yearsLeft) {
   if (p.onLoan) return 'on_loan';
   if (yearsLeft != null && yearsLeft <= 0) return 'unclear';
   return 'keep';
+}
+
+// ─── Key Targets "need" — a richer per-slot object (2026-12-11 rebuild:
+// targets.png/pitchboard.png both show a title + importance + a profile
+// description + age/budget per flagged position, not just the old free-text
+// "team need" note that used to be invisible on every export). A board's
+// `needs[slotId]` predates this shape (a plain string, Matty's existing
+// saved boards) — getNeed() reads either, every new write goes through a
+// spread of this shape, so storage upgrades itself per slot the first time
+// it's edited rather than needing a one-off migration.
+export function emptyNeed() { return { title: '', importance: null, description: '', ageRange: '', budget: '' }; }
+export function getNeed(board, slotId) {
+  const raw = board && board.needs && board.needs[slotId];
+  if (!raw) return null;
+  if (typeof raw === 'string') return raw.trim() ? { ...emptyNeed(), description: raw } : null;
+  return (raw.title || raw.description) ? { ...emptyNeed(), ...raw } : null;
+}
+
+// ─── Team-level rank helpers — Executive Summary's performance tiles
+// (Attack/Defence/Goals Conceded ranked among the same league+season, since
+// a team's own attack/defence/goalsAgainst are raw scores, not ranks).
+// Position/xPosition use the data's own precomputed pointsRank/xPointsRank
+// instead (TeamReport.js's pointsRank convention) — not rebuilt here.
+function teamPeers(team, allTeams, key) {
+  return (allTeams || []).filter(t => String(t.league) === String(team.league) && String(t.season) === String(team.season) && typeof t[key] === 'number');
+}
+// desc: higher raw value ranks better (Attack, Defence). asc: lower ranks better (Goals Conceded).
+export function teamStatRank(team, allTeams, key, direction = 'desc') {
+  const peers = teamPeers(team, allTeams, key);
+  if (peers.length < 2) return null;
+  const sorted = peers.slice().sort((a, b) => direction === 'asc' ? a[key] - b[key] : b[key] - a[key]);
+  const idx = sorted.findIndex(t => String(t.team).toLowerCase() === String(team.team).toLowerCase());
+  return idx < 0 ? null : { rank: idx + 1, size: sorted.length };
+}
+// Quartile colour for a rank/size pair — top quarter green, upper-mid
+// yellow, lower-mid orange, bottom quarter red (summary.png's performance
+// tiles), never a continuous gradeColor scale.
+export function quartileColor(rankInfo) {
+  if (!rankInfo || !rankInfo.rank || !rankInfo.size) return '#64748b';
+  const frac = (rankInfo.rank - 1) / rankInfo.size;
+  if (frac < 0.25) return '#22c55e';
+  if (frac < 0.5) return '#eab308';
+  if (frac < 0.75) return '#f97316';
+  return '#ef4444';
 }

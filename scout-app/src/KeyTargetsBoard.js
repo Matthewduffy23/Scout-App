@@ -43,7 +43,7 @@ import { loadBoards, upsertBoard, deleteBoard } from './boardStorage';
 import { squadFor } from './SquadDepth';
 import {
   pageHeaderHtml, PAGE_HEADER_H, leagueRankFor, targetListRowHtml, targetListRowHeight,
-  TARGET_STATUS_CHIPS, resolveTargetStatusLabel,
+  TARGET_STATUS_CHIPS, resolveTargetStatusLabel, PRIORITY, getNeed, emptyNeed,
 } from './recruitmentShared';
 
 const W = CANVA_W, H = CANVA_H;
@@ -99,7 +99,8 @@ function TargetSlotEditor({ slot, board, setBoard, players }) {
       .slice(0, 8);
   }, [q, players, targets]);
 
-  const setNeed = (text) => setBoard(b => ({ ...b, needs: { ...b.needs, [slot.id]: text } }));
+  const need = getNeed(board, slot.id) || emptyNeed();
+  const patchNeed = (patch) => setBoard(b => ({ ...b, needs: { ...b.needs, [slot.id]: { ...need, ...patch } } }));
   const addTarget = (t) => {
     setBoard(b => ({ ...b, targets: { ...b.targets, [slot.id]: [...(b.targets[slot.id] || []), t] } }));
     setOpen(false); setQ('');
@@ -129,8 +130,24 @@ function TargetSlotEditor({ slot, board, setBoard, players }) {
         <button onClick={() => setOpen(o => !o)} style={{ background: 'transparent', border: '1px solid #1e2d45', borderRadius: 4, color: '#60a5fa', fontSize: 9, padding: '1px 7px', cursor: 'pointer' }}>+ target</button>
       </div>
       <div style={{ padding: '6px 8px', background: '#080e19' }}>
-        <input value={board.needs[slot.id] || ''} onChange={e => setNeed(e.target.value)}
-          placeholder="Team need for this position (note only, not shown on export)…" style={{ ...UI.input, fontSize: 10.5, marginBottom: 6 }} />
+        <input value={need.title} onChange={e => patchNeed({ title: e.target.value })}
+          placeholder={`Need title, e.g. Starting ${slot.label}`} style={{ ...UI.input, fontSize: 10.5, marginBottom: 4 }} />
+        <input value={need.description} onChange={e => patchNeed({ description: e.target.value })}
+          placeholder="Need description (shown on the Needs/Pitch exports)…" style={{ ...UI.input, fontSize: 10.5, marginBottom: 4 }} />
+        <div style={{ display: 'flex', gap: 4, marginBottom: 4 }}>
+          <input value={need.ageRange} onChange={e => patchNeed({ ageRange: e.target.value })}
+            placeholder="Age range, e.g. 22-28" style={{ ...UI.input, flex: 1, padding: '2px 5px', fontSize: 9.5 }} />
+          <input value={need.budget} onChange={e => patchNeed({ budget: e.target.value })}
+            placeholder="Fee / budget, e.g. up to £2m" style={{ ...UI.input, flex: 1, padding: '2px 5px', fontSize: 9.5 }} />
+        </div>
+        <div style={{ display: 'flex', gap: 4, marginBottom: 6 }}>
+          {PRIORITY.map(pr => (
+            <button key={pr.key} onClick={() => patchNeed({ importance: need.importance === pr.key ? null : pr.key })}
+              style={{ flex: 1, padding: '3px 0', borderRadius: 4, fontSize: 9, fontWeight: 700, cursor: 'pointer',
+                       border: `1px solid ${pr.color}`, background: need.importance === pr.key ? pr.color : 'transparent',
+                       color: need.importance === pr.key ? '#1f2937' : pr.color }}>{pr.label}</button>
+          ))}
+        </div>
         {!targets.length && <div style={{ fontSize: 10, color: '#475569' }}>No targets yet.</div>}
         {targets.map(t => (
           <div key={t.id} style={{ padding: '5px 0', borderBottom: '1px solid #101a2c' }}>
