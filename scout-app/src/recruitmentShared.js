@@ -188,19 +188,33 @@ export const statusLabel = (key) => (STATUS_CHIPS.find(s => s.key === key) || {}
 // fixed) — `labels` is overlay.statusLabels, a plain {key: text} map.
 export const resolveStatusLabel = (key, labels) => (labels && labels[key]) || statusLabel(key);
 
-// Small tag-chip catalog for Position Review's optional per-player tags
-// (multi-select presets + free-typed, stored as a string array on the
-// player's override) — "Covers" is added automatically (not listed here)
-// when a player from another position group is added to a group's list.
-export const TAG_CATALOG = ['Youth prospect', 'Can cover here', 'Loaned out'];
-export const COVERS_TAG = 'Covers';
-
-// Role tags for Position Review's "N DEPTH (PLANNED)" list.
-export const DEPTH_ROLES = [
-  { key: 'starter', label: 'Starter' },
-  { key: 'rotation', label: 'Rotation' },
-  { key: 'cover', label: 'Cover' },
-];
+// 2026-12-11 rebuild (review.png): per-group shapes for the "<next season>
+// DEPTH" mini-pitch slice — up to 3 slots across, matching Matty's spec per
+// position group exactly. First entry in each array is the default shape.
+export const DEPTH_SHAPES = {
+  GK: [{ key: 'gk', label: 'GK', slots: ['GK'] }],
+  CB: [
+    { key: 'back4', label: 'Back 4', slots: ['LCB', 'RCB'] },
+    { key: 'back3', label: 'Back 3', slots: ['LCB', 'CB', 'RCB'] },
+  ],
+  FB: [
+    { key: 'fb', label: 'FB', slots: ['LB', 'RB'] },
+    { key: 'wb', label: 'WB', slots: ['LWB', 'RWB'] },
+  ],
+  CM: [
+    { key: 'cmdmam', label: 'CM/DM/AM', slots: ['CM', 'DM', 'AM'] },
+    { key: 'cmdmcm', label: 'CM/DM/CM', slots: ['CM', 'DM', 'CM'] },
+    { key: 'dmdm', label: 'DM/DM', slots: ['DM', 'DM'] },
+  ],
+  'AM/W': [
+    { key: 'lwamrw', label: 'LW/AM/RW', slots: ['LW', 'AM', 'RW'] },
+    { key: 'lwstrw', label: 'LW/ST/RW', slots: ['LW', 'ST', 'RW'] },
+  ],
+  ST: [
+    { key: 'st1', label: 'ST', slots: ['ST'] },
+    { key: 'st2', label: 'ST/ST', slots: ['ST', 'ST'] },
+  ],
+};
 
 // ─── Key Targets list / Executive Summary "Lead Targets": a different,
 // recruitment-stage status vocab from Position Review's own (these describe

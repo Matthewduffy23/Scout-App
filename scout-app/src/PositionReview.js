@@ -7,66 +7,89 @@
 // `initialTeam` set in the former, null in the latter where ClubPickerInput
 // picks one.
 //
-// 2026-12-10 tidy-up pass (on top of the full redesign from earlier the same
-// day): no strikethrough anywhere, 2-line notes, score hidden by default
-// with a league-rank alternative, a 7-status vocab with editable labels,
-// per-player tag chips (+ an auto "Covers" tag for cross-position adds),
-// an editable right-panel heading (Summer/January/6-12 Month View), richer
-// target-profile bullets (name + age/fee + importance chip), and "Next
-// season" renamed to "<season> DEPTH (PLANNED)" with a role tag per entry
-// and a visibility toggle. Shares its header with ExecutiveSummary.js and
-// KeyTargetsBoard.js now (recruitmentShared.js's pageHeaderHtml).
+// 2026-12-11 rebuild to match review.png exactly: flat divider-separated
+// rows (no bordered card per player) with a left colour bar, fixed Minutes/
+// League rank/Status columns under one shared column-header caption, a
+// league rank that's the player's LATEST-SEASON rank against the real app's
+// own League rank pools (leagueRank.js's buildLeagueRanks/leagueRankFor —
+// the exact engine the Season tab/sidebar filter use), never a career-score
+// rank. "Can also cover" is now its own compact line under the list (any
+// player, any position) rather than a tag baked onto a list row. The right
+// panel's "<next season> DEPTH" section is now a small mini-pitch slice —
+// up to 3 slots across, shape options per group (recruitmentShared.js's
+// DEPTH_SHAPES) — each slot carrying a starter (an existing squad player OR
+// one of the group's own numbered target profiles, shown in that profile's
+// importance colour) and one depth name underneath. Target profiles gained
+// a third "attributes" line between the name/importance chip and the age/
+// fee line. Shares its header with ExecutiveSummary.js and KeyTargetsBoard.js
+// (recruitmentShared.js's pageHeaderHtml).
 import React, { useState, useMemo, useEffect } from 'react';
 import { leagueFlag, leagueLogo, MONTSERRAT_EMBED_CSS, teamCrest } from './cardAssets';
 import { photoUrl } from './photoName';
 import { useIsMobile, deliverPng, extractClubColors } from './utils';
 import {
   preloadImages, setSharedImageMap, UI, esc, playerKey, foldIncludes,
-  bestRole, seasonEndYear,
+  bestRole, seasonEndYear, canon, posTok,
 } from './TeamReport';
 import { CANVA_W, CANVA_H, HEADER_COLOR_PRESETS, faceImage, FACE_BG, SILHOUETTE } from './Pitch';
 import { THEMES, ClubPickerInput } from './NextMoveSheet';
 import { currentSquadFor } from './SquadDepth';
+import { buildLeagueRanks, leagueRankFor as seasonRankLookup } from './leagueRank';
+import { YOUTH_LEAGUES } from './constants';
 import {
   GROUP_ORDER, GROUP_LABELS, GROUP_TITLES, groupFor,
   STATUS_CHIPS, statusColor, resolveStatusLabel, autoStatus, positionReviewStore, mdBold,
-  PRIORITY, priorityColor, TAG_CATALOG, COVERS_TAG, DEPTH_ROLES,
-  pageHeaderHtml, PAGE_HEADER_H, ordinal, leagueRankFor,
+  PRIORITY, priorityColor, DEPTH_SHAPES,
+  pageHeaderHtml, PAGE_HEADER_H,
 } from './recruitmentShared';
 
 const W = CANVA_W, H = CANVA_H;
 const MARGIN_X = 48, MARGIN_TOP = 6, MARGIN_BOTTOM = 48;
-const DISPLAY_CAP = 6;
+const DISPLAY_CAP = 7;
 
-function emptyBullet() { return { name: '', ageRange: '', budget: '', importance: null }; }
-function emptyGroupState() {
+function emptyBullet() { return { name: '', attributes: '', ageRange: '', budget: '', importance: null }; }
+function emptySlot() { return { starterKind: null, starterKey: null, starterTargetIdx: null, depthKey: null }; }
+function shapeFor(group, key) {
+  const shapes = DEPTH_SHAPES[group] || [];
+  return shapes.find(s => s.key === key) || shapes[0] || null;
+}
+function emptyGroupState(group) {
+  const shape = shapeFor(group, null);
   return {
     verdictHeadline: '', paragraph: '',
     targetBullets: [emptyBullet(), emptyBullet(), emptyBullet()],
-    viewHeading: 'Summer View', showDepthPlan: true,
-    plannedDepth: [], playerOverrides: {}, order: null,
+    viewHeading: 'Summer View',
+    order: null, playerOverrides: {},
+    alsoCover: [],
+    depthShape: shape ? shape.key : null,
+    depthSlots: shape ? shape.slots.map(emptySlot) : [],
   };
 }
 function emptyOverlay() {
   return {
     theme: 'dark', headerColor: null, activeGroup: 'GK',
-    scoreMode: 'hidden', statusLabels: {},
-    groups: Object.fromEntries(GROUP_ORDER.map(g => [g, emptyGroupState()])),
+    statusLabels: {},
+    groups: Object.fromEntries(GROUP_ORDER.map(g => [g, emptyGroupState(g)])),
   };
 }
-// Migrates an older saved overlay (plain-string target bullets, plannedDepth
-// entries with no role) onto the current shape without crashing — this
-// tool's localStorage data predates this tidy-up pass.
-function normalizeGroupState(saved) {
-  const base = emptyGroupState();
+// Migrates an older saved overlay onto the current shape without crashing —
+// this tool's localStorage data predates the 2026-12-11 rebuild (plain
+// plannedDepth list, per-player tags, score-mode toggle, all gone now).
+function normalizeGroupState(saved, group) {
+  const base = emptyGroupState(group);
   const sg = saved || {};
   const bullets = Array.isArray(sg.targetBullets) && sg.targetBullets.length
     ? sg.targetBullets.map(b => (typeof b === 'string' ? { ...emptyBullet(), name: b } : { ...emptyBullet(), ...b }))
     : base.targetBullets;
+  const shape = shapeFor(group, sg.depthShape) || shapeFor(group, null);
+  const savedSlots = Array.isArray(sg.depthSlots) ? sg.depthSlots : [];
+  const depthSlots = shape ? shape.slots.map((_, i) => ({ ...emptySlot(), ...(savedSlots[i] || {}) })) : [];
   return {
     ...base, ...sg,
     targetBullets: bullets,
-    plannedDepth: Array.isArray(sg.plannedDepth) ? sg.plannedDepth.map(e => ({ role: null, ...e })) : [],
+    alsoCover: Array.isArray(sg.alsoCover) ? sg.alsoCover : [],
+    depthShape: shape ? shape.key : null,
+    depthSlots,
   };
 }
 
@@ -114,8 +137,7 @@ function listFor(squad, players, team, group, order) {
 }
 
 // Next season's label off the subject club's current season, e.g.
-// "2026-27" -> "2027-28" — drives the renamed "<season> DEPTH (PLANNED)"
-// section heading.
+// "2026-27" -> "2027-28" — drives the "<season> DEPTH" section heading.
 function nextSeasonLabel(team) {
   const season = team && team.season;
   if (!season) return 'NEXT SEASON';
@@ -128,18 +150,52 @@ function nextSeasonLabel(team) {
   const y = Number(s);
   return isNaN(y) ? s : String(y + 1);
 }
+// "2026-27" -> "26-27" (or the season as-is if it isn't split-year) for the
+// "MINUTES 26-27" column caption.
+function shortSeason(season) {
+  if (!season) return '';
+  const s = String(season);
+  const m = s.match(/^(\d{4})-(\d{2})$/);
+  return m ? `${m[1].slice(2)}-${m[2]}` : s;
+}
+
+// ─── League rank — the Season tab's own engine, never careerScore ─────────
+// buildLeagueRanks pools every player (not just this squad) by league +
+// position-group + season, using that SEASON ROW's score — identical rule
+// the app's own League rank sidebar filter and player-profile "7/82" use
+// (App.js's rankRowScore/seasonRankFor). Min-minutes threshold mirrors the
+// app's own default (500, 100 for a youth league) since this export has no
+// Min Minutes slider of its own to read.
+function buildSeasonRanks(players, season) {
+  if (!season) return null;
+  const minMins = (lg) => (YOUTH_LEAGUES.has(lg) ? 100 : 500);
+  return buildLeagueRanks(players, season, { rowScore: (p, h) => h.sc, careerScore: () => null, minMins });
+}
 
 // ─── Current Options rows (left column) ────────────────────────────────────
-function minutesBarHtml(mins, maxMins, th) {
+function minutesBlockHtml(mins, maxMins, w, th) {
   const pct = maxMins > 0 ? Math.max(0, Math.min(100, Math.round((mins / maxMins) * 100))) : 0;
-  return `<div style="display:flex;align-items:center;gap:12px;margin-top:6px;">
-      <div style="flex:1;height:10px;border-radius:5px;background:${th.panelBorder};overflow:hidden;">
+  const barW = Math.round(w * 0.56);
+  return `<div style="width:${w}px;display:flex;align-items:center;gap:14px;">
+      <div style="width:${barW}px;height:10px;border-radius:5px;background:${th.panelBorder};overflow:hidden;flex-shrink:0;">
         <div style="width:${pct}%;height:100%;background:#38bdf8;"></div>
       </div>
-      <span style="font-size:22px;font-weight:700;color:${th.textDim};flex-shrink:0;white-space:nowrap;">${mins} mins</span>
+      <span style="font-size:22px;font-weight:700;color:${th.textDim};white-space:nowrap;">${mins.toLocaleString()} mins</span>
     </div>`;
 }
-function optionRowHtml(w, th, p, team, maxMins, override, photoOverrides, scoreMode, statusLabels, rankInfo) {
+function rankBlockHtml(th, rankInfo, w) {
+  if (!rankInfo) return `<div style="width:${w}px;text-align:right;font-size:30px;font-weight:800;color:${th.textFaint};">—</div>`;
+  return `<div style="width:${w}px;text-align:right;">
+      <div style="font-size:38px;font-weight:900;color:${th.text};line-height:1;">${rankInfo.rank}</div>
+      <div style="font-size:19px;font-weight:700;color:${th.textFaint};margin-top:4px;">/ ${rankInfo.n}</div>
+    </div>`;
+}
+function statusTextHtml(th, statusKey, statusLabels, w) {
+  return `<div style="width:${w}px;text-align:right;font-size:26px;font-weight:800;line-height:1.18;
+      text-transform:uppercase;color:${statusColor(statusKey)};">${esc(resolveStatusLabel(statusKey, statusLabels))}</div>`;
+}
+function optionRowHtml(dims, th, p, team, maxMins, override, photoOverrides, statusLabels, rankInfo, rowH) {
+  const { barW, barGap, photoD, photoGap, nameW, colGap, minutesW, rankW, statusW } = dims;
   const img = faceImage(p, photoOverrides);
   const mins = minutesForClub(p, team).mins || 0;
   const role = bestRole(p) || '—';
@@ -148,112 +204,151 @@ function optionRowHtml(w, th, p, team, maxMins, override, photoOverrides, scoreM
   const statusKey = (override && override.status) || autoStatus(p, yrs);
   const isOut = statusKey === 'out';
   const note = (override && override.note) || '';
-  const tags = (override && override.tags) || [];
-  const scoreText = scoreMode === 'score'
-    ? (p.careerScore != null ? `Score ${Math.round(p.careerScore)}` : null)
-    : (scoreMode === 'rank' && rankInfo ? `${ordinal(rankInfo.rank)} of ${rankInfo.total} ${rankInfo.group}s` : null);
-  const metaLine = [p.age != null ? `${p.age}y` : null, cy ? `Contract ${cy}` : null, role, scoreText].filter(Boolean).join(' · ');
-  const tagsHtml = tags.length ? `<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">
-      ${tags.map(t => `<span style="padding:3px 10px;border-radius:7px;background:${th.panelBorder};color:${th.textDim};font-size:20px;font-weight:700;">${esc(t)}</span>`).join('')}
-    </div>` : '';
-  return `<div style="width:${w}px;border:1px solid ${th.panelBorder};border-radius:12px;
-              background:${th.panelBg};box-sizing:border-box;padding:14px 18px;">
-      <div style="display:flex;align-items:center;gap:16px;">
-        <div style="width:90px;height:90px;border-radius:50%;flex-shrink:0;background-color:${FACE_BG};
-                    background-image:url('${img || SILHOUETTE}');background-size:cover;background-position:center top;${isOut ? 'opacity:0.55;' : ''}"></div>
-        <div style="flex:1;min-width:0;">
-          <div style="font-size:36px;font-weight:800;color:${th.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${isOut ? 'opacity:0.6;' : ''}">${esc(p.name)}</div>
-          <div style="font-size:22px;color:${th.textDim};margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(metaLine)}</div>
-          ${minutesBarHtml(mins, maxMins, th)}
-          ${tagsHtml}
-        </div>
-        <div style="flex-shrink:0;">
-          <span style="padding:7px 16px;border-radius:9px;background:${statusColor(statusKey)}26;
-              color:${statusColor(statusKey)};border:1.5px solid ${statusColor(statusKey)};font-size:22px;font-weight:800;white-space:nowrap;">${esc(resolveStatusLabel(statusKey, statusLabels))}</span>
-        </div>
+  const metaLine = [p.age != null ? String(p.age) : null, cy || null, role].filter(Boolean).join(' · ');
+  return `<div style="position:relative;height:${rowH}px;">
+      <div style="position:absolute;left:0;top:0;width:${barW}px;height:100%;background:${statusColor(statusKey)};border-radius:3px;"></div>
+      <div style="position:absolute;left:${barW + barGap}px;top:50%;transform:translateY(-50%);width:${photoD}px;height:${photoD}px;border-radius:50%;
+                  background-color:${FACE_BG};background-image:url('${img || SILHOUETTE}');background-size:cover;background-position:center top;${isOut ? 'opacity:0.55;' : ''}"></div>
+      <div style="position:absolute;left:${barW + barGap + photoD + photoGap}px;top:50%;transform:translateY(-50%);width:${nameW}px;min-width:0;">
+        <div style="font-size:34px;font-weight:800;color:${th.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${isOut ? 'opacity:0.6;' : ''}">${esc(p.name)}</div>
+        <div style="margin-top:3px;font-size:21px;color:${th.textDim};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(metaLine)}</div>
+        ${note ? `<div style="margin-top:7px;font-size:20px;font-style:italic;color:${th.textFaint};line-height:1.28;
+            display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${esc(note)}</div>` : ''}
       </div>
-      ${note ? `<div style="margin-top:10px;font-size:22px;font-style:italic;color:${th.textFaint};line-height:1.3;
-          display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${esc(note)}</div>` : ''}
+      <div style="position:absolute;left:${barW + barGap + photoD + photoGap + nameW + colGap}px;top:50%;transform:translateY(-50%);">${minutesBlockHtml(mins, maxMins, minutesW, th)}</div>
+      <div style="position:absolute;left:${barW + barGap + photoD + photoGap + nameW + 2 * colGap + minutesW}px;top:50%;transform:translateY(-50%);">${rankBlockHtml(th, rankInfo, rankW)}</div>
+      <div style="position:absolute;left:${barW + barGap + photoD + photoGap + nameW + 3 * colGap + minutesW + rankW}px;top:50%;transform:translateY(-50%);">${statusTextHtml(th, statusKey, statusLabels, statusW)}</div>
     </div>`;
 }
-// Flexible per-row height — base photo/meta/bar block plus extra room for
-// an (optional) tag-chip row and an (optional) up-to-2-line note, so stacked
-// rows never overlap regardless of which optional bits a player has.
-function rowHeightFor(override) {
-  let h = 148;
-  if (override && override.tags && override.tags.length) h += 38;
-  if (override && override.note) h += 54;
-  return h;
-}
-function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, overlay, players) {
+const ROW_DIMS = { barW: 6, barGap: 22, photoD: 70, photoGap: 22, colGap: 26, minutesW: 290, rankW: 84, statusW: 200 };
+function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, statusLabels, players, seasonRanks) {
   const shown = list.slice(0, DISPLAY_CAP);
   const extra = list.length - shown.length;
   const maxMins = Math.max(1, ...shown.map(p => {
     const d = minutesForClub(p, team);
     return Math.max(d.maxMins || 0, d.mins || 0);
   }));
-  const headingH = 56, gap = 14;
-  let y = headingH;
+  const dims = { ...ROW_DIMS, nameW: w - ROW_DIMS.barW - ROW_DIMS.barGap - ROW_DIMS.photoD - ROW_DIMS.photoGap - ROW_DIMS.minutesW - ROW_DIMS.rankW - ROW_DIMS.statusW - 3 * ROW_DIMS.colGap };
+  const headingH = 54, headerRowH = 36, gap = 16;
+  const n = Math.max(shown.length, 1);
+  const availH = Math.max(0, h - headingH - headerRowH);
+  const rowH = Math.max(104, Math.min(178, Math.floor((availH - gap * (n - 1)) / n)));
+
+  const headerColsW = dims.minutesW + dims.rankW + dims.statusW + 2 * dims.colGap;
+  const headerLabel = `MINUTES ${shortSeason(team.season)} · LEAGUE RANK · STATUS`;
+  const headerRowHtml = `<div style="position:absolute;right:0;top:${headingH + 4}px;width:${headerColsW}px;text-align:right;
+      font-size:18px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:${th.textFaint};">${esc(headerLabel)}</div>`;
+
+  let y = headingH + headerRowH;
   const rowsHtml = shown.map(p => {
-    const override = groupState.playerOverrides[playerKey(p)];
-    const rankInfo = overlay.scoreMode === 'rank' ? leagueRankFor(p, team && team.league, players) : null;
-    const rowHtml = optionRowHtml(w, th, p, team, maxMins, override, photoOverrides, overlay.scoreMode, overlay.statusLabels, rankInfo);
-    const rowH = rowHeightFor(override);
+    const override = groupState.playerOverrides[playerKey(p)] || {};
+    const rankInfo = seasonRanks ? seasonRankLookup(seasonRanks, p, team.season, null) : null;
+    const rowHtml = optionRowHtml(dims, th, p, team, maxMins, override, photoOverrides, statusLabels, rankInfo, rowH);
     const html = `<div style="position:absolute;left:0;top:${y}px;width:${w}px;">${rowHtml}</div>`;
     y += rowH + gap;
     return html;
   }).join('');
-  const extraHtml = extra > 0 ? `<div style="position:absolute;left:4px;top:${y}px;font-size:22px;font-weight:700;color:${th.textFaint};">+${extra} others in the squad</div>` : '';
-  const empty = !shown.length ? `<div style="position:absolute;left:4px;top:${headingH}px;width:${w}px;color:${th.textFaint};font-size:24px;">No players in this group.</div>` : '';
-  return `<div style="position:relative;width:${w}px;height:${h}px;overflow:hidden;">
+  const extraHtml = extra > 0 ? `<div style="position:absolute;left:4px;top:${y}px;font-size:21px;font-weight:700;color:${th.textFaint};">+${extra} others in the squad</div>` : '';
+  const empty = !shown.length ? `<div style="position:absolute;left:4px;top:${headingH + headerRowH}px;width:${w}px;color:${th.textFaint};font-size:24px;">No players in this group.</div>` : '';
+  const html = `<div style="position:relative;width:${w}px;height:${h}px;overflow:hidden;">
       <div style="font-size:38px;font-weight:800;letter-spacing:.02em;text-transform:uppercase;color:${th.accent};">Current options</div>
-      ${rowsHtml}${empty}${extraHtml}
+      ${headerRowHtml}${rowsHtml}${empty}${extraHtml}
     </div>`;
+  return { html, bottomY: shown.length ? y - gap : headingH + headerRowH };
+}
+
+// "Can also cover" — a compact subtle line under the list, any player from
+// any position (not the Covers-tag-on-a-full-row mechanic this replaces).
+function alsoCoverLineHtml(th, keys, players) {
+  const names = (keys || []).map(key => {
+    const p = players.find(x => playerKey(x) === key);
+    if (!p) return null;
+    const abbr = canon(posTok(p));
+    return `<b style="color:${th.text};font-weight:700;">${esc(p.name)}</b> <span style="color:${th.textFaint};">(${esc(abbr)})</span>`;
+  }).filter(Boolean);
+  if (!names.length) return '';
+  return `<div style="font-size:22px;color:${th.textDim};">Can also cover: ${names.join(` <span style="color:${th.textFaint};">·</span> `)}</div>`;
 }
 
 // ─── Right panel ────────────────────────────────────────────────────────────
 function fieldLabelHtml(th, label) {
   return `<div style="font-size:20px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:${th.textFaint};">${esc(label)}</div>`;
 }
-function targetBulletHtml(th, b) {
+function targetBulletHtml(th, b, idx) {
   if (!b || !(b.name || '').trim()) return '';
   const pr = PRIORITY.find(x => x.key === b.importance);
   const chip = pr ? `<span style="margin-left:10px;padding:3px 12px;border-radius:7px;background:${pr.color};
-      color:#1f2937;font-size:20px;font-weight:800;text-transform:uppercase;letter-spacing:.03em;white-space:nowrap;">${esc(pr.label)}</span>` : '';
+      color:#1f2937;font-size:19px;font-weight:800;text-transform:uppercase;letter-spacing:.03em;white-space:nowrap;">${esc(pr.label)}</span>` : '';
   const details = [b.ageRange, b.budget].filter(Boolean).join(' · ');
-  return `<div style="margin-top:14px;">
+  return `<div style="margin-top:16px;">
       <div style="display:flex;align-items:center;flex-wrap:wrap;">
-        <span style="font-size:26px;font-weight:800;color:${th.text};">${esc(b.name)}</span>${chip}
+        <span style="font-size:19px;font-weight:900;color:${th.accent};margin-right:8px;">#${idx + 1}</span>
+        <span style="font-size:27px;font-weight:800;color:${th.text};">${esc(b.name)}</span>${chip}
       </div>
-      ${details ? `<div style="margin-top:4px;font-size:22px;color:${th.textDim};">${esc(details)}</div>` : ''}
+      ${b.attributes ? `<div style="margin-top:6px;font-size:22px;color:${th.textDim};">${esc(b.attributes)}</div>` : ''}
+      ${details ? `<div style="margin-top:3px;font-size:21px;color:${th.textFaint};">${esc(details)}</div>` : ''}
     </div>`;
 }
 function targetProfileHtml(th, bullets) {
-  const rows = (bullets || []).map(b => targetBulletHtml(th, b)).filter(Boolean).join('');
-  return `<div>${fieldLabelHtml(th, 'Target profile')}${rows || `<div style="font-size:22px;color:${th.textFaint};margin-top:10px;">None added.</div>`}</div>`;
+  const rows = (bullets || []).map((b, i) => targetBulletHtml(th, b, i)).filter(Boolean).join('');
+  return `<div>${fieldLabelHtml(th, 'Target profiles')}${rows || `<div style="font-size:22px;color:${th.textFaint};margin-top:10px;">None added.</div>`}</div>`;
 }
-function plannedDepthRowHtml(entry, th) {
-  const roleTag = entry.role ? DEPTH_ROLES.find(r => r.key === entry.role) : null;
-  const color = entry.type === 'signing' ? (priorityColor(entry.importance) || statusColor('keep')) : statusColor('keep');
-  const roleHtml = roleTag ? `<span style="margin-left:10px;padding:2px 10px;border-radius:6px;background:${th.panelBorder};
-      color:${th.textDim};font-size:20px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;">${esc(roleTag.label)}</span>` : '';
-  return `<div style="margin-top:9px;display:flex;align-items:center;flex-wrap:wrap;">
-      <span style="font-size:24px;font-weight:800;text-transform:uppercase;color:${color};">${esc(entry.name)}</span>${roleHtml}
+
+// "<next season> DEPTH" shape toggle — a static annotation in the PNG (this
+// export has no interactive controls), the active shape highlighted.
+function depthHeaderHtml(th, label, shapes, activeKey) {
+  const toggle = shapes.length > 1 ? `<div style="display:flex;border:1px solid ${th.panelBorder};border-radius:8px;overflow:hidden;flex-shrink:0;">
+      ${shapes.map((s, i) => `<span style="padding:5px 14px;font-size:16px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;
+          color:${s.key === activeKey ? th.text : th.textFaint};${i < shapes.length - 1 ? `border-right:1px solid ${th.panelBorder};` : ''}">${esc(s.label)}</span>`).join('')}
+    </div>` : '';
+  return `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+      ${fieldLabelHtml(th, label)}${toggle}
     </div>`;
 }
-function monthViewHtml(w, th, groupState, team) {
+function depthSlotCardHtml(w, th, slotLabel, entry, groupState, players) {
+  const badge = `<span style="display:inline-block;padding:3px 11px;border-radius:6px;background:${th.panelBorder};
+      color:${th.textDim};font-size:17px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;">${esc(slotLabel)}</span>`;
+  let topHtml = '';
+  if (entry && entry.starterKind === 'target' && entry.starterTargetIdx != null) {
+    const b = groupState.targetBullets[entry.starterTargetIdx];
+    if (b && b.name) {
+      const color = priorityColor(b.importance);
+      topHtml = `<div style="margin-top:10px;font-size:21px;font-weight:800;text-transform:uppercase;color:${color};line-height:1.22;">#${entry.starterTargetIdx + 1} ${esc(b.name)}</div>`;
+    }
+  } else if (entry && entry.starterKind === 'player' && entry.starterKey) {
+    const p = players.find(x => playerKey(x) === entry.starterKey);
+    if (p) topHtml = `<div style="margin-top:10px;font-size:24px;font-weight:800;color:${th.text};line-height:1.22;">${esc(p.name)}</div>`;
+  }
+  let bottomHtml = '';
+  if (entry && entry.depthKey) {
+    const p = players.find(x => playerKey(x) === entry.depthKey);
+    if (p) bottomHtml = `<div style="margin-top:4px;font-size:20px;font-weight:600;color:${th.textDim};line-height:1.2;">${esc(p.name)}</div>`;
+  }
+  return `<div style="width:${w}px;box-sizing:border-box;border:1px solid ${th.panelBorder};border-radius:10px;
+              padding:12px 16px;height:158px;overflow:hidden;">
+      ${badge}${topHtml}${bottomHtml}
+    </div>`;
+}
+function depthSlotsRowHtml(w, th, shape, groupState, players) {
+  const slots = shape.slots;
+  const gap = 16;
+  const slotW = Math.floor((w - gap * (slots.length - 1)) / slots.length);
+  const cards = slots.map((label, i) => `<div style="width:${slotW}px;">${depthSlotCardHtml(slotW, th, label, groupState.depthSlots[i], groupState, players)}</div>`).join(`<div style="width:${gap}px;flex-shrink:0;"></div>`);
+  return `<div style="display:flex;">${cards}</div>`;
+}
+
+function monthViewHtml(w, th, groupState, team, players, group) {
   const heading = groupState.viewHeading || 'Summer View';
-  const depthLabel = `${nextSeasonLabel(team)} depth (planned)`;
+  const shapes = DEPTH_SHAPES[group] || [];
+  const activeShape = shapeFor(group, groupState.depthShape);
   return `<div style="width:${w}px;box-sizing:border-box;">
       <div style="font-size:38px;font-weight:800;letter-spacing:.02em;text-transform:uppercase;color:${th.accent};">${esc(heading)}</div>
       ${groupState.verdictHeadline ? `<div style="margin-top:18px;font-size:34px;font-weight:800;color:${th.text};line-height:1.25;">${mdBold(groupState.verdictHeadline)}</div>` : ''}
       ${groupState.paragraph ? `<div style="margin-top:14px;font-size:24px;color:${th.textDim};line-height:1.45;">${mdBold(groupState.paragraph)}</div>` : ''}
-      <div style="margin-top:22px;">${targetProfileHtml(th, groupState.targetBullets)}</div>
-      ${groupState.showDepthPlan !== false ? `<div style="margin-top:22px;">
-        ${fieldLabelHtml(th, depthLabel)}
-        ${groupState.plannedDepth.length
-          ? groupState.plannedDepth.map(e => plannedDepthRowHtml(e, th)).join('')
-          : `<div style="margin-top:10px;font-size:22px;color:${th.textFaint};">None added.</div>`}
+      <div style="margin-top:24px;">${targetProfileHtml(th, groupState.targetBullets)}</div>
+      ${activeShape ? `<div style="margin-top:26px;">
+        ${depthHeaderHtml(th, `${nextSeasonLabel(team)} DEPTH`, shapes, activeShape.key)}
+        <div style="margin-top:14px;">${depthSlotsRowHtml(w, th, activeShape, groupState, players)}</div>
       </div>` : ''}
     </div>`;
 }
@@ -263,14 +358,22 @@ export function buildPositionReviewElement(data, opts = {}) {
   setSharedImageMap(images);
   const { team, overlay, list, photoOverrides, players } = data;
   const th = THEMES[overlay.theme] || THEMES.dark;
-  const groupState = overlay.groups[overlay.activeGroup];
+  const group = overlay.activeGroup;
+  const groupState = overlay.groups[group];
   const noHeader = overlay.headerColor === 'none';
-  const headerHtml = noHeader ? '' : pageHeaderHtml(team, th, overlay.headerColor, GROUP_TITLES[overlay.activeGroup]);
+  const headerHtml = noHeader ? '' : pageHeaderHtml(team, th, overlay.headerColor, GROUP_TITLES[group]);
   const bodyTop = (noHeader ? MARGIN_TOP : PAGE_HEADER_H) + 28;
   const bodyBottom = H - MARGIN_BOTTOM;
   const bodyH = bodyBottom - bodyTop;
-  const innerW = W - 2 * MARGIN_X, colGap = 32;
-  const leftW = 1060, rightW = innerW - leftW - colGap;
+  const innerW = W - 2 * MARGIN_X, colGap = 36;
+  const leftW = 1140, rightW = innerW - leftW - colGap;
+
+  const seasonRanks = buildSeasonRanks(players, team.season);
+  const alsoCoverKeys = groupState.alsoCover || [];
+  const alsoCoverH = alsoCoverKeys.length ? 44 : 0;
+  const optsH = bodyH - alsoCoverH;
+  const opts1 = currentOptionsHtml(leftW, optsH, th, team, list, groupState, photoOverrides, overlay.statusLabels, players, seasonRanks);
+  const alsoCoverHtml = alsoCoverLineHtml(th, alsoCoverKeys, players);
 
   const container = document.createElement('div');
   container.style.position = 'fixed';
@@ -282,11 +385,12 @@ export function buildPositionReviewElement(data, opts = {}) {
       <style>${MONTSERRAT_EMBED_CSS}</style>
       ${headerHtml}
       <div style="position:absolute;left:${MARGIN_X}px;top:${bodyTop}px;width:${leftW}px;height:${bodyH}px;">
-        ${currentOptionsHtml(leftW, bodyH, th, team, list, groupState, photoOverrides, overlay, players)}
+        ${opts1.html}
+        ${alsoCoverHtml ? `<div style="position:absolute;left:4px;top:${optsH + 10}px;width:${leftW}px;">${alsoCoverHtml}</div>` : ''}
       </div>
       <div style="position:absolute;left:${MARGIN_X + leftW + colGap}px;top:${bodyTop}px;width:${rightW}px;height:${bodyH}px;
-                  border:1px solid ${th.panelBorder};border-radius:12px;background:${th.panelBg};box-sizing:border-box;padding:24px 28px;overflow:hidden;">
-        ${monthViewHtml(rightW - 56, th, groupState, team)}
+                  border:1px solid ${th.panelBorder};border-radius:12px;background:${th.panelBg};box-sizing:border-box;padding:26px 30px;overflow:hidden;">
+        ${monthViewHtml(rightW - 60, th, groupState, team, players, group)}
       </div>
     </div>`;
   document.body.appendChild(container);
@@ -318,7 +422,7 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
     const saved = positionReviewStore.load(team);
     if (!saved) { setOverlay(emptyOverlay()); return; }
     const groups = {};
-    for (const g of GROUP_ORDER) groups[g] = normalizeGroupState(saved.groups && saved.groups[g]);
+    for (const g of GROUP_ORDER) groups[g] = normalizeGroupState(saved.groups && saved.groups[g], g);
     setOverlay({ ...emptyOverlay(), ...saved, groups });
   }, [team && team.team, team && team.league, team && team.season]);
 
@@ -333,9 +437,11 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
 
   const squad = useMemo(() => (team ? currentSquadFor(players, team) : []), [players, team]);
   const activeGroup = overlay.activeGroup;
-  const groupState = overlay.groups[activeGroup] || emptyGroupState();
+  const groupState = overlay.groups[activeGroup] || emptyGroupState(activeGroup);
   const list = useMemo(() => (team ? listFor(squad, players, team, activeGroup, groupState.order) : []),
     [squad, players, team, activeGroup, groupState.order]);
+  const activeShape = shapeFor(activeGroup, groupState.depthShape);
+  const shapesForGroup = DEPTH_SHAPES[activeGroup] || [];
 
   const patchGroup = (g, patch) => setOverlay(o => ({ ...o, groups: { ...o.groups, [g]: { ...o.groups[g], ...patch } } }));
   const setActiveGroup = (g) => setOverlay(o => ({ ...o, activeGroup: g }));
@@ -356,37 +462,28 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
     const order = (groupState.order || list.map(playerKey)).filter(k => k !== playerKey(p));
     patchGroup(activeGroup, { order });
   };
-  // Adding a player from another position group tags them "Covers"
-  // automatically — a manual add, same mechanism as any other add, just
-  // flagged so the export reads clearly as cross-position cover.
   const addToList = (p) => {
     const order = (groupState.order || list.map(playerKey));
     if (order.includes(playerKey(p))) return;
-    const patch = { order: [...order, playerKey(p)] };
-    if (groupFor(p) !== activeGroup) {
-      const key = playerKey(p);
-      const existing = groupState.playerOverrides[key] || {};
-      const tags = existing.tags || [];
-      if (!tags.includes(COVERS_TAG)) patch.playerOverrides = { ...groupState.playerOverrides, [key]: { ...existing, tags: [...tags, COVERS_TAG] } };
-    }
-    patchGroup(activeGroup, patch);
+    patchGroup(activeGroup, { order: [...order, playerKey(p)] });
   };
 
-  const addPlannedKeep = (p) => patchGroup(activeGroup, { plannedDepth: [...groupState.plannedDepth, { id: `pd:${Date.now()}`, type: 'keep', name: p.name, role: null }] });
-  const [signingName, setSigningName] = useState(''); const [signingImportance, setSigningImportance] = useState(null);
-  const addSigning = () => {
-    const name = signingName.trim(); if (!name) return;
-    patchGroup(activeGroup, { plannedDepth: [...groupState.plannedDepth, { id: `pd:${Date.now()}`, type: 'signing', name, importance: signingImportance, role: null }] });
-    setSigningName('');
+  const setDepthShape = (key) => {
+    const shape = shapeFor(activeGroup, key);
+    if (!shape) return;
+    const oldSlots = groupState.depthSlots;
+    patchGroup(activeGroup, { depthShape: shape.key, depthSlots: shape.slots.map((_, i) => oldSlots[i] || emptySlot()) });
   };
-  const removePlanned = (id) => patchGroup(activeGroup, { plannedDepth: groupState.plannedDepth.filter(e => e.id !== id) });
-  const patchPlanned = (id, patch) => patchGroup(activeGroup, { plannedDepth: groupState.plannedDepth.map(e => e.id === id ? { ...e, ...patch } : e) });
-  const movePlanned = (idx, dir) => {
-    const arr = groupState.plannedDepth.slice();
-    const j = idx + dir; if (j < 0 || j >= arr.length) return;
-    [arr[idx], arr[j]] = [arr[j], arr[idx]];
-    patchGroup(activeGroup, { plannedDepth: arr });
+  const patchSlot = (idx, patch) => {
+    const slots = groupState.depthSlots.map((s, i) => i === idx ? { ...s, ...patch } : s);
+    patchGroup(activeGroup, { depthSlots: slots });
   };
+  const addAlsoCover = (p) => {
+    const keys = groupState.alsoCover || [];
+    if (keys.includes(playerKey(p))) return;
+    patchGroup(activeGroup, { alsoCover: [...keys, playerKey(p)] });
+  };
+  const removeAlsoCover = (key) => patchGroup(activeGroup, { alsoCover: (groupState.alsoCover || []).filter(k => k !== key) });
 
   const handleDownload = async () => {
     if (!team) return;
@@ -395,8 +492,13 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
     try {
       const { toPng } = await import('html-to-image');
       const shown = list.slice(0, DISPLAY_CAP);
-      const urls = [teamCrest(team.team), leagueLogo(team.league), leagueFlag(team.league), ...shown.map(p => photoUrl(p.name, p.team))];
+      const alsoCoverPlayers = (groupState.alsoCover || []).map(k => players.find(p => playerKey(p) === k)).filter(Boolean);
+      const depthPlayers = groupState.depthSlots.flatMap(s => [s.starterKey, s.depthKey]).filter(Boolean)
+        .map(k => players.find(p => playerKey(p) === k)).filter(Boolean);
+      const urls = [teamCrest(team.team), leagueLogo(team.league), leagueFlag(team.league),
+        ...shown.map(p => photoUrl(p.name, p.team))];
       const images = await preloadImages(urls.filter(Boolean), (d, t) => setProgress(`Images ${d}/${t}`));
+      void alsoCoverPlayers; void depthPlayers; // names only on export, no photos needed for them
       setProgress('Rendering…');
       el = buildPositionReviewElement({ team, overlay, list, photoOverrides, players }, { images });
       const cardNode = el.querySelector('#pr-root') || el;
@@ -489,19 +591,6 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
               </div>
             </div>
 
-            <div style={UI.block}>
-              <label style={UI.label}>Score display (default hidden)</label>
-              <div style={{ display: 'flex', gap: 6 }}>
-                {[['hidden', 'Hidden'], ['score', 'Score'], ['rank', 'League rank']].map(([v, label]) => (
-                  <button key={v} onClick={() => setOverlay(o => ({ ...o, scoreMode: v }))}
-                    style={{ flex: 1, padding: '6px 0', borderRadius: 5, cursor: 'pointer', fontSize: 10.5, fontWeight: 700,
-                             border: `1px solid ${(overlay.scoreMode || 'hidden') === v ? '#3b7de8' : '#1e2d45'}`,
-                             background: (overlay.scoreMode || 'hidden') === v ? '#0e2040' : 'transparent',
-                             color: (overlay.scoreMode || 'hidden') === v ? '#93c5fd' : '#8b98ad' }}>{label}</button>
-                ))}
-              </div>
-            </div>
-
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
               <label style={UI.label}>Status labels (editable)</label>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
@@ -526,8 +615,6 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
                 const yrs = cy && team.season ? cy - seasonEndYear(team.season) : null;
                 const autoKey = autoStatus(p, yrs);
                 const curStatus = override.status || autoKey;
-                const covers = groupFor(p) !== activeGroup;
-                const customTags = (override.tags || []).filter(t => !TAG_CATALOG.includes(t) && t !== COVERS_TAG);
                 return (
                   <div key={key} style={{ padding: '6px 0', borderBottom: '1px solid #101a2c' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
@@ -545,29 +632,27 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
                     </div>
                     <textarea value={override.note || ''} onChange={e => setPlayerOverride(p, { note: e.target.value })} rows={2}
                       placeholder="Note (wraps to up to 2 lines)…" style={{ ...UI.input, marginTop: 4, padding: '3px 6px', fontSize: 10.5, resize: 'vertical', fontFamily: 'inherit' }} />
-                    <div style={{ display: 'flex', gap: 3, marginTop: 4, flexWrap: 'wrap', alignItems: 'center' }}>
-                      {[...TAG_CATALOG, ...(covers ? [COVERS_TAG] : [])].map(tag => {
-                        const on = (override.tags || []).includes(tag);
-                        return (
-                          <button key={tag} onClick={() => {
-                            const cur = override.tags || [];
-                            setPlayerOverride(p, { tags: on ? cur.filter(t => t !== tag) : [...cur, tag] });
-                          }} style={{ padding: '2px 7px', borderRadius: 5, fontSize: 9, fontWeight: 700, cursor: 'pointer',
-                                   border: `1px solid ${on ? '#3b7de8' : '#1e2d45'}`, background: on ? '#0e2040' : 'transparent',
-                                   color: on ? '#93c5fd' : '#8b98ad' }}>{tag}</button>
-                        );
-                      })}
-                      {customTags.map(t => (
-                        <span key={t} style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '2px 7px', borderRadius: 5, fontSize: 9, border: '1px solid #3b7de8', color: '#93c5fd' }}>
-                          {t} <span onClick={() => setPlayerOverride(p, { tags: (override.tags || []).filter(x => x !== t) })} style={{ cursor: 'pointer', color: '#f87171' }}>×</span>
-                        </span>
-                      ))}
-                    </div>
-                    <TypedTagAdder onAdd={(tag) => setPlayerOverride(p, { tags: [...(override.tags || []), tag] })} />
                   </div>
                 );
               })}
-              <PlayerAdder players={players} excludeKeys={effectiveOrder} onAdd={addToList} />
+              <PlayerAdder players={players} excludeKeys={effectiveOrder} onAdd={addToList} placeholder="+ add any player…" />
+            </div>
+
+            <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+              <label style={UI.label}>Can also cover (any position — shown as a subtle line under the list)</label>
+              {(groupState.alsoCover || []).map(key => {
+                const p = players.find(x => playerKey(x) === key);
+                if (!p) return null;
+                return (
+                  <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '3px 0' }}>
+                    <span style={{ flex: 1, minWidth: 0, fontSize: 11.5, color: '#c8d2e0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {p.name} <span style={{ color: '#55617a' }}>({canon(posTok(p))})</span>
+                    </span>
+                    <button onClick={() => removeAlsoCover(key)} style={{ background: 'transparent', border: 'none', color: '#f87171', fontSize: 13, cursor: 'pointer' }}>×</button>
+                  </div>
+                );
+              })}
+              <PlayerAdder players={players} excludeKeys={groupState.alsoCover || []} onAdd={addAlsoCover} placeholder="+ add a player who can cover here…" />
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
@@ -588,23 +673,24 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
               <label style={UI.label}>Verdict</label>
               <input style={{ ...UI.input, marginBottom: 6 }} value={groupState.verdictHeadline}
                 onChange={e => patchGroup(activeGroup, { verdictHeadline: e.target.value })}
-                placeholder="Verdict headline, e.g. Upgrade starter: progressive LCB" />
+                placeholder="Verdict headline, e.g. Require a starter & cover" />
               <textarea style={{ ...UI.input, minHeight: 60, resize: 'vertical', fontFamily: 'inherit' }}
                 value={groupState.paragraph} onChange={e => patchGroup(activeGroup, { paragraph: e.target.value })}
-                placeholder="Paragraph — **bold** supported, e.g. **Smith** is ready to start now." />
+                placeholder="Paragraph — **bold** supported, e.g. Keep **Johnson** as the core CB." />
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Target profile — up to 3</label>
+              <label style={UI.label}>Target profiles — up to 3 (#1, #2, #3)</label>
               {[0, 1, 2].map(i => {
                 const b = groupState.targetBullets[i] || emptyBullet();
                 const setBullet = (patch) => { const arr = groupState.targetBullets.map(x => ({ ...x })); arr[i] = { ...arr[i], ...patch }; patchGroup(activeGroup, { targetBullets: arr }); };
                 return (
                   <div key={i} style={{ marginBottom: 8, paddingBottom: 8, borderBottom: i < 2 ? '1px solid #101a2c' : 'none' }}>
-                    <input style={{ ...UI.input, marginBottom: 4 }} value={b.name} onChange={e => setBullet({ name: e.target.value })} placeholder={`Profile ${i + 1} name, e.g. Ball-playing LCB`} />
+                    <input style={{ ...UI.input, marginBottom: 4 }} value={b.name} onChange={e => setBullet({ name: e.target.value })} placeholder={`#${i + 1} name, e.g. Athletic LCB`} />
+                    <input style={{ ...UI.input, marginBottom: 4 }} value={b.attributes} onChange={e => setBullet({ attributes: e.target.value })} placeholder="Attributes, e.g. Recovery pace · aerial duels · left-footed progression" />
                     <div style={{ display: 'flex', gap: 4, marginBottom: 4 }}>
-                      <input style={{ ...UI.input, flex: 1 }} value={b.ageRange} onChange={e => setBullet({ ageRange: e.target.value })} placeholder="Age range, e.g. 23-27" />
-                      <input style={{ ...UI.input, flex: 1 }} value={b.budget} onChange={e => setBullet({ budget: e.target.value })} placeholder="Fee / budget, e.g. up to £15m" />
+                      <input style={{ ...UI.input, flex: 1 }} value={b.ageRange} onChange={e => setBullet({ ageRange: e.target.value })} placeholder="Age range, e.g. 19-24" />
+                      <input style={{ ...UI.input, flex: 1 }} value={b.budget} onChange={e => setBullet({ budget: e.target.value })} placeholder="Fee / budget, e.g. up to £300k" />
                     </div>
                     <div style={{ display: 'flex', gap: 4 }}>
                       {PRIORITY.map(pr => (
@@ -620,51 +706,43 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={{ ...UI.label, display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-                <input type="checkbox" checked={groupState.showDepthPlan !== false} onChange={e => patchGroup(activeGroup, { showDepthPlan: e.target.checked })} />
-                {nextSeasonLabel(team)} depth (planned) — shown on export
-              </label>
-              {groupState.plannedDepth.map((e, i) => (
-                <div key={e.id} style={{ padding: '5px 0', borderBottom: '1px solid #101a2c' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <span style={{ flex: 1, minWidth: 0, fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-                                   color: e.type === 'signing' ? (priorityColor(e.importance) || '#22c55e') : '#c8d2e0' }}>{e.name}</span>
-                    <button onClick={() => movePlanned(i, -1)} style={{ background: 'transparent', border: 'none', color: '#8b98ad', cursor: 'pointer', fontSize: 11 }}>↑</button>
-                    <button onClick={() => movePlanned(i, 1)} style={{ background: 'transparent', border: 'none', color: '#8b98ad', cursor: 'pointer', fontSize: 11 }}>↓</button>
-                    <button onClick={() => removePlanned(e.id)} style={{ background: 'transparent', border: 'none', color: '#f87171', fontSize: 13, cursor: 'pointer' }}>×</button>
-                  </div>
-                  <div style={{ display: 'flex', gap: 4, marginTop: 3, flexWrap: 'wrap' }}>
-                    {DEPTH_ROLES.map(r => (
-                      <button key={r.key} onClick={() => patchPlanned(e.id, { role: e.role === r.key ? null : r.key })}
-                        style={{ padding: '2px 7px', borderRadius: 4, fontSize: 9, fontWeight: 700, cursor: 'pointer',
-                                 border: `1px solid ${e.role === r.key ? '#3b7de8' : '#1e2d45'}`,
-                                 background: e.role === r.key ? '#0e2040' : 'transparent',
-                                 color: e.role === r.key ? '#93c5fd' : '#8b98ad' }}>{r.label}</button>
-                    ))}
-                    {e.type === 'signing' && PRIORITY.map(pr => (
-                      <button key={pr.key} title={pr.label} onClick={() => patchPlanned(e.id, { importance: e.importance === pr.key ? null : pr.key })}
-                        style={{ width: 20, height: 20, borderRadius: 4, fontSize: 9, fontWeight: 800, cursor: 'pointer',
-                                 border: `1px solid ${pr.color}`, background: e.importance === pr.key ? pr.color : 'transparent',
-                                 color: e.importance === pr.key ? '#1f2937' : pr.color }}>{pr.label[0]}</button>
-                    ))}
-                  </div>
+              <label style={UI.label}>{nextSeasonLabel(team)} depth — up to 3 slots</label>
+              {shapesForGroup.length > 1 && (
+                <div style={{ display: 'flex', gap: 4, marginBottom: 8 }}>
+                  {shapesForGroup.map(s => (
+                    <button key={s.key} onClick={() => setDepthShape(s.key)}
+                      style={{ flex: 1, padding: '5px 0', borderRadius: 5, fontSize: 10, fontWeight: 700, cursor: 'pointer',
+                               border: `1px solid ${groupState.depthShape === s.key ? '#3b7de8' : '#1e2d45'}`,
+                               background: groupState.depthShape === s.key ? '#0e2040' : 'transparent',
+                               color: groupState.depthShape === s.key ? '#93c5fd' : '#8b98ad' }}>{s.label}</button>
+                  ))}
                 </div>
-              ))}
-              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 6 }}>
-                {list.slice(0, 10).map(p => (
-                  <button key={playerKey(p)} onClick={() => addPlannedKeep(p)} title={`Add ${p.name}`}
-                    style={{ padding: '2px 6px', borderRadius: 4, fontSize: 9, border: '1px solid #22c55e', background: 'transparent', color: '#22c55e', cursor: 'pointer' }}>+ {p.name}</button>
-                ))}
-              </div>
-              <div style={{ display: 'flex', gap: 4, marginTop: 6, alignItems: 'center' }}>
-                <input value={signingName} onChange={e => setSigningName(e.target.value)} placeholder="New signing (typed)" style={{ ...UI.input, flex: 1, fontSize: 10.5 }} />
-                {PRIORITY.map(pr => (
-                  <button key={pr.key} title={pr.label} onClick={() => setSigningImportance(signingImportance === pr.key ? null : pr.key)}
-                    style={{ width: 20, height: 20, borderRadius: 4, fontSize: 9, fontWeight: 800, cursor: 'pointer',
-                      border: `1px solid ${pr.color}`, background: signingImportance === pr.key ? pr.color : 'transparent', color: signingImportance === pr.key ? '#1f2937' : pr.color }}>{pr.label[0]}</button>
-                ))}
-                <button onClick={addSigning} style={{ padding: '0 9px', borderRadius: 5, border: '1px solid #1e2d45', background: 'transparent', color: '#93c5fd', fontSize: 10, cursor: 'pointer' }}>+ Add</button>
-              </div>
+              )}
+              {activeShape && activeShape.slots.map((slotLabel, i) => {
+                const entry = groupState.depthSlots[i] || emptySlot();
+                const starterValue = entry.starterKind === 'target' ? `t:${entry.starterTargetIdx}` : entry.starterKind === 'player' ? `p:${entry.starterKey}` : '';
+                return (
+                  <div key={i} style={{ marginBottom: 8, paddingBottom: 8, borderBottom: i < activeShape.slots.length - 1 ? '1px solid #101a2c' : 'none' }}>
+                    <div style={{ fontSize: 10, fontWeight: 800, color: '#6f7c92', marginBottom: 3 }}>{slotLabel}</div>
+                    <select style={{ ...UI.select, fontSize: 10.5, marginBottom: 4 }} value={starterValue}
+                      onChange={e => {
+                        const v = e.target.value;
+                        if (!v) patchSlot(i, { starterKind: null, starterKey: null, starterTargetIdx: null });
+                        else if (v.startsWith('t:')) patchSlot(i, { starterKind: 'target', starterTargetIdx: Number(v.slice(2)), starterKey: null });
+                        else patchSlot(i, { starterKind: 'player', starterKey: v.slice(2), starterTargetIdx: null });
+                      }}>
+                      <option value="">Starter — none</option>
+                      {groupState.targetBullets.map((b, bi) => (b.name ? <option key={`t${bi}`} value={`t:${bi}`}>#{bi + 1} {b.name} (target)</option> : null))}
+                      {list.map(p => <option key={`p${playerKey(p)}`} value={`p:${playerKey(p)}`}>{p.name}</option>)}
+                    </select>
+                    <select style={{ ...UI.select, fontSize: 10.5 }} value={entry.depthKey || ''}
+                      onChange={e => patchSlot(i, { depthKey: e.target.value || null })}>
+                      <option value="">Depth — none</option>
+                      {list.map(p => <option key={playerKey(p)} value={playerKey(p)}>{p.name}</option>)}
+                    </select>
+                  </div>
+                );
+              })}
             </div>
 
             <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
@@ -688,23 +766,8 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
   );
 }
 
-// Tiny free-typed tag adder — one instance per player row (own local input
-// state), feeding straight into that player's override.tags array.
-function TypedTagAdder({ onAdd }) {
-  const [v, setV] = useState('');
-  return (
-    <div style={{ display: 'flex', gap: 3, marginTop: 3 }}>
-      <input value={v} onChange={e => setV(e.target.value)} placeholder="+ custom tag" style={{ ...UI.input, flex: 1, padding: '2px 5px', fontSize: 9.5 }} />
-      <button onClick={() => { const t = v.trim(); if (!t) return; onAdd(t); setV(''); }}
-        style={{ padding: '0 8px', borderRadius: 4, border: '1px solid #1e2d45', background: 'transparent', color: '#8b98ad', fontSize: 9, cursor: 'pointer' }}>+</button>
-    </div>
-  );
-}
-
-// Search-to-add for "Current options" — lets a player outside the group's
-// own auto-fill (e.g. picked in Custom Scatter, or a different position who
-// can cover here) be added freely, per spec.
-function PlayerAdder({ players, excludeKeys, onAdd }) {
+// Search-to-add control shared by "Current options" and "Can also cover".
+function PlayerAdder({ players, excludeKeys, onAdd, placeholder }) {
   const [q, setQ] = useState('');
   const results = useMemo(() => {
     const t = q.trim();
@@ -715,7 +778,7 @@ function PlayerAdder({ players, excludeKeys, onAdd }) {
   }, [q, players, excludeKeys]);
   return (
     <div style={{ marginTop: 6 }}>
-      <input value={q} onChange={e => setQ(e.target.value)} placeholder="+ add any player (other positions get a Covers tag)…" style={{ ...UI.input, fontSize: 11 }} />
+      <input value={q} onChange={e => setQ(e.target.value)} placeholder={placeholder} style={{ ...UI.input, fontSize: 11 }} />
       {results.map(p => (
         <div key={playerKey(p)} onClick={() => { onAdd(p); setQ(''); }} style={{ padding: '4px 2px', cursor: 'pointer', fontSize: 11, color: '#c8d2e0', borderBottom: '1px solid #101a2c' }}>
           {p.name} <span style={{ color: '#55617a' }}>· {p.team}</span>
