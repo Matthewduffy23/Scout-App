@@ -2,24 +2,23 @@
 //
 // Matches the Squad Depth Streamlit app's "NEW SIGNING / TARGET — add to
 // slot" feature (app.py, near its sidebar's end): a free-text label added to
-// a formation slot, with a colour (red/orange/yellow there). This board
-// generalises that into a full per-position recruitment tool: a target can
-// be a typed placeholder OR a real player from the whole database, each
-// slot also carries a red/orange/yellow A/B/C priority level, a fee/xValue,
-// and an optional signing window.
+// a formation slot. This board generalises that into a full per-position
+// recruitment tool: a target can be a typed placeholder OR a real player
+// from the whole database, each with a fee/xValue, an optional signing
+// window and one of the universal TARGET_STATUS_CHIPS (Top Target/Priority/
+// Monitor/Depth Option/Unavailable) — the one status vocab every layout
+// below actually renders (the older per-target red/orange/yellow A/B/C
+// "level" was a separate, undisplayed scale by the 2026-12-11 rebuild and
+// was removed then, not reconciled).
 //
-// Item 6 full revamp: the old bordered-card pitch layout is replaced with
-// the exact Squad Depth visual language — the same big grey position badge
-// (Pitch.js's canvaBadgeHtml), the same identity header bar + bottom legend
-// footer (ported from SquadDepth.js's squadDepthHeaderHtml/
-// squadDepthFooterHtml, same sizes/fonts, kept as a local copy rather than a
-// cross-file refactor so Squad Depth's already-proven header is untouched),
-// and target names rendered big/bold/capitalised in their level colour
-// instead of living inside a small bordered box. "Show current squad" reuses
-// SquadDepth.js's own squadFor() + Pitch.js's buildXI() to pull the
-// selected club's actual starter/depth per slot, in plain white underneath
-// the targets — the same auto-fill engine every other pitch-shaped export
-// in the app already uses, not a second one.
+// Three layouts, chosen per board: Needs (default — a small portrait
+// mini-pitch with only the slots carrying a flagged need lit in that need's
+// importance colour, plus numbered need cards alongside), Pitch (a full
+// landscape pitch, every slot dimmed, with a floating card at each needed
+// slot's own position — "Show current squad" still shows starter/depth in
+// plain white under any slot that has no card), and List (a flat, grouped
+// shortlist, GK/Defence/Midfield/Attack, paced to fit ~12-15 targets and
+// auto-paginating past that).
 //
 // Reuses Pitch.js's FORMATIONS (same table as Squad Depth and Team Report's
 // XI panel — one formation table for every pitch-shaped feature in the app)
@@ -30,12 +29,12 @@ import { MONTSERRAT_EMBED_CSS, teamCrest, leagueFlag } from './cardAssets';
 import { useIsMobile, deliverPng, extractClubColors } from './utils';
 import { photoUrl } from './photoName';
 import {
-  preloadImages, setSharedImageMap, UI, esc, playerKey, foldIncludes, gradeColor,
-  formatMoney, parseMoney,
+  preloadImages, setSharedImageMap, UI, esc, playerKey, foldIncludes,
+  formatMoney,
 } from './TeamReport';
 import {
-  FORMATIONS, buildXI, faceImage, FACE_BG, SILHOUETTE,
-  CANVA_W, CANVA_H, CPX, CPY, CPW, CPH, landscapePitchHtml, canvaSlotPx, canvaBadgeHtml,
+  FORMATIONS, buildXI,
+  CANVA_W, CANVA_H, CPX, CPY, CPW, CPH, landscapePitchHtml, canvaSlotPx,
   HEADER_COLOR_PRESETS, portraitPitchHtml, portraitSlotPct,
 } from './Pitch';
 import { THEMES, ClubPickerInput } from './NextMoveSheet';
@@ -49,16 +48,6 @@ import {
 
 const W = CANVA_W, H = CANVA_H;
 const FORMATION_NAMES = Object.keys(FORMATIONS);
-const LEVELS = ['A', 'B', 'C'];
-// Item 6: A = green (best bet) / B = orange / C = yellow, filled high-
-// contrast chips — a deliberate change from the old red/orange/yellow
-// urgency scale (A used to mean "most urgent", not "top grade"). Dark text
-// reads cleanly on all three fills, unlike the old bordered/transparent chip
-// which only worked because the text carried the colour itself.
-const LEVEL_COLOR = { A: '#22c55e', B: '#f97316', C: '#eab308' };
-const LEVEL_INK = '#0b1220';
-const DEFAULT_LEVEL_LABELS = { A: 'Top priority', B: 'Priority', C: 'Depth watch' };
-const levelLabel = (board, l) => (board.levelLabels && board.levelLabels[l]) || DEFAULT_LEVEL_LABELS[l];
 const TEMPLATE_NEED = 'Depth / competition for the starting shirt';
 // Item 6: Columns layout groups every slot label into one of four recruiter-
 // shortlist buckets — GK / Defence / Midfield / Attack — the same grouping
@@ -74,7 +63,7 @@ const GROUP_ORDER = ['GK', 'Defence', 'Midfield', 'Attack'];
 function emptyBoard(formation) {
   return {
     id: null, name: 'Untitled board', formation, theme: 'dark', headerColor: null, layout: 'needs',
-    club: null, needs: {}, targets: {}, hideEmpty: false, levelLabels: {}, showCurrentSquad: false,
+    club: null, needs: {}, targets: {}, hideEmpty: false, showCurrentSquad: false,
     scoreMode: 'hidden', statusLabels: {},
   };
 }
@@ -111,17 +100,14 @@ function TargetSlotEditor({ slot, board, setBoard, players }) {
     age: (typeof p.age === 'number' ? p.age : null),
     score: (typeof p.careerScore === 'number' ? p.careerScore : null),
     xValue: (typeof p.xValue === 'number' ? p.xValue : null),
-    fee: '', window: '', level: 'A',
+    fee: '', window: '',
   });
-  const addTyped = () => { const name = q.trim(); if (!name) return; addTarget({ id: `typed:${Date.now()}`, kind: 'text', name, fee: '', window: '', level: 'A' }); };
-  // Item 6: a one-click placeholder for a not-yet-identified target, same
-  // idea as the Streamlit app's "NEW SIGNING / TARGET" slot label — renders
-  // through the exact same typed-target path (big bold caps, level colour),
-  // the name is just pre-filled and still editable like any other typed name.
-  const addNewSigning = () => addTarget({ id: `newsigning:${Date.now()}`, kind: 'text', name: 'NEW SIGNING', fee: '', window: '', level: 'A' });
+  const addTyped = () => { const name = q.trim(); if (!name) return; addTarget({ id: `typed:${Date.now()}`, kind: 'text', name, fee: '', window: '' }); };
+  // A one-click placeholder for a not-yet-identified target — the name is
+  // just pre-filled and still editable like any other typed name.
+  const addNewSigning = () => addTarget({ id: `newsigning:${Date.now()}`, kind: 'text', name: 'NEW SIGNING', fee: '', window: '' });
   const removeTarget = (id) => setBoard(b => ({ ...b, targets: { ...b.targets, [slot.id]: (b.targets[slot.id] || []).filter(x => x.id !== id) } }));
   const patchTarget = (id, patch) => setBoard(b => ({ ...b, targets: { ...b.targets, [slot.id]: (b.targets[slot.id] || []).map(x => x.id === id ? { ...x, ...patch } : x) } }));
-  const setLevel = (id, level) => patchTarget(id, { level });
 
   return (
     <div style={{ marginBottom: 6, border: '1px solid #16233a', borderRadius: 6, overflow: 'hidden' }}>
@@ -157,13 +143,6 @@ function TargetSlotEditor({ slot, board, setBoard, players }) {
                              fontStyle: t.kind === 'text' ? 'italic' : 'normal', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {t.name}{t.team ? <span style={{ color: '#64748b' }}> · {t.team}</span> : null}
               </span>
-              {LEVELS.map(l => (
-                <button key={l} onClick={() => setLevel(t.id, l)} title={levelLabel(board, l)}
-                  style={{ width: 18, height: 18, borderRadius: 4, fontSize: 9.5, fontWeight: 800, cursor: 'pointer', flexShrink: 0,
-                           border: `1px solid ${LEVEL_COLOR[l]}`,
-                           background: t.level === l ? LEVEL_COLOR[l] : 'transparent',
-                           color: t.level === l ? LEVEL_INK : LEVEL_COLOR[l] }}>{l}</button>
-              ))}
               <button onClick={() => removeTarget(t.id)} title="Remove"
                 style={{ marginLeft: 1, background: 'transparent', border: 'none', color: '#64748b', fontSize: 13, lineHeight: 1, cursor: 'pointer', flexShrink: 0 }}>×</button>
             </div>
@@ -211,65 +190,16 @@ function TargetSlotEditor({ slot, board, setBoard, players }) {
 }
 
 // ─── PNG export template ────────────────────────────────────────────────────
-// Item 6 revamp: no more small bordered cards — each slot is the same big
-// grey position badge Squad Depth uses (canvaBadgeHtml), with target names
-// stacked underneath it exactly the way Squad Depth stacks depth-chart rows
-// (that pattern already proves out at up to 7 stacked rows per slot across
-// every formation with zero overlap, so a badge + a couple of target blocks
-// + "current squad" carries the same guarantee).
-const TARGETS_SHOWN = 2;
-const CURRENT_SQUAD_DEPTH = 1; // starter + 1 bench, shown in white under targets
-const KTB_FOOT_H = 64, KTB_GAP = 16;
+const CURRENT_SQUAD_DEPTH = 1; // starter + 1 bench, shown in white under a dimmed slot
 
-// Big bold caps name in the target's level colour, with one small faint line
-// underneath — fee (typed, or the model's xValue if no fee was typed), age,
-// club and signing window all folded into that single line rather than a
-// second row, which is what keeps a slot's whole stack inside the same
-// vertical budget Squad Depth's own depth rows already prove is safe.
-function targetFeeDisplay(t) {
-  const typed = t.fee != null ? String(t.fee).trim() : '';
-  if (typed) {
-    const parsed = parseMoney(typed);
-    return parsed != null ? formatMoney(parsed) : typed; // e.g. "Loan", "Free" typed verbatim
-  }
-  if (t.xValue != null) return formatMoney(t.xValue);
-  return null;
-}
-function targetNameRowHtml(t, th, sz = {}) {
-  const nameFsz = sz.nameFsz ?? 25, subFsz = sz.subFsz ?? 13, gap = sz.gap ?? 14;
-  const color = LEVEL_COLOR[t.level] || LEVEL_COLOR.A;
-  const sub = [targetFeeDisplay(t), t.age != null ? `${t.age}y` : null,
-               (t.kind === 'player' && t.team) ? t.team : null, t.window ? t.window : null]
-    .filter(Boolean).join('  ·  ');
-  return `<div style="margin-top:${gap}px;">
-      <div style="font-size:${nameFsz}px;font-weight:900;letter-spacing:.01em;line-height:1.1;color:${color};
-                  text-transform:uppercase;white-space:nowrap;text-shadow:0 0 6px rgba(0,0,0,0.9);">${esc(t.name)}</div>
-      ${sub ? `<div style="font-size:${subFsz}px;font-weight:600;color:${th.textFaint};margin-top:2px;white-space:nowrap;">${esc(sub)}</div>` : ''}
-    </div>`;
-}
 // Current-squad rows (starter + a little depth), plain white, no colour cues
-// or contract pills — this is a reference backdrop for the targets, not
-// another data layer.
+// or contract pills — this is a reference backdrop, not another data layer.
+// Shared by the Pitch layout below, under any slot that has no flagged need.
 function currentSquadRowsHtml(list, bigFsz, smallFsz) {
   if (!list.length) return '';
-  return list.map((p, i) => `<div style="margin-top:${i === 0 ? 14 : 6}px;color:#ffffff;opacity:${i === 0 ? 1 : 0.72};
+  return list.map((p, i) => `<div style="margin-top:${i === 0 ? 10 : 5}px;color:#ffffff;opacity:${i === 0 ? 1 : 0.72};
       font-size:${i === 0 ? bigFsz : smallFsz}px;font-weight:${i === 0 ? 800 : 500};line-height:1.2;
       white-space:nowrap;text-shadow:0 0 6px rgba(0,0,0,0.9);">${esc(p.name)}</div>`).join('');
-}
-
-function boardSlotNodeHtml(slot, board, th, squadXi, showCurrentSquad) {
-  const { x, y, transform, align } = canvaSlotPx(slot.x, slot.y, slot.id);
-  const targets = (board.targets[slot.id] || []).slice(0, TARGETS_SHOWN);
-  const rowsHtml = targets.map(t => targetNameRowHtml(t, th)).join('');
-  let squadHtml = '';
-  if (showCurrentSquad && squadXi && squadXi[slot.id]) {
-    const entry = squadXi[slot.id];
-    const list = [entry.starter, ...(entry.depth || [])].filter(Boolean).slice(0, 1 + CURRENT_SQUAD_DEPTH);
-    squadHtml = currentSquadRowsHtml(list, 19, 14);
-  }
-  if (!rowsHtml && !squadHtml && board.hideEmpty) return '';
-  return `<div style="position:absolute;left:${x}px;top:${y}px;transform:${transform};
-              text-align:${align};z-index:10;">${canvaBadgeHtml(slot.label)}<div>${rowsHtml}${squadHtml}</div></div>`;
 }
 
 // ─── Needs layout (2026-12-11, new default — matches targets.png) ──────────
@@ -437,19 +367,111 @@ function listPageHtml(entries, w, th, scoreMode, statusLabels, players) {
   return `<div style="position:relative;width:${w}px;">${html}</div>`;
 }
 
-// ─── Footer legend bar (pitch/columns only — the list layout's status chips
-// are self-explanatory and use a small page indicator instead; see
-// buildBoardElement) ─────────────────────────────────────────────────────
-function keyTargetsFooterHtml({ words, caption, marginX, th }) {
-  const wordsHtml = (words || []).map(w =>
-    `<span style="color:${w.color};font-weight:700;">${w.label}</span>`).join('&ensp;&ensp;');
-  return `<div style="position:absolute;left:${marginX}px;width:${W - 2 * marginX}px;bottom:18px;height:28px;
-              display:flex;justify-content:space-between;align-items:center;z-index:30;
-              font-size:18px;color:${th.textFaint};letter-spacing:.02em;
-              border-top:1px solid ${th.headerBorder};padding-top:14px;box-sizing:content-box;">
-      <span>${wordsHtml}</span>
-      <span>${esc(caption)}</span>
+// ─── Pitch layout (2026-12-11 rebuild — matches pitchboard.png, replaces the
+// old target-name-stack pitch) ───────────────────────────────────────────
+// Full landscape pitch (Pitch.js's own landscapePitchHtml/canvaSlotPx — the
+// same GK-left/ST-right coordinate space every pitch-shaped export in this
+// app already shares), every slot dimmed by default. A slot carrying a
+// flagged need gets a floating card at its own position instead of the
+// dimmed badge: a small position badge, the need's title + importance
+// (colour top border + label), the need's own description, age/budget, then
+// up to 3 player-profile rows (targetProfileRowHtml, unboxed, shared with
+// Executive Summary/the Needs layout). "Show current squad" still shows
+// starter/depth in plain white under any slot that has no card, exactly as
+// the old pitch layout did.
+const PITCH_CARD_W = 430;
+function pitchDimmedBadgeHtml(slot, squadXi, showCurrentSquad, hideEmpty) {
+  let squadHtml = '';
+  if (showCurrentSquad && squadXi && squadXi[slot.id]) {
+    const entry = squadXi[slot.id];
+    const list = [entry.starter, ...(entry.depth || [])].filter(Boolean).slice(0, 1 + CURRENT_SQUAD_DEPTH);
+    squadHtml = currentSquadRowsHtml(list, 19, 14);
+  }
+  if (!squadHtml && hideEmpty) return '';
+  const { x, y, transform, align } = canvaSlotPx(slot.x, slot.y, slot.id);
+  return `<div style="position:absolute;left:${x}px;top:${y}px;transform:${transform};text-align:${align};z-index:4;">
+      <div style="display:inline-block;padding:5px 14px;border-radius:7px;font-size:15px;font-weight:800;
+          letter-spacing:.03em;white-space:nowrap;border:1.5px solid #334155;color:#64748b;background:rgba(15,23,42,0.45);">${esc(slot.label)}</div>
+      ${squadHtml}
     </div>`;
+}
+function pitchCardHeight(entry) {
+  let h = 36; // badge + title row
+  if (entry.need.description) h += 28;
+  if (needAgeBudget(entry.need)) h += 22;
+  const n = Math.min(3, entry.targets.length);
+  h += 18; // divider + gap
+  h += n ? n * 48 + (n - 1) * 10 : 20;
+  return h + 32; // card padding top+bottom
+}
+function pitchCardHtml(entry, th) {
+  const pr = PRIORITY.find(p => p.key === entry.need.importance);
+  const barColor = pr ? pr.color : '#334155';
+  const title = entry.need.title || entry.slot.label;
+  const ageBudget = needAgeBudget(entry.need);
+  const shown = (entry.targets || []).slice(0, 3);
+  const playersHtml = shown.length
+    ? shown.map(t => `<div style="margin-top:10px;">${targetProfileRowHtml(th, t, { boxed: false, photoSize: 40, nameFsz: 18, metaFsz: 14, statusFsz: 12 })}</div>`).join('')
+    : `<div style="margin-top:10px;font-size:13px;color:${th.textFaint};">No targets added yet.</div>`;
+  return `<div style="width:${PITCH_CARD_W}px;box-sizing:border-box;border-top:4px solid ${barColor};
+              border-radius:0 0 10px 10px;background-color:${th.bg};background-image:${th.panelBg};
+              border-left:1px solid ${th.panelBorder};border-right:1px solid ${th.panelBorder};border-bottom:1px solid ${th.panelBorder};
+              padding:16px 18px;">
+      <div style="display:flex;align-items:center;">
+        <span style="background:#334155;color:#cbd5e1;font-size:13px;font-weight:800;border-radius:5px;
+            padding:4px 9px;margin-right:10px;letter-spacing:.03em;flex-shrink:0;">${esc(entry.slot.label)}</span>
+        <span style="flex:1;min-width:0;font-size:20px;font-weight:800;color:${th.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(title)}</span>
+        ${pr ? `<span style="flex-shrink:0;margin-left:8px;font-size:13px;font-weight:800;text-transform:uppercase;letter-spacing:.03em;color:${pr.color};">${esc(pr.label)}</span>` : ''}
+      </div>
+      ${entry.need.description ? `<div style="margin-top:8px;font-size:15px;color:${th.textDim};line-height:1.3;">${esc(entry.need.description)}</div>` : ''}
+      ${ageBudget ? `<div style="margin-top:4px;font-size:13px;color:${th.textFaint};">${esc(ageBudget)}</div>` : ''}
+      ${shown.length ? `<div style="margin-top:14px;border-top:1px solid ${th.panelBorder};"></div>` : ''}
+      ${playersHtml}
+    </div>`;
+}
+// Anchors each card at its own slot's canvaSlotPx position (growing right
+// from a left-half slot, left from a right-half one, mirroring the pitch's
+// own left/right halves), then nudges any card down past another it would
+// overlap — simple AABB push, not real physics, but enough that two cards
+// never sit on top of each other.
+function placePitchCards(entries) {
+  const placed = [];
+  const top0 = CPY, bottom0 = CPY + CPH;
+  for (const entry of entries) {
+    const { x, y } = canvaSlotPx(entry.slot.x, entry.slot.y, entry.slot.id);
+    const hgt = pitchCardHeight(entry);
+    const growLeft = x > (CPX + CPW / 2);
+    let left = growLeft ? x - PITCH_CARD_W : x;
+    left = Math.max(CPX + 4, Math.min(CPX + CPW - PITCH_CARD_W - 4, left));
+    let top = y - hgt / 2;
+    const overlaps = (t) => placed.some(c => left < c.left + PITCH_CARD_W + 20 && left + PITCH_CARD_W + 20 > c.left
+                                              && t < c.top + c.h + 20 && t + hgt + 20 > c.top);
+    let guard = 0;
+    while (overlaps(top) && guard < 40) { top += 26; guard++; }
+    top = Math.max(top0 + 4, Math.min(bottom0 - hgt - 4, top));
+    placed.push({ entry, left, top, h: hgt });
+  }
+  return placed;
+}
+function pitchLayoutHtml(slots, board, th, squadXi, showCurrentSquad) {
+  const entries = needEntries(board, slots);
+  const cardSlotIds = new Set(entries.map(e => e.slot.id));
+  const placements = placePitchCards(entries);
+  // panelBg is a translucent gradient (meant to sit over the plain pitch
+  // background), so a badge whose anchor merely falls inside a card's own
+  // rectangle — not just its own slot's card — would still show through;
+  // skip any dimmed badge a placed card's bounds would cover, not only its
+  // own slot's.
+  const dimmed = slots.map(slot => {
+    if (cardSlotIds.has(slot.id)) return '';
+    const { x, y } = canvaSlotPx(slot.x, slot.y, slot.id);
+    const pad = 10;
+    const covered = placements.some(p => x >= p.left - pad && x <= p.left + PITCH_CARD_W + pad && y >= p.top - pad && y <= p.top + p.h + pad);
+    if (covered) return '';
+    return pitchDimmedBadgeHtml(slot, squadXi, showCurrentSquad, board.hideEmpty);
+  }).join('');
+  const cards = placements.map(p => `<div style="position:absolute;left:${p.left}px;top:${p.top}px;z-index:10;">${pitchCardHtml(p.entry, th)}</div>`).join('');
+  return dimmed + cards;
 }
 
 export function buildBoardElement(board, opts = {}) {
@@ -530,20 +552,17 @@ export function buildBoardElement(board, opts = {}) {
     return container;
   }
 
-  const legendWords = LEVELS.map(l => ({ color: LEVEL_COLOR[l], label: `${l} = ${levelLabel(board, l)}` }));
-  if (showCurrentSquad) legendWords.push({ color: '#ffffff', label: 'Current squad' });
-  const caption = 'Level = priority  ·  Window = target signing period';
-  const pitchTop = bodyTop;
-
-  // Same reclaimed-space trick as Squad Depth's landscape build: the pitch
-  // keeps its real 1920x1080 coordinate space (canvaSlotPx/landscapePitchHtml
-  // untouched) and is scaled as one unit into the band between header and
-  // footer, rather than re-deriving a second, shorter pitch rect.
-  const pitchBottom = H - KTB_FOOT_H - KTB_GAP;
+  // The Pitch layout: no footer any more (each card carries its own
+  // importance colour/label, so the old level legend is redundant). Same
+  // reclaimed-space trick as Squad Depth's landscape build: the pitch keeps
+  // its real 1920x1080 coordinate space (canvaSlotPx/landscapePitchHtml
+  // untouched) and is scaled as one unit into the band below the header,
+  // rather than re-deriving a second, shorter pitch rect.
+  const pitchTop = bodyTop, pitchBottom = H - 48;
   const s = (pitchBottom - pitchTop) / CPH;
   const pitchT = pitchTop - CPY * s;
   const marginX = Math.round((W - W * s) / 2);
-  const nodes = slots.map(slot => boardSlotNodeHtml(slot, board, th, squadXi, showCurrentSquad)).join('');
+  const nodes = pitchLayoutHtml(slots, board, th, squadXi, showCurrentSquad);
 
   container.innerHTML = `
     <div id="ktb-root" style="width:${W}px;height:${H}px;position:relative;overflow:hidden;
@@ -555,7 +574,6 @@ export function buildBoardElement(board, opts = {}) {
         ${landscapePitchHtml()}
         ${nodes}
       </div>
-      ${keyTargetsFooterHtml({ words: legendWords, caption, marginX: 48, th })}
     </div>`;
   document.body.appendChild(container);
   return container;
@@ -697,15 +715,17 @@ export default function KeyTargetsBoard({ players, onBack }) {
           <ClubPickerInput players={players} value={board.club} onChange={c => setBoard(b => ({ ...b, club: c }))} />
         </div>
 
-        <div style={UI.block}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: board.club ? 'pointer' : 'default' }}>
-            <input type="checkbox" checked={!!board.showCurrentSquad} disabled={!board.club}
-              onChange={e => setBoard(b => ({ ...b, showCurrentSquad: e.target.checked }))} />
-            <span style={{ fontSize: 11.5, color: board.club ? '#e2e8f4' : '#4b5563' }}>
-              Show current squad (starter + depth, in white) {board.club ? '' : '— pick a club first'}
-            </span>
-          </label>
-        </div>
+        {(board.layout || 'needs') === 'pitch' && (
+          <div style={UI.block}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: board.club ? 'pointer' : 'default' }}>
+              <input type="checkbox" checked={!!board.showCurrentSquad} disabled={!board.club}
+                onChange={e => setBoard(b => ({ ...b, showCurrentSquad: e.target.checked }))} />
+              <span style={{ fontSize: 11.5, color: board.club ? '#e2e8f4' : '#4b5563' }}>
+                Show current squad under empty positions (starter + depth, in white) {board.club ? '' : '— pick a club first'}
+              </span>
+            </label>
+          </div>
+        )}
 
         <div style={UI.block}>
           <label style={UI.label}>Layout (Needs is the default — mini pitch + numbered needs; Pitch and List stay available)</label>
@@ -795,28 +815,15 @@ export default function KeyTargetsBoard({ players, onBack }) {
           </div>
         </div>
 
-        <div style={UI.block}>
-          <label style={UI.label}>Level labels</label>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-            {LEVELS.map(l => (
-              <div key={l} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ width: 20, height: 20, flexShrink: 0, borderRadius: 4, background: LEVEL_COLOR[l],
-                               color: LEVEL_INK, fontSize: 10.5, fontWeight: 800, textAlign: 'center', lineHeight: '20px' }}>{l}</span>
-                <input style={{ ...UI.input, flex: 1, padding: '4px 7px', fontSize: 11 }}
-                  value={board.levelLabels?.[l] ?? ''} placeholder={DEFAULT_LEVEL_LABELS[l]}
-                  onChange={e => setBoard(b => ({ ...b, levelLabels: { ...b.levelLabels, [l]: e.target.value } }))} />
-              </div>
-            ))}
+        {(board.layout || 'needs') === 'pitch' && (
+          <div style={{ ...UI.block, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input type="checkbox" id="ktb-hide-empty" checked={!!board.hideEmpty}
+              onChange={e => setBoard(b => ({ ...b, hideEmpty: e.target.checked }))} />
+            <label htmlFor="ktb-hide-empty" style={{ fontSize: 11, color: '#8b98ad', cursor: 'pointer' }}>
+              Hide positions with no card/current-squad entry (otherwise shown as just the dimmed badge)
+            </label>
           </div>
-        </div>
-
-        <div style={{ ...UI.block, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <input type="checkbox" id="ktb-hide-empty" checked={!!board.hideEmpty}
-            onChange={e => setBoard(b => ({ ...b, hideEmpty: e.target.checked }))} />
-          <label htmlFor="ktb-hide-empty" style={{ fontSize: 11, color: '#8b98ad', cursor: 'pointer' }}>
-            Hide positions with no targets/current-squad entry (otherwise shown as just the badge)
-          </label>
-        </div>
+        )}
 
         <div style={UI.block}>
           <label style={UI.label}>Positions &amp; targets</label>
