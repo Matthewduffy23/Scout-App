@@ -238,6 +238,31 @@ export const targetStatusColor = (key) => (TARGET_STATUS_CHIPS.find(s => s.key =
 export const targetStatusLabel = (key) => (TARGET_STATUS_CHIPS.find(s => s.key === key) || {}).label || '—';
 export const resolveTargetStatusLabel = (key, labels) => (labels && labels[key]) || targetStatusLabel(key);
 
+// ─── Shared "player profile" row — photo, name, club · age · fee, status —
+// used by Executive Summary's "Who We Want", Key Targets' Needs layout and
+// Key Targets' Pitch layout (2026-12-11 rebuild) so the three can never
+// visually drift. Deliberately plain by default (no border box) — the
+// caller wraps it in its own card when the mockup wants one (Needs/Pitch
+// both box each player row; Executive Summary's Who We Want does not).
+export function targetProfileRowHtml(th, t, opts = {}) {
+  const { photoSize = 50, nameFsz = 24, metaFsz = 19, statusFsz = 18, boxed = false } = opts;
+  const img = t.kind === 'player' ? photoUrl(t.name, t.team) : null;
+  const feeOrX = (t.fee && String(t.fee).trim()) || (t.xValue != null ? formatMoney(t.xValue) : null);
+  const metaBits = [t.kind === 'player' ? t.team : null, t.age != null ? `${t.age}y` : null, feeOrX].filter(Boolean);
+  const statusHtml = t.status ? `<span style="flex-shrink:0;font-size:${statusFsz}px;font-weight:800;text-transform:uppercase;
+      color:${targetStatusColor(t.status)};white-space:nowrap;">${esc(resolveTargetStatusLabel(t.status))}</span>` : '';
+  return `<div style="display:flex;align-items:center;gap:14px;box-sizing:border-box;
+              ${boxed ? `border:1px solid ${th.panelBorder};border-radius:9px;padding:9px 14px;background:${th.panelBg};` : ''}">
+      <div style="width:${photoSize}px;height:${photoSize}px;border-radius:50%;flex-shrink:0;background-color:#1a2233;
+                  background-image:url('${img || ''}');background-size:cover;background-position:center top;"></div>
+      <div style="min-width:0;flex:1;">
+        <div style="font-size:${nameFsz}px;font-weight:800;color:${th.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.name)}</div>
+        <div style="margin-top:2px;font-size:${metaFsz}px;color:${th.textDim};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(metaBits.join(' · '))}</div>
+      </div>
+      ${statusHtml}
+    </div>`;
+}
+
 // ─── Shared target row — one row look for both the Key Targets list and
 // Executive Summary's "Lead Targets" (spec: "max 3 rows in the exact same
 // row style as the Target List"), so the two can never visually drift.

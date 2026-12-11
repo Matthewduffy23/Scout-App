@@ -44,7 +44,7 @@ import { currentSquadFor } from './SquadDepth';
 import {
   PRIORITY, execSummaryStore, clubKey, mdPink,
   pageHeaderHtml, PAGE_HEADER_H, PAGE_MARGIN_X, ordinal,
-  TARGET_STATUS_CHIPS, resolveTargetStatusLabel, targetStatusColor,
+  TARGET_STATUS_CHIPS, resolveTargetStatusLabel, targetProfileRowHtml,
   getNeed, emptyNeed, teamStatRank, quartileColor,
 } from './recruitmentShared';
 
@@ -246,26 +246,10 @@ function whatWeNeedHtml(w, th, slots, needsPriority, needsTitle, needsText, boar
 }
 
 // ─── WHO WE WANT — max 3 target rows, plain row (no border box) ────────────
-function wantRowHtml(th, t) {
-  const img = t.kind === 'player' ? photoUrl(t.name, t.team) : null;
-  const feeOrX = (t.fee && String(t.fee).trim()) || (t.xValue != null ? formatMoney(t.xValue) : null);
-  const metaBits = [t.kind === 'player' ? t.team : null, t.age != null ? `${t.age}y` : null, feeOrX].filter(Boolean);
-  const statusHtml = t.status ? `<span style="flex-shrink:0;font-size:18px;font-weight:800;text-transform:uppercase;
-      color:${targetStatusColor(t.status)};white-space:nowrap;">${esc(resolveTargetStatusLabel(t.status))}</span>` : '';
-  return `<div style="display:flex;align-items:center;gap:14px;">
-      <div style="width:50px;height:50px;border-radius:50%;flex-shrink:0;background-color:#1a2233;
-                  background-image:url('${img || ''}');background-size:cover;background-position:center top;"></div>
-      <div style="min-width:0;flex:1;">
-        <div style="font-size:24px;font-weight:800;color:${th.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.name)}</div>
-        <div style="margin-top:2px;font-size:19px;color:${th.textDim};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(metaBits.join(' · '))}</div>
-      </div>
-      ${statusHtml}
-    </div>`;
-}
 function whoWeWantHtml(w, th, targets) {
   const shown = (targets || []).slice(0, 3);
   const gap = 18, headH = 34 + 20;
-  const stacked = shown.map(t => wantRowHtml(th, t)).join(`<div style="height:${gap}px;"></div>`);
+  const stacked = shown.map(t => targetProfileRowHtml(th, t)).join(`<div style="height:${gap}px;"></div>`);
   const empty = !shown.length ? `<div style="color:${th.textFaint};font-size:20px;">No targets added yet.</div>` : '';
   const contentH = headH + (shown.length ? shown.length * 58 + (shown.length - 1) * gap : 24);
   const html = `<div style="width:${w}px;">
