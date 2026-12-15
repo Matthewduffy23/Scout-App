@@ -229,22 +229,6 @@ function buildSeasonRanks(players, season) {
 }
 
 // ─── Current Options rows (left column) ────────────────────────────────────
-// Character-count line-wrap estimate (same convention as the right panel's
-// estimateWrapHeight) — used to size the full-row-width note and to decide
-// when it needs to shrink/clip, not a live DOM measurement.
-function estimateLines(text, fontSize, widthPx, charW = 0.56) {
-  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return 0;
-  const avgCharW = fontSize * charW;
-  const charsPerLine = Math.max(1, Math.floor(widthPx / avgCharW));
-  let lines = 1, lineLen = 0;
-  for (const word of words) {
-    const wl = word.length + 1;
-    if (lineLen + wl > charsPerLine && lineLen > 0) { lines++; lineLen = wl; }
-    else lineLen += wl;
-  }
-  return lines;
-}
 // Largest font size (down to minFsz) that keeps `text` on one line within
 // maxW — used anywhere a label must never wrap (status chip, depth slots).
 function fitLineFontSize(text, maxW, maxFsz, minFsz, charW = 0.56) {
@@ -317,7 +301,7 @@ function metaLineHtml(th, p, team, role) {
   if (role) parts.push(`<span>${esc(role)}</span>`);
   return parts.join(` <span style="color:${th.textFaint};">·</span> `);
 }
-function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, noteMaxH, noteFsz, colourByTier, noteOneLine) {
+function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, noteLines, noteFsz, colourByTier) {
   const { barW, barGap, photoD, photoGap, nameW, minutesW, rankW, statusW, topBandH } = dims;
   const { minutesX, rankX, statusX } = colOffsets(dims);
   const noteW = statusX + statusW - (barW + barGap + photoD + photoGap); // full row width, under the name to the row's right edge
@@ -328,11 +312,15 @@ function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels
   const yrs = cy && team.season ? cy - seasonEndYear(team.season) : null;
   const statusKey = (override && override.status) || autoStatus(p, yrs);
   const isOut = statusKey === 'out';
-  const note = (override && override.note) || '';
   const starHtml = (override && override.star) ? ` <span style="color:#fbbf24;font-size:28px;vertical-align:1px;">★</span>` : '';
-  const noteHtml = (note && noteMaxH > 0)
-    ? `<div style="position:absolute;left:${barW + barGap + photoD + photoGap}px;top:${topBandH + 10}px;width:${noteW}px;max-height:${noteMaxH}px;
-          font-size:${noteFsz}px;font-style:italic;color:${th.textFaint};line-height:1.3;overflow:hidden;${noteOneLine ? 'white-space:nowrap;text-overflow:ellipsis;' : ''}">${esc(note)}</div>` : '';
+  // Each line was already wrapped to fit noteW (wrapNoteLines, word-boundary
+  // ellipsis baked in where needed) — nowrap/overflow:hidden here are only a
+  // defensive backstop, never the mechanism that decides what shows.
+  const noteHtml = (noteLines && noteLines.length)
+    ? `<div style="position:absolute;left:${barW + barGap + photoD + photoGap}px;top:${topBandH + 10}px;width:${noteW}px;
+          font-size:${noteFsz}px;font-style:italic;color:${th.textFaint};line-height:${NOTE_LINE_H};">
+          ${noteLines.map(l => `<div style="white-space:nowrap;overflow:hidden;">${esc(l)}</div>`).join('')}
+        </div>` : '';
   return `<div style="position:relative;height:${rowH}px;">
       <div style="position:absolute;left:0;top:0;width:${barW}px;height:100%;background:${statusColor(statusKey)};border-radius:3px;"></div>
       <div style="position:absolute;left:${barW + barGap}px;top:${topBandH / 2}px;transform:translateY(-50%);width:${photoD}px;height:${photoD}px;border-radius:50%;
@@ -361,20 +349,64 @@ function colOffsets(dims) {
 function nameWFor(w, dims) {
   return w - dims.barW - dims.barGap - dims.photoD - dims.photoGap - dims.minutesW - dims.rankW - dims.statusW - 3 * dims.colGap - dims.rankGap;
 }
-const NOTE_FONT_MAX = 19, NOTE_FONT_MIN = 17, NOTE_FONT_FLOOR = 13, NOTE_LINE_H = 1.3, NOTE_MAX_LINES = 3, NOTE_GAP = 10;
+const NOTE_FONT_MAX = 19, NOTE_FONT_MIN = 17, NOTE_LINE_H = 1.3, NOTE_MAX_LINES = 3, NOTE_GAP = 10;
 const ROW_GAP_MIN = 16, ROW_GAP_MAX = 44;
-// Row rhythm: every row on the page gets the SAME height (topBandH plus
-// however tall the tallest note among the shown rows needs — never one row
-// stretching taller than its neighbours). What changes with player count is
-// first the GAP between rows (whatever's left in availH once every row's
-// fixed height is accounted for, split evenly, capped at ROW_GAP_MAX), and
-// only once that's exhausted, the notes: up to 3 lines at 19px, then 17px,
-// then capped to a single line, then shrunk further down to a 13px floor —
-// never dropping a player to make room. `fits` only tracks the one thing
-// that's actually a hard floor: topBandH (fixed, it's the photo) times every
-// shown row plus the minimum gaps — if even THAT doesn't fit, nothing further
-// can be shrunk, so a note (never a row) may end up invisible, and that's
-// the one case the editor's "won't all fit" warning is for.
+// Word-boundary-safe wrap for a player note: builds up to `maxLines` real
+// lines via measured glyph widths (measureTextPx/_depthMeasureCanvas,
+// further down this file — reused here since a note is laid out exactly
+// like any other measured text block). If the full note needs more lines
+// than allowed, the last line is trimmed word-by-word until it plus a
+// trailing "…" actually fits — never a CSS-level crop mid-word, which is
+// what silently truncated notes like J. Flint's before this (the
+// character-count estimate under-counted the real width, so the 3rd line
+// overflowed its box and got visually cropped with no ellipsis at all).
+function wrapNoteLines(text, fontPx, maxW, maxLines) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length || maxLines <= 0) return [];
+  const spaceW = measureTextPx(' ', fontPx, 400);
+  const lines = [];
+  let idx = 0;
+  while (idx < words.length && lines.length < maxLines) {
+    let cur = words[idx], curW = measureTextPx(words[idx], fontPx, 400);
+    idx++;
+    while (idx < words.length) {
+      const ww = measureTextPx(words[idx], fontPx, 400);
+      if (curW + spaceW + ww > maxW) break;
+      cur += ` ${words[idx]}`; curW += spaceW + ww; idx++;
+    }
+    lines.push(cur);
+  }
+  if (idx < words.length) {
+    const ellipsis = '…';
+    const parts = lines[lines.length - 1].split(' ');
+    let last = '';
+    while (parts.length > 0) {
+      const candidate = parts.join(' ') + ellipsis;
+      if (measureTextPx(candidate, fontPx, 400) <= maxW) { last = candidate; break; }
+      parts.pop();
+    }
+    if (!last) {
+      // A single word wider than the whole column even alone — the one
+      // case a word-boundary ellipsis genuinely can't apply to.
+      let w = lines[lines.length - 1];
+      while (w.length > 1 && measureTextPx(w + ellipsis, fontPx, 400) > maxW) w = w.slice(0, -1);
+      last = w + ellipsis;
+    }
+    lines[lines.length - 1] = last;
+  }
+  return lines;
+}
+// Row rhythm: each row gets its OWN height — a note's full text (up to 3
+// lines) is given in full whenever there's room, so a short note doesn't
+// force a tall neighbour's row onto every other row. Only once the page
+// actually overflows does anything shrink, in this order: (1) lines, one
+// row at a time — whichever row currently needs the MOST lines loses one —
+// down to a floor of 1 line each; (2) if every row is already down to 1
+// line and it still doesn't fit, font size, uniformly, down to 17px; (3) in
+// the (rare) case even that doesn't fit, whole notes get hidden, longest
+// first — never a row itself, and never a box shrunk under its own text
+// (that's the old "cut mid-word" bug). Whatever vertical space is left over
+// once row heights are settled becomes extra GAP between rows, split evenly.
 function computeRowRhythm(shown, groupState, noteW, availH) {
   const { topBandH } = ROW_DIMS;
   const n = Math.max(shown.length, 1);
@@ -384,53 +416,77 @@ function computeRowRhythm(shown, groupState, noteW, availH) {
   const fits = baseMin <= availH;
 
   if (!hasNotes) {
-    const rowH = topBandH;
     let gap = ROW_GAP_MIN;
     if (fits && n > 1) {
-      const extra = availH - rowH * shown.length - ROW_GAP_MIN * (n - 1);
+      const extra = availH - topBandH * shown.length - ROW_GAP_MIN * (n - 1);
       gap = Math.min(ROW_GAP_MAX, ROW_GAP_MIN + Math.max(0, extra) / (n - 1));
     }
-    return { fsz: NOTE_FONT_MAX, noteH: 0, oneLine: false, rowH, gap, fits };
+    return { fsz: NOTE_FONT_MAX, rowHeights: shown.map(() => topBandH), noteLines: shown.map(() => []), gap, fits };
   }
 
-  const noteHAt = (fsz, maxLines) => Math.max(0, ...notes.map(note => {
-    if (!note) return 0;
-    const lines = Math.min(maxLines, Math.max(1, estimateLines(note, fsz, noteW)));
-    return Math.ceil(lines * fsz * NOTE_LINE_H);
-  }));
-  const totalAt = (rowH) => rowH * shown.length + ROW_GAP_MIN * (n - 1);
+  const heightFor = (fsz, lineCount) => lineCount > 0 ? NOTE_GAP + Math.ceil(lineCount * fsz * NOTE_LINE_H) : 0;
+  const totalOf = (fsz, lines) => lines.reduce((sum, l) => sum + topBandH + heightFor(fsz, l), 0) + ROW_GAP_MIN * (n - 1);
+  // Raw character length is the stable "longest first" ranking used by both
+  // reduction phases below. Current line count alone can't serve once every
+  // row is already down to 1 line (phase A's floor) — at that point every
+  // note ties at 1 and a count-only comparison would silently fall back to
+  // array order, hiding whichever note happens to come last rather than the
+  // one that's actually longest.
+  const rawLen = notes.map(note => note.length);
 
-  let fsz = NOTE_FONT_MAX, maxLines = NOTE_MAX_LINES, noteH = noteHAt(fsz, maxLines);
-  let rowH = topBandH + NOTE_GAP + noteH;
-  if (totalAt(rowH) > availH) {
-    fsz = NOTE_FONT_MIN; noteH = noteHAt(fsz, maxLines); rowH = topBandH + NOTE_GAP + noteH;
-  }
-  if (totalAt(rowH) > availH) {
-    maxLines = 1;
-    noteH = noteHAt(fsz, maxLines); rowH = topBandH + NOTE_GAP + noteH;
-  }
-  if (totalAt(rowH) > availH) {
-    for (fsz = NOTE_FONT_MIN - 1; fsz >= NOTE_FONT_FLOOR; fsz--) {
-      noteH = noteHAt(fsz, 1);
-      rowH = topBandH + NOTE_GAP + noteH;
-      if (totalAt(rowH) <= availH) break;
+  const solveAt = (fsz) => {
+    const capPerRow = notes.map(note => (note ? NOTE_MAX_LINES : 0));
+    let lines = notes.map((note, i) => note ? wrapNoteLines(note, fsz, noteW, capPerRow[i]).length : 0);
+    let total = totalOf(fsz, lines);
+    while (total > availH) {
+      let idx = -1;
+      for (let i = 0; i < capPerRow.length; i++) {
+        if (capPerRow[i] <= 1) continue;
+        if (idx === -1 || lines[i] > lines[idx] || (lines[i] === lines[idx] && rawLen[i] > rawLen[idx])) idx = i;
+      }
+      if (idx === -1) break;
+      capPerRow[idx] -= 1;
+      lines = notes.map((note, i) => note ? wrapNoteLines(note, fsz, noteW, capPerRow[i]).length : 0);
+      total = totalOf(fsz, lines);
     }
+    return { capPerRow, lines, total };
+  };
+
+  let fsz = NOTE_FONT_MAX;
+  let { capPerRow, lines, total } = solveAt(fsz);
+  if (total > availH && NOTE_FONT_MIN < fsz) {
+    fsz = NOTE_FONT_MIN;
+    ({ capPerRow, lines, total } = solveAt(fsz));
   }
-  if (totalAt(rowH) > availH) {
-    // Even a single line at the smallest font doesn't fit every row — give
-    // notes only whatever's actually left over once the (fixed) photo rows
-    // and minimum gaps are accounted for, down to nothing, rather than ever
-    // clipping a row off the bottom.
-    const perRowBudget = Math.max(0, (availH - baseMin) / n - NOTE_GAP);
-    noteH = Math.min(noteH, perRowBudget);
-    rowH = topBandH + (noteH > 0 ? NOTE_GAP + noteH : 0);
+
+  // Extreme fallback — even one line per row at the floor font doesn't fit:
+  // hide whole notes, longest first (by raw length, every row's already
+  // tied at 1 line here), rather than ever shrinking a box under its own
+  // (already word-boundary-safe) text.
+  while (total > availH) {
+    let idx = -1;
+    for (let i = 0; i < capPerRow.length; i++) {
+      if (capPerRow[i] <= 0) continue;
+      if (idx === -1 || rawLen[i] > rawLen[idx]) idx = i;
+    }
+    if (idx === -1) break;
+    capPerRow[idx] = 0;
+    lines = notes.map((note, i) => note ? wrapNoteLines(note, fsz, noteW, capPerRow[i]).length : 0);
+    total = totalOf(fsz, lines);
   }
+
+  const noteLines = notes.map((note, i) => note ? wrapNoteLines(note, fsz, noteW, capPerRow[i]) : []);
+  const rowHeights = lines.map(l => topBandH + heightFor(fsz, l));
+  const fitsNotes = total <= availH;
+
   let gap = ROW_GAP_MIN;
-  if (totalAt(rowH) <= availH && n > 1) {
-    const extra = availH - rowH * shown.length - ROW_GAP_MIN * (n - 1);
+  if (fitsNotes && n > 1) {
+    const sumRows = rowHeights.reduce((s, h) => s + h, 0);
+    const extra = availH - sumRows - ROW_GAP_MIN * (n - 1);
     gap = Math.min(ROW_GAP_MAX, ROW_GAP_MIN + Math.max(0, extra) / (n - 1));
   }
-  return { fsz, noteH, oneLine: maxLines === 1, rowH, gap, fits };
+
+  return { fsz, rowHeights, noteLines, gap, fits: fits && fitsNotes };
 }
 function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, statusLabels, players, seasonRanks, group, colourByTier) {
   const shown = list.slice(0, DISPLAY_CAP);
@@ -455,9 +511,10 @@ function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, st
   const rowsHtml = shown.map((p, i) => {
     const override = groupState.playerOverrides[playerKey(p)] || {};
     const rankInfo = seasonRanks ? seasonRankLookup(seasonRanks, p, team.season, null) : null;
-    const rowHtml = optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rhythm.rowH, rhythm.noteH, rhythm.fsz, colourByTier, rhythm.oneLine);
+    const rowH = rhythm.rowHeights[i];
+    const rowHtml = optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, rhythm.noteLines[i], rhythm.fsz, colourByTier);
     const html = `<div style="position:absolute;left:0;top:${y}px;width:${w}px;">${rowHtml}</div>`;
-    y += rhythm.rowH + rhythm.gap;
+    y += rowH + rhythm.gap;
     return html;
   }).join('');
   const extraHtml = extra > 0 ? `<div style="position:absolute;left:4px;top:${y}px;font-size:21px;font-weight:700;color:${th.textFaint};">+${extra} others in the squad</div>` : '';
@@ -954,7 +1011,8 @@ function computeSWPlacement(L, groupState, list, players) {
   const headingH = 54, headerRowH = 36;
   const availH = Math.max(0, optsH - headingH - headerRowH);
   const rhythm = computeRowRhythm(shown, groupState, noteW, availH);
-  const bottomY = headingH + headerRowH + (shown.length ? shown.length * rhythm.rowH + Math.max(0, shown.length - 1) * rhythm.gap : 0);
+  const sumRowHeights = rhythm.rowHeights.reduce((s, h) => s + h, 0);
+  const bottomY = headingH + headerRowH + (shown.length ? sumRowHeights + Math.max(0, shown.length - 1) * rhythm.gap : 0);
   const swText = groupState.strengthsNeeds || '';
   const swH = strengthsWeaknessesHeight(L.leftW, swText);
   const leftover = optsH - bottomY;
