@@ -332,30 +332,86 @@ function statusTextHtml(th, statusKey, statusLabels, w) {
       white-space:nowrap;overflow:hidden;text-transform:uppercase;color:${statusColor(statusKey)};">${esc(label)}</div>`;
 }
 // Age · contract year (red if it expires this coming summer, amber if the
-// summer after) · role (the app's own bestRole by default, overridable per
-// player in the editor) — built as HTML directly (not a plain joined
-// string) so only the contract-year segment can carry its own colour.
-function metaLineHtml(th, p, team, role, showHeightFoot) {
-  const parts = [];
-  if (p.age != null) parts.push(`<span>${esc(String(p.age))}</span>`);
+// summer after) · height · foot · role (the app's own bestRole by default,
+// overridable per player in the editor). The actual text/sizing decisions
+// (full vs short foot, font size, role on its own line) are made once per
+// page by fitMetaLines/metaLineData below, measuring the real rendered width
+// — never a CSS-level ellipsis crop, which previously (Spec D item 2) could
+// cut the role name off mid-word with nothing to show for it.
+function metaLineData(p, team, showHeightFoot) {
+  const age = p.age != null ? String(p.age) : null;
+  let contract = null, contractColor = null;
   const cy = Number(p.contractYear);
   if (cy) {
     const yrs = team.season ? cy - seasonEndYear(team.season) : null;
-    const color = yrs === 0 ? '#f87171' : yrs === 1 ? '#fbbf24' : th.textDim;
-    parts.push(`<span style="color:${color};">${esc(String(cy))}</span>`);
+    contract = String(cy);
+    contractColor = yrs === 0 ? '#f87171' : yrs === 1 ? '#fbbf24' : null;
   }
-  if (showHeightFoot && p.height) parts.push(`<span>${esc(cmToFeet(p.height))}</span>`);
-  if (showHeightFoot && p.foot && p.foot !== 'unknown' && p.foot !== 'nan') parts.push(`<span>${esc(formatFoot(p.foot))}</span>`);
-  if (role) parts.push(`<span>${esc(role)}</span>`);
-  return parts.join(` <span style="color:${th.textFaint};">·</span> `);
+  const height = (showHeightFoot && p.height) ? cmToFeet(p.height) : null;
+  const footFull = (showHeightFoot && p.foot && p.foot !== 'unknown' && p.foot !== 'nan') ? formatFoot(p.foot) : null;
+  const footShort = footFull ? footFull.charAt(0) : null;
+  return { age, contract, contractColor, height, footFull, footShort };
 }
-function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, noteLines, noteFsz, colourByTier, showHeightFoot) {
+// Plain-text width of one candidate rendering of the meta line (role appended
+// inline or not) — used only to decide the fit cascade; the real render
+// (metaLineHtml) builds the identical segment list into HTML separately so
+// the two can never disagree about what fits.
+function metaLineWidth(d, foot, role, includeRole, fsz) {
+  const segs = [d.age, d.contract, d.height, foot, includeRole ? role : null].filter(Boolean);
+  if (!segs.length) return 0;
+  const sepW = measureTextPx(' · ', fsz, 400);
+  return segs.reduce((sum, s, i) => sum + measureTextPx(s, fsz, 400) + (i > 0 ? sepW : 0), 0);
+}
+const META_FONT_MAX = 21, META_FONT_MIN = 18, ROLE_LINE_H = 26;
+// Page-wide fit cascade (every row shares one nameW, so this runs once for
+// the whole page, not per row): (a) try the full foot label, then the short
+// single-letter form, at the page's current font size — "Foot display:
+// Short" (editor option) skips straight to the short form; (b) if no foot
+// form fits every row at this font, shrink the font one step (floor 18px,
+// same size for every row on the page) and retry both foot forms; (c) once
+// the floor font is reached, any row STILL too long drops its role onto its
+// own second line instead of truncating it — never an ellipsis on the role.
+function fitMetaLines(shown, team, groupState, nameW, showHeightFoot, footDisplay) {
+  const roles = shown.map(p => (groupState.playerOverrides[playerKey(p)] || {}).role || bestRole(p) || '—');
+  const datas = shown.map(p => metaLineData(p, team, showHeightFoot));
+  const forceShort = footDisplay === 'short';
+  const footModesToTry = forceShort ? ['short'] : ['full', 'short'];
+  for (let fsz = META_FONT_MAX; fsz >= META_FONT_MIN; fsz--) {
+    for (const footMode of footModesToTry) {
+      const footTexts = datas.map(d => d.footFull ? (footMode === 'short' ? d.footShort : d.footFull) : null);
+      if (datas.every((d, i) => metaLineWidth(d, footTexts[i], roles[i], true, fsz) <= nameW)) {
+        return { fsz, rows: datas.map((d, i) => ({ d, foot: footTexts[i], role: roles[i], roleOwnLine: false })) };
+      }
+    }
+  }
+  const fsz = META_FONT_MIN;
+  const footTexts = datas.map(d => d.footFull ? d.footShort : null);
+  const rows = datas.map((d, i) => ({
+    d, foot: footTexts[i], role: roles[i],
+    roleOwnLine: metaLineWidth(d, footTexts[i], roles[i], true, fsz) > nameW,
+  }));
+  return { fsz, rows };
+}
+function metaLineHtml(th, metaRow, fsz) {
+  const { d, foot, role, roleOwnLine } = metaRow;
+  const parts = [];
+  if (d.age) parts.push(`<span>${esc(d.age)}</span>`);
+  if (d.contract) parts.push(`<span style="color:${d.contractColor || th.textDim};">${esc(d.contract)}</span>`);
+  if (d.height) parts.push(`<span>${esc(d.height)}</span>`);
+  if (foot) parts.push(`<span>${esc(foot)}</span>`);
+  if (!roleOwnLine && role) parts.push(`<span>${esc(role)}</span>`);
+  const line1 = parts.join(` <span style="color:${th.textFaint};">·</span> `);
+  const line1Html = `<div style="font-size:${fsz}px;color:${th.textDim};white-space:nowrap;overflow:hidden;">${line1}</div>`;
+  const line2Html = (roleOwnLine && role)
+    ? `<div style="margin-top:3px;font-size:${fsz}px;color:${th.textDim};white-space:nowrap;overflow:hidden;">${esc(role)}</div>` : '';
+  return line1Html + line2Html;
+}
+function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, noteLines, noteFsz, colourByTier, metaRow, metaFsz) {
   const { barW, barGap, photoD, photoGap, nameW, minutesW, rankW, statusW, topBandH } = dims;
   const { minutesX, rankX, statusX } = colOffsets(dims);
   const noteW = statusX + statusW - (barW + barGap + photoD + photoGap); // full row width, under the name to the row's right edge
   const img = faceImage(p, photoOverrides);
   const minsInfo = minutesDisplayFor(p, team);
-  const role = (override && override.role) || bestRole(p) || '—';
   const cy = Number(p.contractYear);
   const yrs = cy && team.season ? cy - seasonEndYear(team.season) : null;
   const statusKey = (override && override.status) || autoStatus(p, yrs);
@@ -375,7 +431,7 @@ function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels
                   background-color:${FACE_BG};background-image:url('${img || SILHOUETTE}');background-size:cover;background-position:center top;${isOut ? 'opacity:0.55;' : ''}"></div>
       <div style="position:absolute;left:${barW + barGap + photoD + photoGap}px;top:${topBandH / 2}px;transform:translateY(-50%);width:${nameW}px;min-width:0;">
         <div style="font-size:34px;font-weight:800;color:${th.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${isOut ? 'opacity:0.6;' : ''}">${esc(p.name)}${starHtml}</div>
-        <div style="margin-top:3px;font-size:21px;color:${th.textDim};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${metaLineHtml(th, p, team, role, showHeightFoot)}</div>
+        <div style="margin-top:3px;">${metaLineHtml(th, metaRow, metaFsz)}</div>
       </div>
       <div style="position:absolute;left:${minutesX}px;top:${topBandH / 2}px;transform:translateY(-50%);">${minutesBlockHtml(minsInfo, minutesW, th)}</div>
       ${rankX != null ? `<div style="position:absolute;left:${rankX}px;top:${topBandH / 2}px;transform:translateY(-50%);">${rankBlockHtml(th, rankInfo, rankW, group, colourByTier)}</div>` : ''}
@@ -383,7 +439,16 @@ function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels
       ${noteHtml}
     </div>`;
 }
-const ROW_DIMS = { barW: 6, barGap: 22, photoD: 70, photoGap: 22, colGap: 26, rankGap: 26, minutesW: 240, rankW: 130, statusW: 200, topBandH: 84 };
+// Minutes/Rank/View were widened further than they need to be for their own
+// content (all three already auto-shrink their text to fit, see
+// minutesBlockHtml/rankBlockHtml/statusTextHtml) — tightened here so the
+// name/meta column (whatever's left, see nameWFor) has more room for a long
+// meta line before the fit cascade below ever has to kick in.
+// rankW must stay wide enough for the "SEASON RANK"/"CAREER RANK" header
+// label at its fixed 16px — that header has no shrink-to-fit fallback the
+// way the row content below it does (rankBlockHtml/statusTextHtml both
+// auto-shrink their font to fit).
+const ROW_DIMS = { barW: 6, barGap: 22, photoD: 70, photoGap: 22, colGap: 20, rankGap: 20, minutesW: 195, rankW: 145, statusW: 140, topBandH: 84 };
 // Shared left-edge x for each of the three right-hand columns (minutes/
 // rank/view) — used by both the data rows and the column header labels so
 // the two can never drift out of alignment, and by the sidebar's own
@@ -465,8 +530,7 @@ function wrapNoteLines(text, fontPx, maxW, maxLines) {
 // first — never a row itself, and never a box shrunk under its own text
 // (that's the old "cut mid-word" bug). Whatever vertical space is left over
 // once row heights are settled becomes extra GAP between rows, split evenly.
-function computeRowRhythm(shown, groupState, noteW, availH) {
-  const { topBandH } = ROW_DIMS;
+function computeRowRhythm(shown, groupState, noteW, availH, topBandH = ROW_DIMS.topBandH) {
   const n = Math.max(shown.length, 1);
   const notes = shown.map(p => ((groupState.playerOverrides[playerKey(p)] || {}).note || '').trim());
   const hasNotes = notes.some(Boolean);
@@ -546,7 +610,7 @@ function computeRowRhythm(shown, groupState, noteW, availH) {
 
   return { fsz, rowHeights, noteLines, gap, fits: fits && fitsNotes };
 }
-function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, statusLabels, players, ranks, rankMode, group, colourByTier, showHeightFoot) {
+function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, statusLabels, players, ranks, rankMode, group, colourByTier, showHeightFoot, footDisplay) {
   const shown = list.slice(0, DISPLAY_CAP);
   const extra = list.length - shown.length;
   const dims = rowDimsFor(w, rankMode);
@@ -554,7 +618,10 @@ function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, st
   const noteW = statusX + dims.statusW - (dims.barW + dims.barGap + dims.photoD + dims.photoGap);
   const headingH = 54, headerRowH = 36;
   const availH = Math.max(0, h - headingH - headerRowH);
-  const rhythm = computeRowRhythm(shown, groupState, noteW, availH);
+  const metaFit = fitMetaLines(shown, team, groupState, dims.nameW, showHeightFoot, footDisplay);
+  const topBandH = ROW_DIMS.topBandH + (metaFit.rows.some(r => r.roleOwnLine) ? ROLE_LINE_H : 0);
+  const rowDims = { ...dims, topBandH };
+  const rhythm = computeRowRhythm(shown, groupState, noteW, availH, topBandH);
   const rankSeasonArg = rankMode === 'career' ? 'all' : team.season;
 
   // Three small captions, each sitting directly above its own column — not
@@ -572,7 +639,7 @@ function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, st
     const override = groupState.playerOverrides[playerKey(p)] || {};
     const rankInfo = ranks ? seasonRankLookup(ranks, p, rankSeasonArg, null) : null;
     const rowH = rhythm.rowHeights[i];
-    const rowHtml = optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, rhythm.noteLines[i], rhythm.fsz, colourByTier, showHeightFoot);
+    const rowHtml = optionRowHtml(rowDims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, rhythm.noteLines[i], rhythm.fsz, colourByTier, metaFit.rows[i], metaFit.fsz);
     const html = `<div style="position:absolute;left:0;top:${y}px;width:${w}px;">${rowHtml}</div>`;
     y += rowH + rhythm.gap;
     return html;
@@ -1064,7 +1131,7 @@ export function computeLayout(headerColor) {
 // Pure numbers only (no HTML/theme/images needed) — shared by the export
 // and the sidebar's own paragraph-fit budget, which must agree on this
 // before either can say how much room the right panel's paragraph has.
-function computeSWPlacement(L, groupState, list, players, rankMode) {
+function computeSWPlacement(L, groupState, list, players, rankMode, team, showHeightFoot, footDisplay) {
   const alsoCoverEntries = groupState.alsoCover || [];
   const alsoCoverH = alsoCoverEntries.length ? alsoCoverHeight(alsoCoverEntries, players, L.leftW) + 20 : 0;
   const optsH = (L.bodyH - PANEL_PAD_Y) - alsoCoverH;
@@ -1074,7 +1141,9 @@ function computeSWPlacement(L, groupState, list, players, rankMode) {
   const noteW = statusX + dims.statusW - (dims.barW + dims.barGap + dims.photoD + dims.photoGap);
   const headingH = 54, headerRowH = 36;
   const availH = Math.max(0, optsH - headingH - headerRowH);
-  const rhythm = computeRowRhythm(shown, groupState, noteW, availH);
+  const metaFit = fitMetaLines(shown, team, groupState, dims.nameW, showHeightFoot, footDisplay);
+  const topBandH = ROW_DIMS.topBandH + (metaFit.rows.some(r => r.roleOwnLine) ? ROLE_LINE_H : 0);
+  const rhythm = computeRowRhythm(shown, groupState, noteW, availH, topBandH);
   const sumRowHeights = rhythm.rowHeights.reduce((s, h) => s + h, 0);
   const bottomY = headingH + headerRowH + (shown.length ? sumRowHeights + Math.max(0, shown.length - 1) * rhythm.gap : 0);
   const swText = groupState.strengthsNeeds || '';
@@ -1093,17 +1162,18 @@ export function buildPositionReviewElement(data, opts = {}) {
   const groupState = overlay.groups[group];
   const colourByTier = !!overlay.colourRanksByTier;
   const showHeightFoot = overlay.showHeightFoot !== false;
+  const footDisplay = overlay.footDisplay || 'full';
   const rankMode = overlay.rankMode || 'season';
   const headerHtml = overlay.headerColor === 'none' ? '' : pageHeaderHtml(team, th, overlay.headerColor, GROUP_TITLES[group]);
   const L = computeLayout(overlay.headerColor);
 
   const ranks = rankMode === 'off' ? null : rankMode === 'career' ? buildCareerRanks(players) : buildSeasonRanks(players, team.season);
-  const sw = computeSWPlacement(L, groupState, list, players, rankMode);
+  const sw = computeSWPlacement(L, groupState, list, players, rankMode, team, showHeightFoot, footDisplay);
   // Shifted down by PANEL_PAD_Y so "Current options" sits on the exact same
   // top line as the right panel's own heading (which starts PANEL_PAD_Y
   // below the panel's border, its own CSS padding-top).
   const optsTop = L.bodyTop + PANEL_PAD_Y;
-  const opts1 = currentOptionsHtml(L.leftW, sw.optsH, th, team, list, groupState, photoOverrides, overlay.statusLabels, players, ranks, rankMode, group, colourByTier, showHeightFoot);
+  const opts1 = currentOptionsHtml(L.leftW, sw.optsH, th, team, list, groupState, photoOverrides, overlay.statusLabels, players, ranks, rankMode, group, colourByTier, showHeightFoot, footDisplay);
   const swLeftHtml = sw.useLeftColumn ? strengthsWeaknessesBlockHtml(th, sw.swText, L.leftW) : '';
   const alsoCoverEntries = groupState.alsoCover || [];
   const alsoCoverHtml = alsoCoverBlockHtml(th, alsoCoverEntries, players);
@@ -1198,8 +1268,9 @@ export default function PositionReview({ players: playersProp, allTeams: allTeam
   // with what will actually render.
   const swPlacement = useMemo(() => {
     const L = computeLayout(overlay.headerColor);
-    return computeSWPlacement(L, groupState, list, players, overlay.rankMode || 'season');
-  }, [overlay.headerColor, groupState, list, players, overlay.rankMode]);
+    return computeSWPlacement(L, groupState, list, players, overlay.rankMode || 'season', team,
+      overlay.showHeightFoot !== false, overlay.footDisplay || 'full');
+  }, [overlay.headerColor, groupState, list, players, overlay.rankMode, team, overlay.showHeightFoot, overlay.footDisplay]);
   const paragraphFit = useMemo(() => {
     const L = computeLayout(overlay.headerColor);
     const swChipsText = swPlacement.useLeftColumn ? '' : swPlacement.swText;
@@ -1393,6 +1464,20 @@ export default function PositionReview({ players: playersProp, allTeams: allTeam
                   onChange={e => setOverlay(o => ({ ...o, showHeightFoot: e.target.checked }))} />
                 Show height &amp; foot (default: on)
               </label>
+              {overlay.showHeightFoot !== false && (
+                <div style={{ marginTop: 6 }}>
+                  <label style={UI.label}>Foot display</label>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {[['full', 'Full'], ['short', 'Short (L, R, B)']].map(([v, label]) => (
+                      <button key={v} onClick={() => setOverlay(o => ({ ...o, footDisplay: v }))}
+                        style={{ flex: 1, padding: '6px 0', borderRadius: 5, cursor: 'pointer', fontSize: 11, fontWeight: 700,
+                                 border: `1px solid ${(overlay.footDisplay || 'full') === v ? '#3b7de8' : '#1e2d45'}`,
+                                 background: (overlay.footDisplay || 'full') === v ? '#0e2040' : 'transparent',
+                                 color: (overlay.footDisplay || 'full') === v ? '#93c5fd' : '#8b98ad' }}>{label}</button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
