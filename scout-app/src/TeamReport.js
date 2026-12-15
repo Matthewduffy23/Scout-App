@@ -392,6 +392,65 @@ function faceBg(img) {
                     background-repeat:no-repeat;`;
 }
 
+// ─── Player photo overrides — ONE global, localStorage-persisted
+// playerKey -> data-URL map, shared by every export that shows a player face
+// (Position Review, Squad Depth, Best XI, Key Targets, Executive Summary),
+// so a photo uploaded in any one of them shows up in all the others too —
+// not a separate throwaway in-memory map per tool, which is what each of
+// these used to keep via its own `useState({})`.
+const PHOTO_OVERRIDES_KEY = 'scout_photo_overrides_v1';
+function loadPhotoOverridesStore() {
+  try {
+    const raw = localStorage.getItem(PHOTO_OVERRIDES_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+  } catch { return {}; }
+}
+function savePhotoOverridesStore(store) {
+  try { localStorage.setItem(PHOTO_OVERRIDES_KEY, JSON.stringify(store)); } catch { /* storage full/blocked — override just won't persist */ }
+}
+// Drop-in replacement for the old `useState({})` every tool used to keep its
+// own photoOverrides in — same [value, setter] shape, but backed by the one
+// shared store above instead of a per-component, per-reload-lost map.
+export function usePhotoOverrides() {
+  const [overrides, setOverridesState] = useState(loadPhotoOverridesStore);
+  const setOverrides = useCallback((updater) => {
+    setOverridesState(prev => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      savePhotoOverridesStore(next);
+      return next;
+    });
+  }, []);
+  return [overrides, setOverrides];
+}
+// Small reusable "PHOTO" pill — upload on click, clear on right-click — used
+// anywhere a player row is editable. Same mechanic XiSlotEditor already had
+// inline; pulled out so Position Review/Squad Depth/Key Targets/Executive
+// Summary can all show the same control without re-implementing it.
+export function PhotoUploadButton({ playerKeyVal, photoOverrides, setPhotoOverrides, style }) {
+  const has = !!photoOverrides[playerKeyVal];
+  return (
+    <label title={has ? 'Photo set — right-click to clear' : 'Upload a photo for this player'}
+      onContextMenu={e => { e.preventDefault();
+        setPhotoOverrides(o => { const n = { ...o }; delete n[playerKeyVal]; return n; }); }}
+      style={{ cursor: 'pointer', fontSize: 8.5, fontWeight: 700, letterSpacing: '0.04em', lineHeight: 1,
+               padding: '2px 5px', borderRadius: 4, whiteSpace: 'nowrap',
+               border: `1px solid ${has ? '#3b7de8' : '#1e2d45'}`,
+               background: has ? '#0e2040' : 'transparent', color: has ? '#60a5fa' : '#8b98ad', ...style }}>
+      {has ? 'PHOTO ✓' : 'PHOTO'}
+      <input type="file" accept="image/*" style={{ display: 'none' }}
+        onChange={e => {
+          const f = e.target.files && e.target.files[0];
+          if (!f) return;
+          const r = new FileReader();
+          r.onload = () => setPhotoOverrides(o => ({ ...o, [playerKeyVal]: String(r.result) }));
+          r.readAsDataURL(f);
+          e.target.value = '';
+        }} />
+    </label>
+  );
+}
+
 // Manual picks are a decision, the auto list only a suggestion — so the manual
 // rows come first, in the order they were chosen, and auto fills whatever slots
 // are left. Every panel with a picker used to take one list or the other whole,
@@ -3655,9 +3714,6 @@ export function XiSlotEditor({ xi, pool, lists, setLists, teamName, photoOverrid
                   </span>
                   <span style={{ fontSize: 10, fontWeight: 700, color: '#8b98ad', marginLeft: 6 }}>
                     {p.careerScore != null ? Math.round(p.careerScore) : '—'}</span>
-                  {/* Photo override. Turns blue once set, and right-click clears it —
-                      photoUrl() derives its address from name+team, so a player the
-                      repo doesn't have has no other route to a face. */}
                   {/* Star. Shows in place of the rating, so it reads as a highlight
                       rather than an extra mark competing with a number. */}
                   <span onClick={() => setStarKeys(ids =>
@@ -3665,26 +3721,7 @@ export function XiSlotEditor({ xi, pool, lists, setLists, teamName, photoOverrid
                     title={starKeys.includes(k) ? 'Starred — click to clear' : 'Star this player'}
                     style={{ marginLeft: 8, cursor: 'pointer', fontSize: 12, lineHeight: 1,
                              color: starKeys.includes(k) ? '#fbbf24' : '#3a4557' }}>★</span>
-                  <label title={photoOverrides[k] ? 'Photo set — right-click to clear' : 'Upload a photo for this player'}
-                    onContextMenu={e => { e.preventDefault();
-                      setPhotoOverrides(o => { const n = { ...o }; delete n[k]; return n; }); }}
-                    style={{ marginLeft: 8, cursor: 'pointer', fontSize: 8.5, fontWeight: 700,
-                             letterSpacing: '0.04em', lineHeight: 1, padding: '2px 5px',
-                             borderRadius: 4, whiteSpace: 'nowrap',
-                             border: `1px solid ${photoOverrides[k] ? '#3b7de8' : '#1e2d45'}`,
-                             background: photoOverrides[k] ? '#0e2040' : 'transparent',
-                             color: photoOverrides[k] ? '#60a5fa' : '#8b98ad' }}>
-                    {photoOverrides[k] ? 'PHOTO ✓' : 'PHOTO'}
-                    <input type="file" accept="image/*" style={{ display: 'none' }}
-                      onChange={e => {
-                        const f = e.target.files && e.target.files[0];
-                        if (!f) return;
-                        const r = new FileReader();
-                        r.onload = () => setPhotoOverrides(o => ({ ...o, [k]: String(r.result) }));
-                        r.readAsDataURL(f);
-                        e.target.value = '';
-                      }} />
-                  </label>
+                  <PhotoUploadButton playerKeyVal={k} photoOverrides={photoOverrides} setPhotoOverrides={setPhotoOverrides} style={{ marginLeft: 8 }} />
                   <button onClick={() => move(slot, row, i, -1)} disabled={i === 0} title="Move up"
                     style={{ marginLeft: 6, background: 'transparent', border: 'none',
                              color: i === 0 ? '#26324a' : '#8b98ad', fontSize: 11,
@@ -4040,10 +4077,10 @@ export default function TeamReport({ team, allTeamSeasons = [], allTeams = [], p
   const [youthManual, setYouthManual] = useState([]);
   const [youthQuery, setYouthQuery] = useState('');
   const [metaMode, setMetaMode] = useState('age');   // beside player names
-  // playerKey -> data URL. Kept in component state rather than localStorage: these
-  // are per-report fixes for players the photo repo doesn't have, and a stored blob
-  // per player would fill the quota fast.
-  const [photoOverrides, setPhotoOverrides] = useState({});
+  // playerKey -> data URL, shared across every export tool (see usePhotoOverrides
+  // above) so a photo uploaded here also shows up in Position Review, Squad
+  // Depth, Key Targets and Executive Summary, not just this report.
+  const [photoOverrides, setPhotoOverrides] = usePhotoOverrides();
   // Selling Assets: null means "auto", i.e. the squad ranked by xValue. Once a
   // player is picked the list becomes manual. Overrides are per player and beat
   // the model, so a known asking price can replace it.

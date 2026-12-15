@@ -35,7 +35,7 @@ import { photoUrl } from './photoName';
 import { useIsMobile, deliverPng, extractClubColors } from './utils';
 import {
   preloadImages, setSharedImageMap, UI, esc, gradeColor, formatMoney, foldIncludes,
-  seasonEndYear, rawMetric,
+  seasonEndYear, rawMetric, usePhotoOverrides, PhotoUploadButton, playerKey,
 } from './TeamReport';
 import { CANVA_W, CANVA_H, HEADER_COLOR_PRESETS, FORMATIONS } from './Pitch';
 import { THEMES, ClubPickerInput } from './NextMoveSheet';
@@ -293,10 +293,10 @@ function whatWeNeedHtml(w, th, slots, needsPriority, needsTitle, needsText, boar
 
 // ─── KEY TARGETS (was "Who We Want") — editable heading, up to 6 target
 // rows, each POSITION badge + photo, name, club · age · fee, status ────────
-function keyTargetsHtml(w, th, targets, heading) {
+function keyTargetsHtml(w, th, targets, heading, photoOverrides) {
   const shown = (targets || []).slice(0, 6);
   const gap = 16, headH = 34 + 20;
-  const stacked = shown.map(t => targetProfileRowHtml(th, t, { showPosition: true })).join(`<div style="height:${gap}px;"></div>`);
+  const stacked = shown.map(t => targetProfileRowHtml(th, t, { showPosition: true, photoOverrides })).join(`<div style="height:${gap}px;"></div>`);
   const empty = !shown.length ? `<div style="color:${th.textFaint};font-size:20px;">No targets added yet.</div>` : '';
   const contentH = headH + (shown.length ? shown.length * 58 + (shown.length - 1) * gap : 24);
   const html = `<div style="width:${w}px;">
@@ -350,7 +350,7 @@ function shortName(name) {
 export function buildExecutiveSummaryElement(data, opts = {}) {
   const { images = {} } = opts;
   setSharedImageMap(images);
-  const { team, overlay, targets, board, perfTiles, kpis, slots } = data;
+  const { team, overlay, targets, board, perfTiles, kpis, slots, photoOverrides = {} } = data;
   const th = THEMES[overlay.theme] || THEMES.dark;
   const noHeader = overlay.headerColor === 'none';
   const headerHtml = noHeader ? '' : pageHeaderHtml(team, th, overlay.headerColor, 'Executive Summary');
@@ -372,7 +372,7 @@ export function buildExecutiveSummaryElement(data, opts = {}) {
 
   const stats = statsListHtml(colW, th, kpis, overlay.perspective);
   const need = whatWeNeedHtml(colW, th, slots, overlay.needsPriority, overlay.needsTitle, overlay.needsText, board, overlay.perspective);
-  const want = keyTargetsHtml(colW, th, targets, overlay.targetsHeading);
+  const want = keyTargetsHtml(colW, th, targets, overlay.targetsHeading, photoOverrides);
 
   const colsHtml = `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${colTop}px;width:${innerW}px;height:${colH}px;overflow:hidden;">
       <div style="position:absolute;left:0;top:0;width:${colW}px;">${stats.html}</div>
@@ -469,6 +469,7 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
     if (resolved && resolved !== team && (resolved.season || resolved.attack != null)) setTeam(resolved);
   }, [team, allTeams]);
   const [overlay, setOverlay] = useState(() => emptyOverlay());
+  const [photoOverrides, setPhotoOverrides] = usePhotoOverrides();
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState('');
   const [error, setError] = useState('');
@@ -593,7 +594,7 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
       const images = await preloadImages(urls.filter(Boolean), (d, t2) => setProgress(`Images ${d}/${t2}`));
       setProgress('Rendering…');
       el = kind === 'summary'
-        ? buildExecutiveSummaryElement({ team, overlay, targets, board, perfTiles, kpis, slots }, { images })
+        ? buildExecutiveSummaryElement({ team, overlay, targets, board, perfTiles, kpis, slots, photoOverrides }, { images })
         : buildSquadAgeProfileElement({ team, overlay, squad }, { images });
       const rootId = kind === 'summary' ? '#es-root' : '#sap-root';
       const cardNode = el.querySelector(rootId) || el;
@@ -789,6 +790,7 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
                 <div key={t.id || i} style={{ padding: '6px 0', borderBottom: i < targets.length - 1 ? '1px solid #101a2c' : 'none' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                     <span style={{ flex: 1, minWidth: 0, fontSize: 11, color: '#c8d2e0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.name}</span>
+                    {t.kind === 'player' && <PhotoUploadButton playerKeyVal={playerKey(t)} photoOverrides={photoOverrides} setPhotoOverrides={setPhotoOverrides} />}
                     <button onClick={() => patch({ targets: targets.filter((_, j) => j !== i) })} style={{ background: 'transparent', border: 'none', color: '#64748b', fontSize: 13, cursor: 'pointer' }}>×</button>
                   </div>
                   <input style={{ ...UI.input, padding: '3px 6px', fontSize: 10.5, marginTop: 4 }}

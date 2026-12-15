@@ -29,7 +29,7 @@ import { photoUrl } from './photoName';
 import { useIsMobile, deliverPng, extractClubColors } from './utils';
 import {
   preloadImages, setSharedImageMap, UI, esc, playerKey, foldIncludes,
-  bestRole, seasonEndYear, canon, posTok,
+  bestRole, seasonEndYear, canon, posTok, usePhotoOverrides, PhotoUploadButton,
 } from './TeamReport';
 import { CANVA_W, CANVA_H, HEADER_COLOR_PRESETS, faceImage, FACE_BG, SILHOUETTE } from './Pitch';
 import { THEMES, ClubPickerInput } from './NextMoveSheet';
@@ -921,7 +921,7 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
   }, [allTeamsProp]);
   const allTeams = allTeamsProp || allTeamsFetched;
   const [overlay, setOverlay] = useState(() => emptyOverlay());
-  const [photoOverrides] = useState({});
+  const [photoOverrides, setPhotoOverrides] = usePhotoOverrides();
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState('');
   const [error, setError] = useState('');
@@ -1175,6 +1175,7 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
                       <button onClick={() => setPlayerOverride(p, { star: !override.star })} title="Mark as crucial"
                         style={{ background: 'transparent', border: 'none', padding: 0, fontSize: 13, cursor: 'pointer', color: override.star ? '#fbbf24' : '#334155' }}>★</button>
                       <span style={{ flex: 1, minWidth: 0, fontSize: 11.5, color: '#c8d2e0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</span>
+                      <PhotoUploadButton playerKeyVal={key} photoOverrides={photoOverrides} setPhotoOverrides={setPhotoOverrides} />
                       <button onClick={() => reorder(i, i - 1)} disabled={i === 0} style={{ background: 'transparent', border: 'none', color: i === 0 ? '#334155' : '#8b98ad', cursor: i === 0 ? 'default' : 'pointer', fontSize: 11 }}>↑</button>
                       <button onClick={() => reorder(i, i + 1)} disabled={i === effectiveOrder.length - 1} style={{ background: 'transparent', border: 'none', color: i === effectiveOrder.length - 1 ? '#334155' : '#8b98ad', cursor: i === effectiveOrder.length - 1 ? 'default' : 'pointer', fontSize: 11 }}>↓</button>
                       <button onClick={() => removeFromList(p)} style={{ background: 'transparent', border: 'none', color: '#f87171', fontSize: 13, cursor: 'pointer' }}>×</button>

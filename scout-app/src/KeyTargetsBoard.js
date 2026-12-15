@@ -30,7 +30,7 @@ import { useIsMobile, deliverPng, extractClubColors } from './utils';
 import { photoUrl } from './photoName';
 import {
   preloadImages, setSharedImageMap, UI, esc, playerKey, foldIncludes,
-  formatMoney,
+  formatMoney, usePhotoOverrides, PhotoUploadButton,
 } from './TeamReport';
 import {
   FORMATIONS, buildXI,
@@ -74,7 +74,7 @@ function templateBoard(formation) {
 }
 
 // ─── Per-slot editor ────────────────────────────────────────────────────────
-function TargetSlotEditor({ slot, board, setBoard, players }) {
+function TargetSlotEditor({ slot, board, setBoard, players, photoOverrides, setPhotoOverrides }) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const targets = board.targets[slot.id] || [];
@@ -143,6 +143,7 @@ function TargetSlotEditor({ slot, board, setBoard, players }) {
                              fontStyle: t.kind === 'text' ? 'italic' : 'normal', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {t.name}{t.team ? <span style={{ color: '#64748b' }}> · {t.team}</span> : null}
               </span>
+              {t.kind === 'player' && <PhotoUploadButton playerKeyVal={playerKey(t)} photoOverrides={photoOverrides} setPhotoOverrides={setPhotoOverrides} />}
               <button onClick={() => removeTarget(t.id)} title="Remove"
                 style={{ marginLeft: 1, background: 'transparent', border: 'none', color: '#64748b', fontSize: 13, lineHeight: 1, cursor: 'pointer', flexShrink: 0 }}>×</button>
             </div>
@@ -248,7 +249,7 @@ export function computeNeedsPages(board, slots, bodyH) {
   pages.push(current);
   return pages;
 }
-function needCardHtml(n, entry, th) {
+function needCardHtml(n, entry, th, photoOverrides) {
   const pr = PRIORITY.find(p => p.key === entry.need.importance);
   const barColor = pr ? pr.color : '#334155';
   const chip = pr ? `<span style="margin-left:10px;padding:3px 11px;border-radius:7px;background:${pr.color};
@@ -257,7 +258,7 @@ function needCardHtml(n, entry, th) {
   const ageBudget = needAgeBudget(entry.need);
   const shown = (entry.targets || []).slice(0, 3);
   const playersHtml = shown.length
-    ? shown.map(t => `<div style="margin-top:10px;">${targetProfileRowHtml(th, t, { boxed: true, photoSize: 42, nameFsz: 19, metaFsz: 15, statusFsz: 13 })}</div>`).join('')
+    ? shown.map(t => `<div style="margin-top:10px;">${targetProfileRowHtml(th, t, { boxed: true, photoSize: 42, nameFsz: 19, metaFsz: 15, statusFsz: 13, photoOverrides })}</div>`).join('')
     : `<div style="margin-top:10px;font-size:14px;color:${th.textFaint};">No targets added yet.</div>`;
   return `<div style="border-left:4px solid ${barColor};padding-left:18px;">
       <div style="display:flex;align-items:center;flex-wrap:wrap;">
@@ -269,10 +270,10 @@ function needCardHtml(n, entry, th) {
       ${playersHtml}
     </div>`;
 }
-function needsPageHtml(entries, w, th, offset) {
+function needsPageHtml(entries, w, th, offset, photoOverrides) {
   let y = 0;
   const html = entries.map((entry, i) => {
-    const out = `<div style="position:absolute;left:0;top:${y}px;width:${w}px;">${needCardHtml(offset + i + 1, entry, th)}</div>`;
+    const out = `<div style="position:absolute;left:0;top:${y}px;width:${w}px;">${needCardHtml(offset + i + 1, entry, th, photoOverrides)}</div>`;
     y += needCardHeight(entry) + NEED_GAP;
     return out;
   }).join('');
@@ -349,7 +350,7 @@ function rankInfoFor(t, players) {
   const p = (players || []).find(x => playerKey(x) === t.key);
   return p ? leagueRankFor(p, t.league, players) : null;
 }
-function listPageHtml(entries, w, th, scoreMode, statusLabels, players) {
+function listPageHtml(entries, w, th, scoreMode, statusLabels, players, photoOverrides) {
   let y = 0;
   const html = entries.map(e => {
     if (e.type === 'header') {
@@ -359,7 +360,7 @@ function listPageHtml(entries, w, th, scoreMode, statusLabels, players) {
       return out;
     }
     const rankInfo = scoreMode === 'rank' ? rankInfoFor(e.item, players) : null;
-    const rowHtml = targetListRowHtml(th, e.item, { scoreMode, rankInfo, statusLabels });
+    const rowHtml = targetListRowHtml(th, e.item, { scoreMode, rankInfo, statusLabels, photoOverrides });
     const out = `<div style="position:absolute;left:0;top:${y}px;width:${w}px;">${rowHtml}</div>`;
     y += targetListRowHeight(e.item) + LIST_ROW_GAP;
     return out;
@@ -404,14 +405,14 @@ function pitchCardHeight(entry) {
   h += n ? n * 48 + (n - 1) * 10 : 20;
   return h + 32; // card padding top+bottom
 }
-function pitchCardHtml(entry, th) {
+function pitchCardHtml(entry, th, photoOverrides) {
   const pr = PRIORITY.find(p => p.key === entry.need.importance);
   const barColor = pr ? pr.color : '#334155';
   const title = entry.need.title || entry.slot.label;
   const ageBudget = needAgeBudget(entry.need);
   const shown = (entry.targets || []).slice(0, 3);
   const playersHtml = shown.length
-    ? shown.map(t => `<div style="margin-top:10px;">${targetProfileRowHtml(th, t, { boxed: false, photoSize: 40, nameFsz: 18, metaFsz: 14, statusFsz: 12 })}</div>`).join('')
+    ? shown.map(t => `<div style="margin-top:10px;">${targetProfileRowHtml(th, t, { boxed: false, photoSize: 40, nameFsz: 18, metaFsz: 14, statusFsz: 12, photoOverrides })}</div>`).join('')
     : `<div style="margin-top:10px;font-size:13px;color:${th.textFaint};">No targets added yet.</div>`;
   return `<div style="width:${PITCH_CARD_W}px;box-sizing:border-box;border-top:4px solid ${barColor};
               border-radius:0 0 10px 10px;background-color:${th.bg};background-image:${th.panelBg};
@@ -453,7 +454,7 @@ function placePitchCards(entries) {
   }
   return placed;
 }
-function pitchLayoutHtml(slots, board, th, squadXi, showCurrentSquad) {
+function pitchLayoutHtml(slots, board, th, squadXi, showCurrentSquad, photoOverrides) {
   const entries = needEntries(board, slots);
   const cardSlotIds = new Set(entries.map(e => e.slot.id));
   const placements = placePitchCards(entries);
@@ -470,12 +471,12 @@ function pitchLayoutHtml(slots, board, th, squadXi, showCurrentSquad) {
     if (covered) return '';
     return pitchDimmedBadgeHtml(slot, squadXi, showCurrentSquad, board.hideEmpty);
   }).join('');
-  const cards = placements.map(p => `<div style="position:absolute;left:${p.left}px;top:${p.top}px;z-index:10;">${pitchCardHtml(p.entry, th)}</div>`).join('');
+  const cards = placements.map(p => `<div style="position:absolute;left:${p.left}px;top:${p.top}px;z-index:10;">${pitchCardHtml(p.entry, th, photoOverrides)}</div>`).join('');
   return dimmed + cards;
 }
 
 export function buildBoardElement(board, opts = {}) {
-  const { images = {}, squadXi = null, players = [], page = 0 } = opts;
+  const { images = {}, squadXi = null, players = [], page = 0, photoOverrides = {} } = opts;
   setSharedImageMap(images);
   const th = THEMES[board.theme] || THEMES.dark;
   const slots = FORMATIONS[board.formation] || FORMATIONS['4-2-3-1'];
@@ -505,7 +506,7 @@ export function buildBoardElement(board, opts = {}) {
     const pageIdx = Math.min(page, totalPages - 1);
     const pageEntries = pages[pageIdx] || [];
     const pageHtml = pageEntries.length
-      ? listPageHtml(pageEntries, innerW, th, board.scoreMode || 'hidden', board.statusLabels, players)
+      ? listPageHtml(pageEntries, innerW, th, board.scoreMode || 'hidden', board.statusLabels, players, photoOverrides)
       : `<div style="color:${th.textFaint};font-size:24px;">No targets added yet.</div>`;
     const pageIndicator = totalPages > 1
       ? `<div style="position:absolute;right:48px;bottom:18px;font-size:18px;color:${th.textFaint};">Page ${pageIdx + 1}/${totalPages}</div>`
@@ -533,7 +534,7 @@ export function buildBoardElement(board, opts = {}) {
     const pageEntries = pages[pageIdx] || [];
     const offset = pages.slice(0, pageIdx).reduce((s, p) => s + p.length, 0);
     const rightHtml = pageEntries.length
-      ? needsPageHtml(pageEntries, rightW, th, offset)
+      ? needsPageHtml(pageEntries, rightW, th, offset, photoOverrides)
       : `<div style="color:${th.textFaint};font-size:24px;">No needs flagged yet.</div>`;
     const leftHtml = needsPitchHtml(leftW, bodyH, slots, board);
     const pageIndicator = totalPages > 1
@@ -562,7 +563,7 @@ export function buildBoardElement(board, opts = {}) {
   const s = (pitchBottom - pitchTop) / CPH;
   const pitchT = pitchTop - CPY * s;
   const marginX = Math.round((W - W * s) / 2);
-  const nodes = pitchLayoutHtml(slots, board, th, squadXi, showCurrentSquad);
+  const nodes = pitchLayoutHtml(slots, board, th, squadXi, showCurrentSquad, photoOverrides);
 
   container.innerHTML = `
     <div id="ktb-root" style="width:${W}px;height:${H}px;position:relative;overflow:hidden;
@@ -583,6 +584,7 @@ export function buildBoardElement(board, opts = {}) {
 export default function KeyTargetsBoard({ players, onBack }) {
   const isMobile = useIsMobile();
   const [board, setBoard] = useState(() => emptyBoard('4-2-3-1'));
+  const [photoOverrides, setPhotoOverrides] = usePhotoOverrides();
   const [savedBoards, setSavedBoards] = useState(() => loadBoards());
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState('');
@@ -674,7 +676,7 @@ export default function KeyTargetsBoard({ players, onBack }) {
       // here.
       const baseName = String(board.name || 'key_targets').replace(/\s+/g, '_');
       const page = isPaginated ? boardPageClamped : 0;
-      el = buildBoardElement(board, { images, squadXi, players, page });
+      el = buildBoardElement(board, { images, squadXi, players, page, photoOverrides });
       const cardNode = el.querySelector('#ktb-root') || el;
       await toPng(cardNode, opts);
       const dataUrl = await toPng(cardNode, opts);
@@ -828,7 +830,7 @@ export default function KeyTargetsBoard({ players, onBack }) {
         <div style={UI.block}>
           <label style={UI.label}>Positions &amp; targets</label>
           {slots.map(slot => (
-            <TargetSlotEditor key={slot.id} slot={slot} board={board} setBoard={setBoard} players={players} />
+            <TargetSlotEditor key={slot.id} slot={slot} board={board} setBoard={setBoard} players={players} photoOverrides={photoOverrides} setPhotoOverrides={setPhotoOverrides} />
           ))}
         </div>
 

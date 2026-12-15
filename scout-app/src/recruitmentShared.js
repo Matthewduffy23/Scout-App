@@ -278,8 +278,8 @@ export function migrateTargetStatus(status) {
 // caller wraps it in its own card when the mockup wants one (Needs/Pitch
 // both box each player row; Executive Summary's Who We Want does not).
 export function targetProfileRowHtml(th, t, opts = {}) {
-  const { photoSize = 50, nameFsz = 24, metaFsz = 19, statusFsz = 18, boxed = false, showPosition = false } = opts;
-  const img = t.kind === 'player' ? photoUrl(t.name, t.team) : null;
+  const { photoSize = 50, nameFsz = 24, metaFsz = 19, statusFsz = 18, boxed = false, showPosition = false, photoOverrides = {} } = opts;
+  const img = t.kind === 'player' ? (photoOverrides[playerKey(t)] || photoUrl(t.name, t.team)) : null;
   const feeOrX = (t.fee && String(t.fee).trim()) || (t.xValue != null ? formatMoney(t.xValue) : null);
   const metaBits = [t.kind === 'player' ? t.team : null, t.age != null ? `${t.age}y` : null, feeOrX].filter(Boolean);
   const statusHtml = t.status ? `<span style="flex-shrink:0;font-size:${statusFsz}px;font-weight:800;text-transform:uppercase;
@@ -313,8 +313,8 @@ export function targetProfileRowHtml(th, t, opts = {}) {
 // elsewhere on these pages for density; still legible at the page's real
 // (not thumbnail) resolution.
 export function targetListRowHtml(th, t, opts = {}) {
-  const { scoreMode = 'hidden', rankInfo = null, statusLabels = null } = opts;
-  const img = t.kind === 'player' ? photoUrl(t.name, t.team) : null;
+  const { scoreMode = 'hidden', rankInfo = null, statusLabels = null, photoOverrides = {} } = opts;
+  const img = t.kind === 'player' ? (photoOverrides[playerKey(t)] || photoUrl(t.name, t.team)) : null;
   const crestUrl = t.kind === 'player' && t.team ? teamCrest(t.team) : null;
   const feeOrX = (t.fee && String(t.fee).trim()) || (t.xValue != null ? formatMoney(t.xValue) : null);
   const scoreText = scoreMode === 'score' && t.score != null ? `Score ${Math.round(t.score)}`

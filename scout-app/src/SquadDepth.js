@@ -23,7 +23,7 @@ import { MONTSERRAT_EMBED_CSS, teamCrest, leagueFlag, leagueLogo, leagueDisplayN
 import { photoUrl } from './photoName';
 import { useIsMobile, deliverPng, extractClubColors } from './utils';
 import {
-  preloadImages, setSharedImageMap, XiSlotEditor, UI, esc, contractLeft,
+  preloadImages, setSharedImageMap, XiSlotEditor, UI, esc, contractLeft, usePhotoOverrides,
 } from './TeamReport';
 import {
   FORMATIONS, buildXI, faceImage, FACE_BG, SILHOUETTE, gradeColor, allToks, playerKey,
@@ -454,7 +454,7 @@ export default function SquadDepth({ team, players, physicalData = null, onClose
     return () => { live = false; };
   }, [team.team]);
   const [xiLists, setXiLists] = useState({});
-  const [photoOverrides, setPhotoOverrides] = useState({});
+  const [photoOverrides, setPhotoOverrides] = usePhotoOverrides();
   const [freeText, setFreeText] = useState([]); // typed, non-roster "players"
   const [typedName, setTypedName] = useState('');
   const [typedPosition, setTypedPosition] = useState('CM');
