@@ -48,7 +48,9 @@ const MARGIN_X = 48, MARGIN_TOP = 6, MARGIN_BOTTOM = 48;
 const DISPLAY_CAP = 7;
 
 function emptyBullet() { return { name: '', attributes: '', ageRange: '', budget: '', importance: null }; }
-function emptySlot() { return { starterKind: null, starterKey: null, starterTargetIdx: null, starterText: '', depthKind: null, depthKey: null, depthText: '' }; }
+const DEPTH_ROWS = 3; // starter + up to 3 depth rows per slot
+function emptyDepthEntry() { return { kind: null, key: null, text: '' }; }
+function emptySlot() { return { starterKind: null, starterKey: null, starterTargetIdx: null, starterText: '', depth: [emptyDepthEntry(), emptyDepthEntry(), emptyDepthEntry()] }; }
 function shapeFor(group, key) {
   const shapes = DEPTH_SHAPES[group] || [];
   return shapes.find(s => s.key === key) || shapes[0] || null;
@@ -89,9 +91,18 @@ function normalizeGroupState(saved, group) {
   // player key for the starter/depth line, with no *Kind tag — infer
   // 'player' for those so old saved reviews still render their picks.
   const depthSlots = shape ? shape.slots.map((_, i) => {
-    const s = { ...emptySlot(), ...(savedSlots[i] || {}) };
+    const raw = savedSlots[i] || {};
+    const s = { ...emptySlot(), ...raw };
     if (!s.starterKind && s.starterKey) s.starterKind = 'player';
-    if (!s.depthKind && s.depthKey) s.depthKind = 'player';
+    // Back-compat: slots saved before up-to-3-depth support only ever had a
+    // single depthKind/depthKey/depthText — fold that into depth[0].
+    if (!Array.isArray(raw.depth)) {
+      const legacyKind = raw.depthKind || (raw.depthKey ? 'player' : null);
+      const legacy = legacyKind ? { kind: legacyKind, key: raw.depthKey || null, text: raw.depthText || '' } : emptyDepthEntry();
+      s.depth = [legacy, emptyDepthEntry(), emptyDepthEntry()];
+    } else {
+      s.depth = Array.from({ length: DEPTH_ROWS }, (_, j) => s.depth[j] || emptyDepthEntry());
+    }
     return s;
   }) : [];
   return {
@@ -605,12 +616,16 @@ export function resolveDepthHeading(groupState, team) {
 }
 // A slot's starter line: an existing squad player, one of the group's own
 // numbered target profiles (in that profile's importance colour), OR any
-// typed name — the three are mutually exclusive (starterKind).
-function slotTopInfo(th, entry, groupState, players) {
+// typed name — the three are mutually exclusive (starterKind). When
+// `showNewSigning` is on, a target-profile starter (i.e. a recruitment
+// target, not yet an actual squad player) renders as the literal text "NEW
+// SIGNING" instead of "#n Profile Name" — same importance colour, just the
+// name hidden — rather than the profile's own name.
+function slotTopInfo(th, entry, groupState, players, showNewSigning) {
   if (!entry) return null;
   if (entry.starterKind === 'target' && entry.starterTargetIdx != null) {
     const b = groupState.targetBullets[entry.starterTargetIdx];
-    if (b && b.name) return { text: `#${entry.starterTargetIdx + 1} ${b.name}`, color: priorityColor(b.importance) };
+    if (b && b.name) return { text: showNewSigning ? 'NEW SIGNING' : `#${entry.starterTargetIdx + 1} ${b.name}`, color: priorityColor(b.importance) };
   } else if (entry.starterKind === 'player' && entry.starterKey) {
     const p = players.find(x => playerKey(x) === entry.starterKey);
     if (p) return { text: p.name, color: th.text };
@@ -619,69 +634,152 @@ function slotTopInfo(th, entry, groupState, players) {
   }
   return null;
 }
-// A slot's depth name: an existing squad player OR any typed name.
-function slotBottomInfo(entry, players) {
-  if (!entry) return null;
-  if (entry.depthKind === 'text' && (entry.depthText || '').trim()) return { text: entry.depthText.trim() };
-  if (entry.depthKey) {
-    const p = players.find(x => playerKey(x) === entry.depthKey);
-    if (p) return { text: p.name };
-  }
-  return null;
+// A slot's depth names — up to DEPTH_ROWS, existing squad player OR any
+// typed name per row — in order, skipping any empty rows.
+function slotDepthInfos(entry, players) {
+  if (!entry || !Array.isArray(entry.depth)) return [];
+  return entry.depth.map(d => {
+    if (!d) return null;
+    if (d.kind === 'text' && (d.text || '').trim()) return { text: d.text.trim() };
+    if (d.key) {
+      const p = players.find(x => playerKey(x) === d.key);
+      if (p) return { text: p.name };
+    }
+    return null;
+  }).filter(Boolean);
 }
-const DEPTH_TOP_FONT_MAX = 19, DEPTH_TOP_FONT_MIN = 13, DEPTH_TOP_LINE_H = 1.2;
-const DEPTH_BOTTOM_FONT_MAX = 16, DEPTH_BOTTOM_FONT_MIN = 11, DEPTH_BOTTOM_LINE_H = 1.18;
+const DEPTH_TOP_FONT_MAX = 22, DEPTH_TOP_FONT_MIN = 13, DEPTH_TOP_LINE_H = 1.2, DEPTH_TOP_MAX_LINES = 2;
+const DEPTH_BOTTOM_FONT_MAX = 16, DEPTH_BOTTOM_FONT_MIN = 11, DEPTH_BOTTOM_LINE_H = 1.18, DEPTH_BOTTOM_ROW_GAP = 3, DEPTH_BOTTOM_MAX_LINES = 2;
 const DEPTH_TOP_PAD = 22, DEPTH_BADGE_H = 22, DEPTH_TOP_MARGIN = 12, DEPTH_BOTTOM_MARGIN = 4, DEPTH_BOTTOM_RESERVE = 26, DEPTH_CARD_MIN_H = 150;
-// All top-row names share one font size — the largest that still keeps
-// EVERY slot's text on a single line, shrunk uniformly until the longest one
-// fits, floor 13px — never wrapping and never one slot shrinking
-// independently of its neighbours. Depth names share one size smaller still
-// (also single-line, its own floor). Also returns the card's own content
-// height so the outline can grow to fit instead of ever clipping or
-// overlapping the decorative penalty-box line at its foot.
-// Per-char width ratios for fitLineFontSize, calibrated heavier than the
-// generic 0.56 default — these lines render font-weight 800/600, which
-// measurably runs wider per character than the plain body text 0.56 was
-// calibrated for (see statusTextHtml's own note on bold caps). Erring wide
-// means the estimate can only ever ask for a SMALLER font than strictly
-// needed, never let real text overflow past the one-line fit it computed.
-const DEPTH_TOP_CHAR_W = 0.64, DEPTH_BOTTOM_CHAR_W = 0.6;
-function depthLayoutFor(innerW, shape, groupState, players, th) {
+// Real rendered text width, not a char-count estimate — a one-line "never
+// clip" guarantee has to measure the actual bold Montserrat glyphs (a
+// character-count average is what the PREVIOUS version of this used, and it
+// could still be wrong enough on a wide name like "#2 Ball Playing RCB" to
+// let it overflow a narrow 4-slot column). One shared offscreen canvas,
+// reused across every measurement — creating a new one per call is the only
+// thing that would actually be expensive here.
+let _depthMeasureCanvas = null;
+function measureTextPx(text, fontPx, weight = 800) {
+  if (!_depthMeasureCanvas) _depthMeasureCanvas = document.createElement('canvas');
+  const ctx = _depthMeasureCanvas.getContext('2d');
+  ctx.font = `${weight} ${fontPx}px Montserrat, sans-serif`;
+  return ctx.measureText(String(text || '')).width;
+}
+// Greedy word-wrap at a given font/width, using real measured widths — the
+// same algorithm a browser's own text wrapping follows (an exact count, not
+// a width-budget guess), capped at maxLines: a name long enough that even
+// the floor font's single line overflows (e.g. "#2 Ball Playing RCB" in a
+// narrow 4-slot column) still must never clip, so once no single-line size
+// fits, this lets it wrap onto a 2nd line instead of falling onto the
+// text-overflow:ellipsis backstop.
+function wrapLinesMeasured(text, fontPx, weight, maxW, maxLines) {
+  const words = String(text || '').split(' ').filter(Boolean);
+  if (!words.length) return [''];
+  const lines = [];
+  let cur = '', curW = 0;
+  for (const word of words) {
+    const ww = measureTextPx(word, fontPx, weight);
+    const spaceW = curW ? measureTextPx(' ', fontPx, weight) : 0;
+    const wouldOverflow = curW > 0 && curW + spaceW + ww > maxW;
+    // Once the last allowed line is reached, every remaining word merges
+    // onto it (accepting overflow there) rather than starting a line past
+    // maxLines — a slice(0, maxLines) here would silently drop whatever
+    // didn't fit, which is worse than the clip this function exists to
+    // avoid in the first place.
+    if (wouldOverflow && lines.length < maxLines - 1) { lines.push(cur); cur = word; curW = ww; }
+    else { cur = curW ? `${cur} ${word}` : word; curW += spaceW + ww; }
+  }
+  lines.push(cur);
+  return lines;
+}
+// public/index.html registers Montserrat with font-display:block, so the
+// FIRST paint (and the measureText calls above that decide font sizes during
+// it) can run before the browser has actually finished loading it — the
+// canvas silently falls back to a narrower system font for that measurement,
+// which is exactly the "never clip" guarantee breaking: a size gets chosen
+// against the narrow fallback's metrics, then the real (wider) Montserrat
+// glyphs render over budget once the font swaps in, overflowing into the
+// text-overflow:ellipsis backstop. Same root cause and same fix NextMoveSheet
+// already needed for its own measureText-based layouts — load every weight
+// once and force a re-render when ready (see PositionReview's own effect).
+let _depthFontsPromise = null;
+function ensureDepthFontsReady() {
+  if (_depthFontsPromise) return _depthFontsPromise;
+  _depthFontsPromise = (async () => {
+    try {
+      await Promise.all([400, 500, 600, 700, 900].map(w => document.fonts.load(`${w} 16px Montserrat`)));
+      await document.fonts.ready;
+    } catch { /* best effort — falls back to whatever's loaded */ }
+  })();
+  return _depthFontsPromise;
+}
+// All top-row names share one font size — the largest (up to 22px) that
+// still keeps EVERY slot's text on a single line at its own column's real
+// width, shrunk uniformly until the longest one fits, floor 13px — never
+// wrapping and never one slot shrinking independently of its neighbours.
+// Depth names (every row, every slot) share one size smaller still (also
+// single-line, its own floor). Measuring against the real font means a
+// short shape (2-3 slots, wide columns) naturally keeps a bigger size than a
+// cramped one (4 slots) — "use the available space" falls out of the same
+// per-column-width fit rather than needing separate enlarge logic. Also
+// returns the card's own content height so the outline can grow to fit
+// instead of ever clipping or overlapping the decorative penalty-box line.
+function depthLayoutFor(innerW, shape, groupState, players, th, showNewSigning) {
+  const usableW = innerW - 20; // card's own 10px/side padding
   const slots = shape.slots.map((label, i) => groupState.depthSlots[i]);
-  const tops = slots.map(entry => slotTopInfo(th, entry, groupState, players));
-  const bottoms = slots.map(entry => slotBottomInfo(entry, players));
-  // Largest single shared size that keeps every slot's text on one line —
-  // the font shrinks to whatever the LONGEST text among them needs.
-  const fitUniform = (infos, maxFsz, minFsz, charW) => {
-    let best = maxFsz;
-    infos.forEach(info => {
-      if (!info) return;
-      best = Math.min(best, fitLineFontSize(info.text, innerW, maxFsz, minFsz, charW));
-    });
-    return best;
+  const tops = slots.map(entry => slotTopInfo(th, entry, groupState, players, showNewSigning));
+  const depthLists = slots.map(entry => slotDepthInfos(entry, players));
+  // Largest shared size (down to minFsz) that keeps every given text within
+  // maxLines lines at its real measured width — tried as single-line first
+  // (the common case), falling back to the wrap helper only once no size
+  // fits on one line, so a normal-length name never wraps just because a
+  // neighbour in the same row is long (wrapLinesMeasured below still shares
+  // one fsz across the whole row either way).
+  const fitUniformMeasured = (texts, maxFsz, minFsz, weight, maxLines) => {
+    for (let fsz = maxFsz; fsz >= minFsz; fsz--) {
+      if (texts.every(t => !t || wrapLinesMeasured(t, fsz, weight, usableW, maxLines).length <= 1)) return fsz;
+    }
+    for (let fsz = maxFsz; fsz >= minFsz; fsz--) {
+      if (texts.every(t => !t || wrapLinesMeasured(t, fsz, weight, usableW, maxLines).every(l => measureTextPx(l, fsz, weight) <= usableW))) return fsz;
+    }
+    return minFsz;
   };
-  const topFsz = fitUniform(tops, DEPTH_TOP_FONT_MAX, DEPTH_TOP_FONT_MIN, DEPTH_TOP_CHAR_W);
+  const topFsz = fitUniformMeasured(tops.map(t => t && t.text), DEPTH_TOP_FONT_MAX, DEPTH_TOP_FONT_MIN, 800, DEPTH_TOP_MAX_LINES);
   const bottomCap = Math.min(DEPTH_BOTTOM_FONT_MAX, topFsz - 1);
-  const bottomFsz = fitUniform(bottoms, bottomCap, DEPTH_BOTTOM_FONT_MIN, DEPTH_BOTTOM_CHAR_W);
-  const hasTop = tops.some(Boolean), hasBottom = bottoms.some(Boolean);
-  const topBlockH = hasTop ? DEPTH_TOP_MARGIN + Math.ceil(topFsz * DEPTH_TOP_LINE_H) : 0;
-  const bottomBlockH = hasBottom ? DEPTH_BOTTOM_MARGIN + Math.ceil(bottomFsz * DEPTH_BOTTOM_LINE_H) : 0;
+  const allDepthTexts = depthLists.flat().map(d => d && d.text);
+  const bottomFsz = fitUniformMeasured(allDepthTexts, bottomCap, DEPTH_BOTTOM_FONT_MIN, 600, DEPTH_BOTTOM_MAX_LINES);
+  const topWrapped = tops.map(t => t ? wrapLinesMeasured(t.text, topFsz, 800, usableW, DEPTH_TOP_MAX_LINES) : null);
+  const depthWrapped = depthLists.map(list => list.map(d => d ? wrapLinesMeasured(d.text, bottomFsz, 600, usableW, DEPTH_BOTTOM_MAX_LINES) : []));
+  const hasTop = tops.some(Boolean);
+  const topLines = Math.max(1, ...topWrapped.filter(Boolean).map(l => l.length));
+  const topBlockH = hasTop ? DEPTH_TOP_MARGIN + topLines * Math.ceil(topFsz * DEPTH_TOP_LINE_H) : 0;
+  const bottomRowH = Math.ceil(bottomFsz * DEPTH_BOTTOM_LINE_H);
+  const bottomBlockHForSlot = (rows) => rows.length
+    ? DEPTH_BOTTOM_MARGIN + rows.reduce((sum, lines, i) => sum + (i > 0 ? DEPTH_BOTTOM_ROW_GAP : 0) + Math.max(1, lines.length) * bottomRowH, 0)
+    : 0;
+  const bottomBlockH = Math.max(0, ...depthWrapped.map(bottomBlockHForSlot));
   const cardH = Math.max(DEPTH_CARD_MIN_H, DEPTH_TOP_PAD + DEPTH_BADGE_H + topBlockH + bottomBlockH + DEPTH_BOTTOM_RESERVE);
-  return { tops, bottoms, topFsz, bottomFsz, cardH };
+  return { tops, topWrapped, depthWrapped, topFsz, bottomFsz, cardH };
 }
 // Slot content only — no card border (the mockup's "no boxes around slots"):
 // a small grey position badge, a bold starter name/typed name/target profile
-// line, and a smaller grey depth name underneath — sized uniformly across
-// every slot in the shape (depthLayoutFor) and never wrapping (nowrap is a
-// defensive backstop only — depthLayoutFor already guarantees one line fits).
-function depthSlotCardHtml(w, th, slotLabel, top, bottom, topFsz, bottomFsz) {
+// line, and up to DEPTH_ROWS smaller grey depth names stacked underneath —
+// sized uniformly across every slot in the shape (depthLayoutFor). Each line
+// here is a pre-wrapped (by depthLayoutFor's real measureText fit) string
+// that's already guaranteed to fit at this font size — nowrap is a
+// defensive backstop only, for the rare name so long it still overflows
+// after the 2-line wrap allowance.
+function depthSlotCardHtml(w, th, slotLabel, top, topLines, depthLinesRows, topFsz, bottomFsz) {
   const wrapStyle = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
   const badge = `<span style="display:inline-block;padding:3px 11px;border-radius:6px;background:${th.panelBorder};
       color:${th.textDim};font-size:15px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;">${esc(slotLabel)}</span>`;
   const topHtml = top
-    ? `<div style="margin-top:${DEPTH_TOP_MARGIN}px;font-size:${topFsz}px;font-weight:800;color:${top.color};line-height:${DEPTH_TOP_LINE_H};${wrapStyle}">${esc(top.text)}</div>` : '';
-  const bottomHtml = bottom
-    ? `<div style="margin-top:${DEPTH_BOTTOM_MARGIN}px;font-size:${bottomFsz}px;font-weight:600;color:${th.textFaint};line-height:${DEPTH_BOTTOM_LINE_H};${wrapStyle}">${esc(bottom.text)}</div>` : '';
+    ? `<div style="margin-top:${DEPTH_TOP_MARGIN}px;font-size:${topFsz}px;font-weight:800;color:${top.color};line-height:${DEPTH_TOP_LINE_H};">
+        ${(topLines || [top.text]).map(l => `<div style="${wrapStyle}">${esc(l)}</div>`).join('')}
+      </div>` : '';
+  const bottomHtml = depthLinesRows.map((lines, i) => `<div style="margin-top:${i === 0 ? DEPTH_BOTTOM_MARGIN : DEPTH_BOTTOM_ROW_GAP}px;font-size:${bottomFsz}px;font-weight:600;color:${th.textFaint};line-height:${DEPTH_BOTTOM_LINE_H};">
+      ${lines.map(l => `<div style="${wrapStyle}">${esc(l)}</div>`).join('')}
+    </div>`).join('');
   return `<div style="width:${w}px;box-sizing:border-box;text-align:center;padding:0 10px;overflow:hidden;">
       ${badge}${topHtml}${bottomHtml}
     </div>`;
@@ -694,15 +792,17 @@ function depthSlotCardHtml(w, th, slotLabel, top, bottom, topFsz, bottomFsz) {
 // whatever depthLayoutFor says the content needs (DEPTH_BOTTOM_RESERVE keeps
 // a clear gap below the depth name, so the decorative box line never sits on
 // top of text) — it is never the fixed 172px it used to be.
-function depthSlotsRowHtml(w, th, shape, groupState, players) {
+function depthSlotsRowHtml(w, th, shape, groupState, players, showNewSigning) {
   const slots = shape.slots;
   const gap = 16;
-  const slotW = Math.floor((w - gap * (slots.length - 1)) / slots.length);
-  const layout = depthLayoutFor(slotW, shape, groupState, players, th);
-  const cards = slots.map((label, i) => `<div style="width:${slotW}px;">${depthSlotCardHtml(slotW, th, label, layout.tops[i], layout.bottoms[i], layout.topFsz, layout.bottomFsz)}</div>`).join(`<div style="width:${gap}px;flex-shrink:0;"></div>`);
+  const outerPadX = 16; // the pitch-outline container's own left+right padding, below
+  const rowW = w - outerPadX * 2;
+  const slotW = Math.floor((rowW - gap * (slots.length - 1)) / slots.length);
+  const layout = depthLayoutFor(slotW, shape, groupState, players, th, showNewSigning);
+  const cards = slots.map((label, i) => `<div style="width:${slotW}px;">${depthSlotCardHtml(slotW, th, label, layout.tops[i], layout.topWrapped[i], layout.depthWrapped[i], layout.topFsz, layout.bottomFsz)}</div>`).join(`<div style="width:${gap}px;flex-shrink:0;"></div>`);
   const boxW = Math.round(w * 0.32);
   return `<div style="position:relative;width:${w}px;height:${layout.cardH}px;box-sizing:border-box;
-              border:1px solid ${th.panelBorder};border-radius:14px;padding:${DEPTH_TOP_PAD}px 16px 0;overflow:hidden;">
+              border:1px solid ${th.panelBorder};border-radius:14px;padding:${DEPTH_TOP_PAD}px ${outerPadX}px 0;overflow:hidden;">
       <div style="display:flex;">${cards}</div>
       <div style="position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:${boxW}px;height:20px;
                   border:1px solid ${th.panelBorder};border-bottom:none;border-radius:6px 6px 0 0;"></div>
@@ -711,11 +811,12 @@ function depthSlotsRowHtml(w, th, shape, groupState, players) {
 // Height estimate for the right-panel layout budget (paragraphFitFont) —
 // must use the exact same depthLayoutFor the renderer does, so the budget
 // can never disagree with what actually draws.
-function depthBlockHeightFor(w, shape, groupState, players) {
+function depthBlockHeightFor(w, shape, groupState, players, showNewSigning) {
   if (!shape) return 0;
-  const gap = 16;
-  const slotW = Math.floor((w - gap * (shape.slots.length - 1)) / shape.slots.length);
-  const cardH = depthLayoutFor(slotW, shape, groupState, players, THEMES.dark).cardH;
+  const gap = 16, outerPadX = 16;
+  const rowW = w - outerPadX * 2;
+  const slotW = Math.floor((rowW - gap * (shape.slots.length - 1)) / shape.slots.length);
+  const cardH = depthLayoutFor(slotW, shape, groupState, players, THEMES.dark, showNewSigning).cardH;
   return 26 + 26 + 14 + cardH; // margin-top + header label + margin + card
 }
 
@@ -767,13 +868,13 @@ function targetProfilesHeight(w, bullets) {
 // feed into the same budget the paragraph shrinks around. `swChipsText` is
 // non-empty only when computeSWPlacement decided Strengths/Weaknesses
 // doesn't fit the left column this time and must reserve room here instead.
-function paragraphFitFont(w, availH, groupState, shape, players, swChipsText) {
+function paragraphFitFont(w, availH, groupState, shape, players, swChipsText, showNewSigning) {
   const headingH = 46;
   const headlineH = (groupState.verdictHeadline || '').trim()
     ? 18 + estimateWrapHeight(groupState.verdictHeadline, 34, w, 1.25) : 0;
   const chipsH = swChipsText ? strengthsWeaknessesChipsHeight(swChipsText) : 0;
   const tpH = 24 + targetProfilesHeight(w, groupState.targetBullets);
-  const depthH = shape ? depthBlockHeightFor(w, shape, groupState, players || []) : 0;
+  const depthH = shape ? depthBlockHeightFor(w, shape, groupState, players || [], showNewSigning) : 0;
   const reserved = headingH + headlineH + chipsH + tpH + depthH;
   const text = (groupState.paragraph || '').trim();
   const budget = Math.max(0, availH - reserved - (text ? 14 : 0));
@@ -788,10 +889,10 @@ function paragraphFitFont(w, availH, groupState, shape, players, swChipsText) {
   return { fontSize: PARA_FONT_MIN, fits: false, budget: snap(PARA_FONT_MIN) };
 }
 
-function monthViewHtml(w, availH, th, groupState, team, players, group, swChipsText, hidePriorityTags) {
+function monthViewHtml(w, availH, th, groupState, team, players, group, swChipsText, hidePriorityTags, showNewSigning) {
   const heading = groupState.viewHeading || 'Summer View';
   const activeShape = shapeFor(group, groupState.depthShape);
-  const { fontSize: paraFsz, budget: paraBudget } = paragraphFitFont(w, availH, groupState, activeShape, players, swChipsText);
+  const { fontSize: paraFsz, budget: paraBudget } = paragraphFitFont(w, availH, groupState, activeShape, players, swChipsText, showNewSigning);
   return `<div style="width:${w}px;box-sizing:border-box;">
       <div style="font-size:38px;font-weight:800;letter-spacing:.02em;text-transform:uppercase;color:${th.accent};">${esc(heading)}</div>
       ${groupState.verdictHeadline ? `<div style="margin-top:18px;font-size:34px;font-weight:800;color:${th.text};line-height:1.25;">${mdBold(groupState.verdictHeadline)}</div>` : ''}
@@ -800,7 +901,7 @@ function monthViewHtml(w, availH, th, groupState, team, players, group, swChipsT
       <div style="margin-top:24px;">${targetProfileHtml(th, groupState.targetBullets, hidePriorityTags)}</div>
       ${activeShape ? `<div style="margin-top:26px;">
         ${depthHeaderHtml(th, resolveDepthHeading(groupState, team))}
-        <div style="margin-top:14px;">${depthSlotsRowHtml(w, th, activeShape, groupState, players)}</div>
+        <div style="margin-top:14px;">${depthSlotsRowHtml(w, th, activeShape, groupState, players, showNewSigning)}</div>
       </div>` : ''}
     </div>`;
 }
@@ -900,7 +1001,7 @@ export function buildPositionReviewElement(data, opts = {}) {
       </div>
       <div style="position:absolute;left:${MARGIN_X + L.leftW + L.colGap}px;top:${L.bodyTop}px;width:${L.rightW}px;height:${L.bodyH}px;
                   border:1px solid ${th.panelBorder};border-radius:12px;background:${th.panelBg};box-sizing:border-box;padding:${PANEL_PAD_Y}px ${PANEL_PAD_X}px;overflow:hidden;">
-        ${monthViewHtml(L.rightInnerW, L.rightInnerH, th, groupState, team, players, group, swChipsText, !!overlay.hidePriorityTags)}
+        ${monthViewHtml(L.rightInnerW, L.rightInnerH, th, groupState, team, players, group, swChipsText, !!overlay.hidePriorityTags, !!overlay.showNewSigning)}
       </div>
       ${footerHtml}
     </div>`;
@@ -927,6 +1028,11 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
   const [error, setError] = useState('');
   const [clubColorAuto, setClubColorAuto] = useState(null);
   const [clubColorSecondary, setClubColorSecondary] = useState(null);
+  // Forces one re-render once Montserrat is actually loaded, so the depth
+  // slice's measureText-based sizing (computed during render) re-measures
+  // against the real glyphs instead of whatever the first paint had on hand.
+  const [, setDepthFontsReady] = useState(false);
+  useEffect(() => { ensureDepthFontsReady().then(() => setDepthFontsReady(true)); }, []);
 
   useEffect(() => {
     if (!team) return;
@@ -1027,9 +1133,10 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
     let el = null;
     try {
       const { toPng } = await import('html-to-image');
+      await ensureDepthFontsReady();
       const shown = list.slice(0, DISPLAY_CAP);
       const alsoCoverPlayers = (groupState.alsoCover || []).map(e => players.find(p => playerKey(p) === (typeof e === 'string' ? e : e.key))).filter(Boolean);
-      const depthPlayers = groupState.depthSlots.flatMap(s => [s.starterKey, s.depthKey]).filter(Boolean)
+      const depthPlayers = groupState.depthSlots.flatMap(s => [s.starterKey, ...(s.depth || []).map(d => d.key)]).filter(Boolean)
         .map(k => players.find(p => playerKey(p) === k)).filter(Boolean);
       const urls = [teamCrest(team.team), leagueLogo(team.league), leagueFlag(team.league),
         ...shown.map(p => photoUrl(p.name, p.team))];
@@ -1291,15 +1398,22 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Depth section — up to 4 slots</label>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                <label style={{ ...UI.label, marginBottom: 0 }}>Depth section — up to 4 slots, starter + 3 depth</label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10.5, color: '#8b98ad', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={!!overlay.showNewSigning}
+                    onChange={e => setOverlay(o => ({ ...o, showNewSigning: e.target.checked }))} />
+                  Show new signings as NEW SIGNING
+                </label>
+              </div>
               <input style={{ ...UI.input, marginBottom: 8 }} value={groupState.depthHeadingOverride || ''}
                 onChange={e => patchGroup(activeGroup, { depthHeadingOverride: e.target.value })}
                 placeholder={`Heading, default: ${nextSeasonLabel(team)} DEPTH`} />
               {shapesForGroup.length > 1 && (
-                <div style={{ display: 'flex', gap: 4, marginBottom: 8 }}>
+                <div style={{ display: 'flex', gap: 4, marginBottom: 8, flexWrap: 'wrap' }}>
                   {shapesForGroup.map(s => (
                     <button key={s.key} onClick={() => setDepthShape(s.key)}
-                      style={{ flex: 1, padding: '5px 0', borderRadius: 5, fontSize: 10, fontWeight: 700, cursor: 'pointer',
+                      style={{ flex: '1 0 45%', padding: '5px 0', borderRadius: 5, fontSize: 10, fontWeight: 700, cursor: 'pointer',
                                border: `1px solid ${groupState.depthShape === s.key ? '#3b7de8' : '#1e2d45'}`,
                                background: groupState.depthShape === s.key ? '#0e2040' : 'transparent',
                                color: groupState.depthShape === s.key ? '#93c5fd' : '#8b98ad' }}>{s.label}</button>
@@ -1309,6 +1423,10 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
               {activeShape && activeShape.slots.map((slotLabel, i) => {
                 const entry = groupState.depthSlots[i] || emptySlot();
                 const starterValue = entry.starterKind === 'target' ? `t:${entry.starterTargetIdx}` : entry.starterKind === 'player' ? `p:${entry.starterKey}` : '';
+                const patchDepthRow = (row, patch) => {
+                  const depth = (entry.depth || [emptyDepthEntry(), emptyDepthEntry(), emptyDepthEntry()]).map((d, j) => j === row ? { ...d, ...patch } : d);
+                  patchSlot(i, { depth });
+                };
                 return (
                   <div key={i} style={{ marginBottom: 8, paddingBottom: 8, borderBottom: i < activeShape.slots.length - 1 ? '1px solid #101a2c' : 'none' }}>
                     <div style={{ fontSize: 10, fontWeight: 800, color: '#6f7c92', marginBottom: 3 }}>{slotLabel}</div>
@@ -1323,7 +1441,7 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
                       {groupState.targetBullets.map((b, bi) => (b.name ? <option key={`t${bi}`} value={`t:${bi}`}>#{bi + 1} {b.name} (target)</option> : null))}
                       {list.map(p => <option key={`p${playerKey(p)}`} value={`p:${playerKey(p)}`}>{p.name}</option>)}
                     </select>
-                    <input style={{ ...UI.input, fontSize: 10.5, marginBottom: 4 }}
+                    <input style={{ ...UI.input, fontSize: 10.5, marginBottom: 6 }}
                       value={entry.starterKind === 'text' ? (entry.starterText || '') : ''}
                       onChange={e => {
                         const v = e.target.value;
@@ -1331,24 +1449,31 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
                         else patchSlot(i, { starterKind: null, starterText: '' });
                       }}
                       placeholder="…or type any name" />
-                    <select style={{ ...UI.select, fontSize: 10.5, marginBottom: 4 }}
-                      value={entry.depthKind === 'player' ? (entry.depthKey || '') : ''}
-                      onChange={e => {
-                        const v = e.target.value;
-                        if (v) patchSlot(i, { depthKind: 'player', depthKey: v, depthText: '' });
-                        else patchSlot(i, { depthKind: null, depthKey: null });
-                      }}>
-                      <option value="">Depth — none</option>
-                      {list.map(p => <option key={playerKey(p)} value={playerKey(p)}>{p.name}</option>)}
-                    </select>
-                    <input style={{ ...UI.input, fontSize: 10.5 }}
-                      value={entry.depthKind === 'text' ? (entry.depthText || '') : ''}
-                      onChange={e => {
-                        const v = e.target.value;
-                        if (v) patchSlot(i, { depthKind: 'text', depthText: v, depthKey: null });
-                        else patchSlot(i, { depthKind: null, depthText: '' });
-                      }}
-                      placeholder="…or type any name" />
+                    {[0, 1, 2].map(row => {
+                      const d = (entry.depth && entry.depth[row]) || emptyDepthEntry();
+                      return (
+                        <div key={row} style={{ marginBottom: row < 2 ? 4 : 0 }}>
+                          <select style={{ ...UI.select, fontSize: 10.5, marginBottom: 4 }}
+                            value={d.kind === 'player' ? (d.key || '') : ''}
+                            onChange={e => {
+                              const v = e.target.value;
+                              if (v) patchDepthRow(row, { kind: 'player', key: v, text: '' });
+                              else patchDepthRow(row, { kind: null, key: null });
+                            }}>
+                            <option value="">Depth {row + 1} — none</option>
+                            {list.map(p => <option key={playerKey(p)} value={playerKey(p)}>{p.name}</option>)}
+                          </select>
+                          <input style={{ ...UI.input, fontSize: 10.5 }}
+                            value={d.kind === 'text' ? (d.text || '') : ''}
+                            onChange={e => {
+                              const v = e.target.value;
+                              if (v) patchDepthRow(row, { kind: 'text', text: v, key: null });
+                              else patchDepthRow(row, { kind: null, text: '' });
+                            }}
+                            placeholder="…or type any name" />
+                        </div>
+                      );
+                    })}
                   </div>
                 );
               })}

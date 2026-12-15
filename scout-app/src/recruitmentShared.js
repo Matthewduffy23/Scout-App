@@ -226,11 +226,13 @@ export const DEPTH_SHAPES = {
   CM: [
     { key: 'cmdmam', label: 'CM/DM/AM', slots: ['CM', 'DM', 'AM'] },
     { key: 'cmdmcm', label: 'CM/DM/CM', slots: ['CM', 'DM', 'CM'] },
+    { key: 'dmcm', label: 'DM/CM', slots: ['DM', 'CM'] },
     { key: 'dmdm', label: 'DM/DM', slots: ['DM', 'DM'] },
   ],
   'AM/W': [
     { key: 'lwamrw', label: 'LW/AM/RW', slots: ['LW', 'AM', 'RW'] },
     { key: 'lwstrw', label: 'LW/ST/RW', slots: ['LW', 'ST', 'RW'] },
+    { key: 'lwrw', label: 'LW/RW', slots: ['LW', 'RW'] },
   ],
   ST: [
     { key: 'st1', label: 'ST', slots: ['ST'] },
