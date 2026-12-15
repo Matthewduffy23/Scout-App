@@ -43,7 +43,7 @@ import { squadFor } from './SquadDepth';
 import {
   pageHeaderHtml, PAGE_HEADER_H, leagueRankFor, targetListRowHtml, targetListRowHeight,
   TARGET_STATUS_CHIPS, resolveTargetStatusLabel, PRIORITY, getNeed, emptyNeed,
-  targetProfileRowHtml,
+  targetProfileRowHtml, usePlayerOverrides, withPlayerOverrides,
 } from './recruitmentShared';
 
 const W = CANVA_W, H = CANVA_H;
@@ -581,8 +581,10 @@ export function buildBoardElement(board, opts = {}) {
 }
 
 // ─── Main component ─────────────────────────────────────────────────────────
-export default function KeyTargetsBoard({ players, onBack }) {
+export default function KeyTargetsBoard({ players: playersProp, onBack }) {
   const isMobile = useIsMobile();
+  const [playerOverrides] = usePlayerOverrides();
+  const players = useMemo(() => withPlayerOverrides(playersProp, playerOverrides), [playersProp, playerOverrides]);
   const [board, setBoard] = useState(() => emptyBoard('4-2-3-1'));
   const [photoOverrides, setPhotoOverrides] = usePhotoOverrides();
   const [savedBoards, setSavedBoards] = useState(() => loadBoards());

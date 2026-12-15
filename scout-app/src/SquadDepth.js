@@ -33,6 +33,7 @@ import {
   HEADER_COLOR_PRESETS,
 } from './Pitch';
 import { THEMES } from './NextMoveSheet';
+import { usePlayerOverrides, withPlayerOverrides } from './recruitmentShared';
 import { physicalFor, physicalGrade } from './physicalConfig';
 import { ALL_SEASONS } from './constants';
 
@@ -431,8 +432,10 @@ export function buildSquadDepthElement(team, opts = {}) {
 }
 
 // ─── Config modal ───────────────────────────────────────────────────────────
-export default function SquadDepth({ team, players, physicalData = null, onClose }) {
+export default function SquadDepth({ team, players: playersProp, physicalData = null, onClose }) {
   const isMobile = useIsMobile();
+  const [playerOverrides] = usePlayerOverrides();
+  const players = useMemo(() => withPlayerOverrides(playersProp, playerOverrides), [playersProp, playerOverrides]);
   const [formation, setFormation] = useState('4-2-3-1');
   const [mode, setMode] = useState('depth'); // 'depth' | 'bestxi'
   const [theme, setTheme] = useState('dark');

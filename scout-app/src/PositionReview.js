@@ -35,13 +35,25 @@ import { CANVA_W, CANVA_H, HEADER_COLOR_PRESETS, faceImage, FACE_BG, SILHOUETTE 
 import { THEMES, ClubPickerInput } from './NextMoveSheet';
 import { currentSquadFor } from './SquadDepth';
 import { buildLeagueRanks, leagueRankFor as seasonRankLookup } from './leagueRank';
-import { YOUTH_LEAGUES } from './constants';
+import { YOUTH_LEAGUES, formatFoot } from './constants';
 import {
   GROUP_ORDER, GROUP_LABELS, GROUP_TITLES, groupFor,
   STATUS_CHIPS, statusColor, resolveStatusLabel, autoStatus, positionReviewStore, mdBold,
   PRIORITY, priorityColor, DEPTH_SHAPES, quartileColor, ordinal,
-  pageHeaderHtml, PAGE_HEADER_H,
+  pageHeaderHtml, PAGE_HEADER_H, usePlayerOverrides, withPlayerOverrides,
 } from './recruitmentShared';
+
+// Height is stored in cm; shown/typed as feet'inches (same convention as the
+// player card and App.js's own height filter).
+function cmToFeet(cm) { const t = Math.round(Number(cm) / 2.54); const f = Math.floor(t / 12); const i = t % 12; return `${f}'${i}"`; }
+function parseHeightInput(s) {
+  const t = String(s || '').trim();
+  if (!t) return null;
+  const m = t.match(/^(\d+)\s*'\s*(\d{1,2})\s*"?$/);
+  if (m) return Math.round((Number(m[1]) * 12 + Number(m[2])) * 2.54);
+  const n = Number(t);
+  return (isFinite(n) && n > 100 && n < 250) ? Math.round(n) : null;
+}
 
 const W = CANVA_W, H = CANVA_H;
 const MARGIN_X = 48, MARGIN_TOP = 6, MARGIN_BOTTOM = 48;
@@ -323,7 +335,7 @@ function statusTextHtml(th, statusKey, statusLabels, w) {
 // summer after) · role (the app's own bestRole by default, overridable per
 // player in the editor) — built as HTML directly (not a plain joined
 // string) so only the contract-year segment can carry its own colour.
-function metaLineHtml(th, p, team, role) {
+function metaLineHtml(th, p, team, role, showHeightFoot) {
   const parts = [];
   if (p.age != null) parts.push(`<span>${esc(String(p.age))}</span>`);
   const cy = Number(p.contractYear);
@@ -332,10 +344,12 @@ function metaLineHtml(th, p, team, role) {
     const color = yrs === 0 ? '#f87171' : yrs === 1 ? '#fbbf24' : th.textDim;
     parts.push(`<span style="color:${color};">${esc(String(cy))}</span>`);
   }
+  if (showHeightFoot && p.height) parts.push(`<span>${esc(cmToFeet(p.height))}</span>`);
+  if (showHeightFoot && p.foot && p.foot !== 'unknown' && p.foot !== 'nan') parts.push(`<span>${esc(formatFoot(p.foot))}</span>`);
   if (role) parts.push(`<span>${esc(role)}</span>`);
   return parts.join(` <span style="color:${th.textFaint};">·</span> `);
 }
-function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, noteLines, noteFsz, colourByTier) {
+function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, noteLines, noteFsz, colourByTier, showHeightFoot) {
   const { barW, barGap, photoD, photoGap, nameW, minutesW, rankW, statusW, topBandH } = dims;
   const { minutesX, rankX, statusX } = colOffsets(dims);
   const noteW = statusX + statusW - (barW + barGap + photoD + photoGap); // full row width, under the name to the row's right edge
@@ -361,7 +375,7 @@ function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels
                   background-color:${FACE_BG};background-image:url('${img || SILHOUETTE}');background-size:cover;background-position:center top;${isOut ? 'opacity:0.55;' : ''}"></div>
       <div style="position:absolute;left:${barW + barGap + photoD + photoGap}px;top:${topBandH / 2}px;transform:translateY(-50%);width:${nameW}px;min-width:0;">
         <div style="font-size:34px;font-weight:800;color:${th.text};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${isOut ? 'opacity:0.6;' : ''}">${esc(p.name)}${starHtml}</div>
-        <div style="margin-top:3px;font-size:21px;color:${th.textDim};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${metaLineHtml(th, p, team, role)}</div>
+        <div style="margin-top:3px;font-size:21px;color:${th.textDim};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${metaLineHtml(th, p, team, role, showHeightFoot)}</div>
       </div>
       <div style="position:absolute;left:${minutesX}px;top:${topBandH / 2}px;transform:translateY(-50%);">${minutesBlockHtml(minsInfo, minutesW, th)}</div>
       ${rankX != null ? `<div style="position:absolute;left:${rankX}px;top:${topBandH / 2}px;transform:translateY(-50%);">${rankBlockHtml(th, rankInfo, rankW, group, colourByTier)}</div>` : ''}
@@ -532,7 +546,7 @@ function computeRowRhythm(shown, groupState, noteW, availH) {
 
   return { fsz, rowHeights, noteLines, gap, fits: fits && fitsNotes };
 }
-function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, statusLabels, players, ranks, rankMode, group, colourByTier) {
+function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, statusLabels, players, ranks, rankMode, group, colourByTier, showHeightFoot) {
   const shown = list.slice(0, DISPLAY_CAP);
   const extra = list.length - shown.length;
   const dims = rowDimsFor(w, rankMode);
@@ -558,7 +572,7 @@ function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, st
     const override = groupState.playerOverrides[playerKey(p)] || {};
     const rankInfo = ranks ? seasonRankLookup(ranks, p, rankSeasonArg, null) : null;
     const rowH = rhythm.rowHeights[i];
-    const rowHtml = optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, rhythm.noteLines[i], rhythm.fsz, colourByTier);
+    const rowHtml = optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, rhythm.noteLines[i], rhythm.fsz, colourByTier, showHeightFoot);
     const html = `<div style="position:absolute;left:0;top:${y}px;width:${w}px;">${rowHtml}</div>`;
     y += rowH + rhythm.gap;
     return html;
@@ -1078,6 +1092,7 @@ export function buildPositionReviewElement(data, opts = {}) {
   const group = overlay.activeGroup;
   const groupState = overlay.groups[group];
   const colourByTier = !!overlay.colourRanksByTier;
+  const showHeightFoot = overlay.showHeightFoot !== false;
   const rankMode = overlay.rankMode || 'season';
   const headerHtml = overlay.headerColor === 'none' ? '' : pageHeaderHtml(team, th, overlay.headerColor, GROUP_TITLES[group]);
   const L = computeLayout(overlay.headerColor);
@@ -1088,7 +1103,7 @@ export function buildPositionReviewElement(data, opts = {}) {
   // top line as the right panel's own heading (which starts PANEL_PAD_Y
   // below the panel's border, its own CSS padding-top).
   const optsTop = L.bodyTop + PANEL_PAD_Y;
-  const opts1 = currentOptionsHtml(L.leftW, sw.optsH, th, team, list, groupState, photoOverrides, overlay.statusLabels, players, ranks, rankMode, group, colourByTier);
+  const opts1 = currentOptionsHtml(L.leftW, sw.optsH, th, team, list, groupState, photoOverrides, overlay.statusLabels, players, ranks, rankMode, group, colourByTier, showHeightFoot);
   const swLeftHtml = sw.useLeftColumn ? strengthsWeaknessesBlockHtml(th, sw.swText, L.leftW) : '';
   const alsoCoverEntries = groupState.alsoCover || [];
   const alsoCoverHtml = alsoCoverBlockHtml(th, alsoCoverEntries, players);
@@ -1127,8 +1142,10 @@ export function buildPositionReviewElement(data, opts = {}) {
 }
 
 // ─── Main component ─────────────────────────────────────────────────────────
-export default function PositionReview({ players, allTeams: allTeamsProp, initialTeam = null, onClose, onBack }) {
+export default function PositionReview({ players: playersProp, allTeams: allTeamsProp, initialTeam = null, onClose, onBack }) {
   const isMobile = useIsMobile();
+  const [playerOverrides, patchPlayerOverride] = usePlayerOverrides();
+  const players = useMemo(() => withPlayerOverrides(playersProp, playerOverrides), [playersProp, playerOverrides]);
   const [team, setTeam] = useState(initialTeam);
   const [allTeamsFetched, setAllTeamsFetched] = useState([]);
   useEffect(() => {
@@ -1371,6 +1388,11 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
                   onChange={e => setOverlay(o => ({ ...o, colourRanksByTier: e.target.checked }))} />
                 Colour ranks by tier (default: white)
               </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#8b98ad', cursor: 'pointer', marginTop: 4 }}>
+                <input type="checkbox" checked={overlay.showHeightFoot !== false}
+                  onChange={e => setOverlay(o => ({ ...o, showHeightFoot: e.target.checked }))} />
+                Show height &amp; foot (default: on)
+              </label>
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
@@ -1419,6 +1441,22 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
                     <input value={override.role || ''} onChange={e => setPlayerOverride(p, { role: e.target.value })}
                       placeholder={`Role, default: ${bestRole(p) || '—'}`}
                       style={{ ...UI.input, marginTop: 4, padding: '3px 6px', fontSize: 10.5 }} />
+                    <div style={{ display: 'flex', gap: 4, marginTop: 4 }}>
+                      <input type="number" value={p.contractYear || ''} placeholder="Contract"
+                        onChange={e => patchPlayerOverride(key, { contractYear: Number(e.target.value) || null })}
+                        style={{ ...UI.input, flex: 1, minWidth: 0, padding: '3px 6px', fontSize: 10.5, border: !p.contractYear ? '1px solid #f59e0b' : undefined }} />
+                      <input key={`h-${key}-${p.height || ''}`} defaultValue={p.height ? cmToFeet(p.height) : ''} placeholder={`Height e.g. 6'4"`}
+                        onBlur={e => patchPlayerOverride(key, { height: parseHeightInput(e.target.value) })}
+                        style={{ ...UI.input, flex: 1, minWidth: 0, padding: '3px 6px', fontSize: 10.5, border: !p.height ? '1px solid #f59e0b' : undefined }} />
+                      <select value={(p.foot === 'left' || p.foot === 'right' || p.foot === 'both') ? p.foot : ''}
+                        onChange={e => patchPlayerOverride(key, { foot: e.target.value || null })}
+                        style={{ ...UI.input, flex: 1, minWidth: 0, padding: '3px 6px', fontSize: 10.5, border: !(p.foot === 'left' || p.foot === 'right' || p.foot === 'both') ? '1px solid #f59e0b' : undefined }}>
+                        <option value="">Foot</option>
+                        <option value="left">Left</option>
+                        <option value="right">Right</option>
+                        <option value="both">Both</option>
+                      </select>
+                    </div>
                     <textarea value={override.note || ''} onChange={e => setPlayerOverride(p, { note: e.target.value })} rows={2}
                       placeholder="Note (spans the full row, wraps up to 3 lines)…" style={{ ...UI.input, marginTop: 4, padding: '3px 6px', fontSize: 10.5, resize: 'vertical', fontFamily: 'inherit' }} />
                   </div>

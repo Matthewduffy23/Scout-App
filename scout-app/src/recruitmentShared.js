@@ -6,6 +6,7 @@
 // user's typed edits/overrides for that club) and the few bits of config both
 // screens need identically (priority dots, the 6-group position bucket used
 // by Position Review and reused by Executive Summary's needs strip grouping).
+import { useState } from 'react';
 import { canon, posTok, esc, playerKey, formatMoney } from './TeamReport';
 import { CANVA_W, headerInkFor } from './Pitch';
 import { teamCrest, leagueFlag, leagueLogo, leagueDisplayName } from './cardAssets';
@@ -116,6 +117,34 @@ function makeClubStore(storageKey) {
 }
 export const execSummaryStore = makeClubStore('scout_exec_summary_v1');
 export const positionReviewStore = makeClubStore('scout_position_review_v1');
+
+// ─── Per-player manual overrides (Contract year / Height / Foot) ──────────
+// A GLOBAL store, keyed by playerKey only — not club-scoped like the two
+// stores above, since a typed-in height or contract year is a fact about the
+// player, not about any one club's plan. Position Review's editor is the
+// only place these are typed (item 2); every tool that reads `players`
+// merges this store in via withPlayerOverrides so the value reads the same
+// way on Position Review, Squad Depth, Executive Summary and Key Targets.
+const PLAYER_OVERRIDES_KEY = 'scout_player_manual_overrides_v1';
+export function usePlayerOverrides() {
+  const [store, setStore] = useState(() => loadStore(PLAYER_OVERRIDES_KEY));
+  const patch = (key, fields) => setStore(prev => {
+    const merged = { ...(prev[key] || {}), ...fields };
+    Object.keys(merged).forEach(k => { if (merged[k] == null || merged[k] === '') delete merged[k]; });
+    const next = { ...prev };
+    if (Object.keys(merged).length) next[key] = merged; else delete next[key];
+    saveStore(PLAYER_OVERRIDES_KEY, next);
+    return next;
+  });
+  return [store, patch];
+}
+export function withPlayerOverrides(players, store) {
+  if (!store || !Object.keys(store).length) return players || [];
+  return (players || []).map(p => {
+    const o = store[playerKey(p)];
+    return o ? { ...p, ...o } : p;
+  });
+}
 
 // ─── Priority dots (Executive Summary's needs strip AND Position Review's
 // per-group priority) — a deliberately different 3-tier colour scheme from

@@ -45,7 +45,7 @@ import {
   PRIORITY, execSummaryStore, clubKey, mdPink,
   pageHeaderHtml, PAGE_HEADER_H, PAGE_MARGIN_X, ordinal,
   TARGET_STATUS_CHIPS, resolveTargetStatusLabel, targetProfileRowHtml, migrateTargetStatus,
-  getNeed, emptyNeed, teamStatRank, quartileColor,
+  getNeed, emptyNeed, teamStatRank, quartileColor, usePlayerOverrides, withPlayerOverrides,
 } from './recruitmentShared';
 
 const W = CANVA_W, H = CANVA_H;
@@ -442,8 +442,10 @@ export function buildSquadAgeProfileElement(data, opts = {}) {
 }
 
 // ─── Main component ─────────────────────────────────────────────────────────
-export default function ExecutiveSummary({ players, allTeams: allTeamsProp, initialTeam = null, onClose, onBack }) {
+export default function ExecutiveSummary({ players: playersProp, allTeams: allTeamsProp, initialTeam = null, onClose, onBack }) {
   const isMobile = useIsMobile();
+  const [playerOverrides] = usePlayerOverrides();
+  const players = useMemo(() => withPlayerOverrides(playersProp, playerOverrides), [playersProp, playerOverrides]);
   const [team, setTeam] = useState(initialTeam);
   // Team Index already has teams_final.json loaded (passed as allTeams); the
   // Custom Scatter entry point doesn't, so fetch it here the one time it's
