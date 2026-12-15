@@ -72,7 +72,7 @@ function emptyGroupState(group) {
 function emptyOverlay() {
   return {
     theme: 'dark', headerColor: null, activeGroup: 'GK',
-    statusLabels: {}, showFooter: true,
+    statusLabels: {},
     groups: Object.fromEntries(GROUP_ORDER.map(g => [g, emptyGroupState(g)])),
   };
 }
@@ -509,7 +509,11 @@ function alsoCoverHeight(entries, players, w) {
 function fieldLabelHtml(th, label) {
   return `<div style="font-size:20px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:${th.textFaint};">${esc(label)}</div>`;
 }
-function targetBulletHtml(th, b, idx, hideTags) {
+// `descFsz` is the right panel's shared body font size (paragraphFitFont's
+// result) — target-profile descriptions (attributes/age-budget) render at
+// the SAME size as the paragraph and shrink together with it; only the
+// profile title (name/#/chip) stays its own fixed, larger size.
+function targetBulletHtml(th, b, idx, hideTags, descFsz) {
   if (!b || !(b.name || '').trim()) return '';
   const pr = hideTags ? null : PRIORITY.find(x => x.key === b.importance);
   const chip = pr ? `<span style="margin-left:10px;padding:3px 12px;border-radius:7px;background:${pr.color};
@@ -520,13 +524,13 @@ function targetBulletHtml(th, b, idx, hideTags) {
         <span style="font-size:19px;font-weight:900;color:${th.accent};margin-right:8px;">#${idx + 1}</span>
         <span style="font-size:27px;font-weight:800;color:${th.text};">${esc(b.name)}</span>${chip}
       </div>
-      ${b.attributes ? `<div style="margin-top:6px;font-size:22px;color:${th.textDim};">${esc(b.attributes)}</div>` : ''}
-      ${details ? `<div style="margin-top:3px;font-size:21px;color:${th.textFaint};">${esc(details)}</div>` : ''}
+      ${b.attributes ? `<div style="margin-top:6px;font-size:${descFsz}px;color:${th.textDim};">${esc(b.attributes)}</div>` : ''}
+      ${details ? `<div style="margin-top:3px;font-size:${descFsz}px;color:${th.textFaint};">${esc(details)}</div>` : ''}
     </div>`;
 }
-function targetProfileHtml(th, bullets, hideTags) {
-  const rows = (bullets || []).map((b, i) => targetBulletHtml(th, b, i, hideTags)).filter(Boolean).join('');
-  return `<div>${fieldLabelHtml(th, 'Target profiles')}${rows || `<div style="font-size:22px;color:${th.textFaint};margin-top:10px;">None added.</div>`}</div>`;
+function targetProfileHtml(th, bullets, hideTags, descFsz) {
+  const rows = (bullets || []).map((b, i) => targetBulletHtml(th, b, i, hideTags, descFsz)).filter(Boolean).join('');
+  return `<div>${fieldLabelHtml(th, 'Target profiles')}${rows || `<div style="font-size:${descFsz}px;color:${th.textFaint};margin-top:10px;">None added.</div>`}</div>`;
 }
 
 // Optional "STRENGTHS / WEAKNESSES" block — manual bullets, one per line,
@@ -590,20 +594,21 @@ function strengthsWeaknessesChipsHtml(th, text, w) {
   const chips = items.map(it => {
     const isNeg = it.sign === '-';
     const color = isNeg ? '#f87171' : '#4ade80';
-    return `<span style="display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:7px;background:${color}22;margin:0 8px 8px 0;">
-        <span style="font-weight:900;color:${color};font-size:16px;">${isNeg ? '−' : '+'}</span>
-        <span style="font-size:15px;color:${th.textDim};">${esc(it.body)}</span>
+    return `<span style="display:inline-flex;align-items:center;gap:7px;padding:7px 15px;border-radius:8px;background:${color}22;margin:0 8px 8px 0;">
+        <span style="font-weight:900;color:${color};font-size:19px;">${isNeg ? '−' : '+'}</span>
+        <span style="font-size:18px;color:${th.textDim};">${esc(it.body)}</span>
       </span>`;
   }).join('');
   return `<div style="margin-top:16px;width:${w}px;">${chips}</div>`;
 }
 // Rough estimate (chips wrap unpredictably character-by-character; assumes
-// ~3 chips per line, generous enough that the budget never under-reserves).
+// ~2 per line now the chips are bigger, generous enough that the budget
+// never under-reserves).
 function strengthsWeaknessesChipsHeight(text) {
   const items = parseStrengthsNeeds(text);
   if (!items.length) return 0;
-  const rows = Math.ceil(items.length / 3);
-  return 16 + rows * 38;
+  const rows = Math.ceil(items.length / 2);
+  return 16 + rows * 44;
 }
 
 // "<next season> DEPTH" section label — editable (default auto-computed
@@ -835,7 +840,7 @@ function depthBlockHeightFor(w, shape, groupState, players, showNewSigning) {
 // shrinking the paragraph sooner, never toward letting it overflow into the
 // depth slice. The paragraph's own container also gets a hard CSS
 // max-height+overflow:hidden as a second, unconditional guarantee.
-const PARA_FONT_MAX = 24, PARA_FONT_MIN = 17;
+const PARA_FONT_MAX = 20, PARA_FONT_MIN = 17;
 function estimateWrapHeight(text, fontSize, widthPx, lineHeight = 1.4) {
   const words = String(text || '').trim().split(/\s+/).filter(Boolean);
   if (!words.length) return 0;
@@ -849,15 +854,15 @@ function estimateWrapHeight(text, fontSize, widthPx, lineHeight = 1.4) {
   }
   return Math.ceil(lines * fontSize * lineHeight);
 }
-function targetProfilesHeight(w, bullets) {
+function targetProfilesHeight(w, bullets, descFsz) {
   const active = (bullets || []).filter(b => b && (b.name || '').trim());
   if (!active.length) return 26 + 10 + 29; // field label + "None added" line
   let h = 26; // field label line
   active.forEach(b => {
     h += 16 + 35; // margin-top + #n/name/chip header line
-    if (b.attributes) h += 6 + estimateWrapHeight(b.attributes, 22, w, 1.3);
+    if (b.attributes) h += 6 + estimateWrapHeight(b.attributes, descFsz, w, 1.3);
     const details = [b.ageRange, b.budget].filter(Boolean).join(' · ');
-    if (details) h += 3 + 27;
+    if (details) h += 3 + Math.ceil(descFsz * 1.3);
   });
   return h;
 }
@@ -873,20 +878,29 @@ function paragraphFitFont(w, availH, groupState, shape, players, swChipsText, sh
   const headlineH = (groupState.verdictHeadline || '').trim()
     ? 18 + estimateWrapHeight(groupState.verdictHeadline, 34, w, 1.25) : 0;
   const chipsH = swChipsText ? strengthsWeaknessesChipsHeight(swChipsText) : 0;
-  const tpH = 24 + targetProfilesHeight(w, groupState.targetBullets);
   const depthH = shape ? depthBlockHeightFor(w, shape, groupState, players || [], showNewSigning) : 0;
-  const reserved = headingH + headlineH + chipsH + tpH + depthH;
+  const reservedFixed = headingH + headlineH + chipsH + depthH;
   const text = (groupState.paragraph || '').trim();
-  const budget = Math.max(0, availH - reserved - (text ? 14 : 0));
-  if (!text) return { fontSize: PARA_FONT_MAX, fits: true, budget };
+  // Target-profile descriptions share the paragraph's own font size (and so
+  // shrink together with it), so the height they need to be reserved at
+  // isn't fixed either — it has to be recomputed per candidate fs, same as
+  // the paragraph's own estimateWrapHeight call below.
+  const snap = (budget, fs) => Math.floor(budget / (fs * 1.4)) * (fs * 1.4);
+  const budgetAt = (fs) => {
+    const tpH = 24 + targetProfilesHeight(w, groupState.targetBullets, fs);
+    const reserved = reservedFixed + tpH;
+    return Math.max(0, availH - reserved - (text ? 14 : 0));
+  };
+  if (!text) return { fontSize: PARA_FONT_MAX, fits: true, budget: budgetAt(PARA_FONT_MAX) };
   // Snap the box to a whole number of lines at whichever font size is used,
   // so a clip (when even the floor size doesn't fit) lands on a line break
   // rather than slicing through the middle of a line of text.
-  const snap = (fs) => Math.floor(budget / (fs * 1.4)) * (fs * 1.4);
   for (let fs = PARA_FONT_MAX; fs >= PARA_FONT_MIN; fs--) {
-    if (estimateWrapHeight(text, fs, w) <= budget) return { fontSize: fs, fits: true, budget: snap(fs) };
+    const budget = budgetAt(fs);
+    if (estimateWrapHeight(text, fs, w) <= budget) return { fontSize: fs, fits: true, budget: snap(budget, fs) };
   }
-  return { fontSize: PARA_FONT_MIN, fits: false, budget: snap(PARA_FONT_MIN) };
+  const floorBudget = budgetAt(PARA_FONT_MIN);
+  return { fontSize: PARA_FONT_MIN, fits: false, budget: snap(floorBudget, PARA_FONT_MIN) };
 }
 
 function monthViewHtml(w, availH, th, groupState, team, players, group, swChipsText, hidePriorityTags, showNewSigning) {
@@ -898,7 +912,7 @@ function monthViewHtml(w, availH, th, groupState, team, players, group, swChipsT
       ${groupState.verdictHeadline ? `<div style="margin-top:18px;font-size:34px;font-weight:800;color:${th.text};line-height:1.25;">${mdBold(groupState.verdictHeadline)}</div>` : ''}
       ${swChipsText ? strengthsWeaknessesChipsHtml(th, swChipsText, w) : ''}
       ${groupState.paragraph ? `<div style="margin-top:14px;max-height:${paraBudget}px;overflow:hidden;font-size:${paraFsz}px;color:${th.textDim};line-height:1.4;">${mdBold(groupState.paragraph)}</div>` : ''}
-      <div style="margin-top:24px;">${targetProfileHtml(th, groupState.targetBullets, hidePriorityTags)}</div>
+      <div style="margin-top:24px;">${targetProfileHtml(th, groupState.targetBullets, hidePriorityTags, paraFsz)}</div>
       ${activeShape ? `<div style="margin-top:26px;">
         ${depthHeaderHtml(th, resolveDepthHeading(groupState, team))}
         <div style="margin-top:14px;">${depthSlotsRowHtml(w, th, activeShape, groupState, players, showNewSigning)}</div>
@@ -979,11 +993,6 @@ export function buildPositionReviewElement(data, opts = {}) {
     ? `<div style="position:absolute;left:${MARGIN_X}px;top:12px;font-size:14px;font-weight:800;letter-spacing:.08em;
           text-transform:uppercase;color:${th.textFaint};z-index:31;">${esc(eyebrow)}</div>` : '';
 
-  // Tiny "Data: ..." footer, bottom-left, defaulting ON (opt-out, not opt-in) — no date.
-  const showFooter = overlay.showFooter !== false;
-  const footerHtml = showFooter
-    ? `<div style="position:absolute;left:${MARGIN_X}px;bottom:14px;font-size:14px;color:${th.textFaint};">Data: Wyscout · Scout Index</div>` : '';
-
   const container = document.createElement('div');
   container.style.position = 'fixed';
   container.style.left = '-10000px';
@@ -1003,7 +1012,6 @@ export function buildPositionReviewElement(data, opts = {}) {
                   border:1px solid ${th.panelBorder};border-radius:12px;background:${th.panelBg};box-sizing:border-box;padding:${PANEL_PAD_Y}px ${PANEL_PAD_X}px;overflow:hidden;">
         ${monthViewHtml(L.rightInnerW, L.rightInnerH, th, groupState, team, players, group, swChipsText, !!overlay.hidePriorityTags, !!overlay.showNewSigning)}
       </div>
-      ${footerHtml}
     </div>`;
   document.body.appendChild(container);
   return container;
@@ -1239,11 +1247,6 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
               <input style={{ ...UI.input, marginBottom: 6 }} value={groupState.eyebrow || ''}
                 onChange={e => patchGroup(activeGroup, { eyebrow: e.target.value })}
                 placeholder="Eyebrow above the title, e.g. RECRUITMENT PLAN · JANUARY 2027" />
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#8b98ad', cursor: 'pointer', marginBottom: 6 }}>
-                <input type="checkbox" checked={overlay.showFooter !== false}
-                  onChange={e => setOverlay(o => ({ ...o, showFooter: e.target.checked }))} />
-                Footer: "Data: Wyscout · Scout Index"
-              </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#8b98ad', cursor: 'pointer' }}>
                 <input type="checkbox" checked={!!overlay.colourRanksByTier}
                   onChange={e => setOverlay(o => ({ ...o, colourRanksByTier: e.target.checked }))} />
