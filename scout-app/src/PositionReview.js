@@ -47,10 +47,36 @@ const W = CANVA_W, H = CANVA_H;
 const MARGIN_X = 48, MARGIN_TOP = 6, MARGIN_BOTTOM = 48;
 const DISPLAY_CAP = 7;
 
+// Depth-slice per-name colour override — preset swatches + a custom picker,
+// used for every name in the slice (starter, each depth row, and the "NEW
+// SIGNING" state, which is just the starter's own colour). null = default
+// (the card's usual theme/importance colour), same as before this existed.
+const NAME_COLOR_SWATCHES = [
+  ['#ffffff', 'White'], ['#9ca3af', 'Grey'], ['#22c55e', 'Green'], ['#eab308', 'Yellow'],
+  ['#f97316', 'Orange'], ['#ef4444', 'Red'], ['#3b82f6', 'Blue'], ['#ec4899', 'Pink'],
+];
+function ColorSwatchRow({ value, onChange }) {
+  const isCustom = value && !NAME_COLOR_SWATCHES.some(([hex]) => hex === value);
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 3, marginBottom: 6 }}>
+      {NAME_COLOR_SWATCHES.map(([hex, name]) => (
+        <button key={hex} type="button" title={name} onClick={() => onChange(value === hex ? null : hex)}
+          style={{ width: 14, height: 14, borderRadius: '50%', cursor: 'pointer', padding: 0, flexShrink: 0,
+                   border: value === hex ? '2px solid #60a5fa' : '1px solid #1e2d45', background: hex }} />
+      ))}
+      <input type="color" title="Custom colour" value={isCustom ? value : '#ffffff'}
+        onChange={e => onChange(e.target.value)}
+        style={{ width: 14, height: 14, borderRadius: '50%', border: isCustom ? '2px solid #60a5fa' : '1px solid #1e2d45', background: 'none', cursor: 'pointer', padding: 0, flexShrink: 0 }} />
+      {value && <button type="button" title="Reset to default" onClick={() => onChange(null)}
+        style={{ fontSize: 9, color: '#6f7c92', background: 'none', border: 'none', cursor: 'pointer', padding: 0, marginLeft: 2 }}>reset</button>}
+    </div>
+  );
+}
+
 function emptyBullet() { return { name: '', attributes: '', ageRange: '', budget: '', importance: null }; }
 const DEPTH_ROWS = 3; // starter + up to 3 depth rows per slot
-function emptyDepthEntry() { return { kind: null, key: null, text: '' }; }
-function emptySlot() { return { starterKind: null, starterKey: null, starterTargetIdx: null, starterText: '', depth: [emptyDepthEntry(), emptyDepthEntry(), emptyDepthEntry()] }; }
+function emptyDepthEntry() { return { kind: null, key: null, text: '', color: null }; }
+function emptySlot() { return { starterKind: null, starterKey: null, starterTargetIdx: null, starterText: '', starterColor: null, depth: [emptyDepthEntry(), emptyDepthEntry(), emptyDepthEntry()] }; }
 function shapeFor(group, key) {
   const shapes = DEPTH_SHAPES[group] || [];
   return shapes.find(s => s.key === key) || shapes[0] || null;
@@ -705,27 +731,30 @@ export function resolveDepthHeading(groupState, team) {
 // name hidden — rather than the profile's own name.
 function slotTopInfo(th, entry, groupState, players, showNewSigning) {
   if (!entry) return null;
+  const override = entry.starterColor;
   if (entry.starterKind === 'target' && entry.starterTargetIdx != null) {
     const b = groupState.targetBullets[entry.starterTargetIdx];
-    if (b && b.name) return { text: showNewSigning ? 'NEW SIGNING' : `#${entry.starterTargetIdx + 1} ${b.name}`, color: priorityColor(b.importance) };
+    if (b && b.name) return { text: showNewSigning ? 'NEW SIGNING' : `#${entry.starterTargetIdx + 1} ${b.name}`, color: override || priorityColor(b.importance) };
   } else if (entry.starterKind === 'player' && entry.starterKey) {
     const p = players.find(x => playerKey(x) === entry.starterKey);
-    if (p) return { text: p.name, color: th.text };
+    if (p) return { text: p.name, color: override || th.text };
   } else if (entry.starterKind === 'text' && (entry.starterText || '').trim()) {
-    return { text: entry.starterText.trim(), color: th.text };
+    return { text: entry.starterText.trim(), color: override || th.text };
   }
   return null;
 }
 // A slot's depth names — up to DEPTH_ROWS, existing squad player OR any
-// typed name per row — in order, skipping any empty rows.
+// typed name per row — in order, skipping any empty rows. Each carries its
+// own optional colour override (default: unset, falls back to the card's
+// usual faint grey at render time).
 function slotDepthInfos(entry, players) {
   if (!entry || !Array.isArray(entry.depth)) return [];
   return entry.depth.map(d => {
     if (!d) return null;
-    if (d.kind === 'text' && (d.text || '').trim()) return { text: d.text.trim() };
+    if (d.kind === 'text' && (d.text || '').trim()) return { text: d.text.trim(), color: d.color || null };
     if (d.key) {
       const p = players.find(x => playerKey(x) === d.key);
-      if (p) return { text: p.name };
+      if (p) return { text: p.name, color: d.color || null };
     }
     return null;
   }).filter(Boolean);
@@ -832,6 +861,7 @@ function depthLayoutFor(innerW, shape, groupState, players, th, showNewSigning) 
   const bottomFsz = fitUniformMeasured(allDepthTexts, bottomCap, DEPTH_BOTTOM_FONT_MIN, 600, DEPTH_BOTTOM_MAX_LINES);
   const topWrapped = tops.map(t => t ? wrapLinesMeasured(t.text, topFsz, 800, usableW, DEPTH_TOP_MAX_LINES) : null);
   const depthWrapped = depthLists.map(list => list.map(d => d ? wrapLinesMeasured(d.text, bottomFsz, 600, usableW, DEPTH_BOTTOM_MAX_LINES) : []));
+  const depthColors = depthLists.map(list => list.map(d => (d && d.color) || null));
   const hasTop = tops.some(Boolean);
   const topLines = Math.max(1, ...topWrapped.filter(Boolean).map(l => l.length));
   const topBlockH = hasTop ? DEPTH_TOP_MARGIN + topLines * Math.ceil(topFsz * DEPTH_TOP_LINE_H) : 0;
@@ -841,7 +871,7 @@ function depthLayoutFor(innerW, shape, groupState, players, th, showNewSigning) 
     : 0;
   const bottomBlockH = Math.max(0, ...depthWrapped.map(bottomBlockHForSlot));
   const cardH = Math.max(DEPTH_CARD_MIN_H, DEPTH_TOP_PAD + DEPTH_BADGE_H + topBlockH + bottomBlockH + DEPTH_BOTTOM_RESERVE);
-  return { tops, topWrapped, depthWrapped, topFsz, bottomFsz, cardH };
+  return { tops, topWrapped, depthWrapped, depthColors, topFsz, bottomFsz, cardH };
 }
 // Slot content only — no card border (the mockup's "no boxes around slots"):
 // a small grey position badge, a bold starter name/typed name/target profile
@@ -851,7 +881,7 @@ function depthLayoutFor(innerW, shape, groupState, players, th, showNewSigning) 
 // that's already guaranteed to fit at this font size — nowrap is a
 // defensive backstop only, for the rare name so long it still overflows
 // after the 2-line wrap allowance.
-function depthSlotCardHtml(w, th, slotLabel, top, topLines, depthLinesRows, topFsz, bottomFsz) {
+function depthSlotCardHtml(w, th, slotLabel, top, topLines, depthLinesRows, depthColors, topFsz, bottomFsz) {
   const wrapStyle = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
   const badge = `<span style="display:inline-block;padding:3px 11px;border-radius:6px;background:${th.panelBorder};
       color:${th.textDim};font-size:15px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;">${esc(slotLabel)}</span>`;
@@ -859,7 +889,7 @@ function depthSlotCardHtml(w, th, slotLabel, top, topLines, depthLinesRows, topF
     ? `<div style="margin-top:${DEPTH_TOP_MARGIN}px;font-size:${topFsz}px;font-weight:800;color:${top.color};line-height:${DEPTH_TOP_LINE_H};">
         ${(topLines || [top.text]).map(l => `<div style="${wrapStyle}">${esc(l)}</div>`).join('')}
       </div>` : '';
-  const bottomHtml = depthLinesRows.map((lines, i) => `<div style="margin-top:${i === 0 ? DEPTH_BOTTOM_MARGIN : DEPTH_BOTTOM_ROW_GAP}px;font-size:${bottomFsz}px;font-weight:600;color:${th.textFaint};line-height:${DEPTH_BOTTOM_LINE_H};">
+  const bottomHtml = depthLinesRows.map((lines, i) => `<div style="margin-top:${i === 0 ? DEPTH_BOTTOM_MARGIN : DEPTH_BOTTOM_ROW_GAP}px;font-size:${bottomFsz}px;font-weight:600;color:${(depthColors && depthColors[i]) || th.textFaint};line-height:${DEPTH_BOTTOM_LINE_H};">
       ${lines.map(l => `<div style="${wrapStyle}">${esc(l)}</div>`).join('')}
     </div>`).join('');
   return `<div style="width:${w}px;box-sizing:border-box;text-align:center;padding:0 10px;overflow:hidden;">
@@ -881,7 +911,7 @@ function depthSlotsRowHtml(w, th, shape, groupState, players, showNewSigning) {
   const rowW = w - outerPadX * 2;
   const slotW = Math.floor((rowW - gap * (slots.length - 1)) / slots.length);
   const layout = depthLayoutFor(slotW, shape, groupState, players, th, showNewSigning);
-  const cards = slots.map((label, i) => `<div style="width:${slotW}px;">${depthSlotCardHtml(slotW, th, label, layout.tops[i], layout.topWrapped[i], layout.depthWrapped[i], layout.topFsz, layout.bottomFsz)}</div>`).join(`<div style="width:${gap}px;flex-shrink:0;"></div>`);
+  const cards = slots.map((label, i) => `<div style="width:${slotW}px;">${depthSlotCardHtml(slotW, th, label, layout.tops[i], layout.topWrapped[i], layout.depthWrapped[i], layout.depthColors[i], layout.topFsz, layout.bottomFsz)}</div>`).join(`<div style="width:${gap}px;flex-shrink:0;"></div>`);
   const boxW = Math.round(w * 0.32);
   return `<div style="position:relative;width:${w}px;height:${layout.cardH}px;box-sizing:border-box;
               border:1px solid ${th.panelBorder};border-radius:14px;padding:${DEPTH_TOP_PAD}px ${outerPadX}px 0;overflow:hidden;">
@@ -1541,6 +1571,7 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
                         else patchSlot(i, { starterKind: null, starterText: '' });
                       }}
                       placeholder="…or type any name" />
+                    <ColorSwatchRow value={entry.starterColor} onChange={c => patchSlot(i, { starterColor: c })} />
                     {[0, 1, 2].map(row => {
                       const d = (entry.depth && entry.depth[row]) || emptyDepthEntry();
                       return (
@@ -1555,7 +1586,7 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
                             <option value="">Depth {row + 1} — none</option>
                             {list.map(p => <option key={playerKey(p)} value={playerKey(p)}>{p.name}</option>)}
                           </select>
-                          <input style={{ ...UI.input, fontSize: 10.5 }}
+                          <input style={{ ...UI.input, fontSize: 10.5, marginBottom: 4 }}
                             value={d.kind === 'text' ? (d.text || '') : ''}
                             onChange={e => {
                               const v = e.target.value;
@@ -1563,6 +1594,7 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
                               else patchDepthRow(row, { kind: null, text: '' });
                             }}
                             placeholder="…or type any name" />
+                          <ColorSwatchRow value={d.color} onChange={c => patchDepthRow(row, { color: c })} />
                         </div>
                       );
                     })}
