@@ -184,11 +184,15 @@ function leagueAvgScoreRank(team, allTeams, players) {
 // point it resolves the fullest (latest-season) row so the KPI/tile data
 // that only teams_final.json carries still works regardless of which of the
 // two entry points opened this tool.
+// Players and teams datasets spell league names differently (players' carry
+// a trailing period, e.g. "England 4.", teams' don't — the long-documented
+// download-script naming gotcha), so strip it before comparing either side.
+const dropTrailingPeriod = (l) => String(l || '').trim().replace(/\.$/, '').toLowerCase();
 function resolveTeamRow(pick, allTeams) {
   if (!pick) return null;
   if (pick.season && pick.attack != null) return pick;
   if (!allTeams || !allTeams.length) return pick;
-  const rows = allTeams.filter(t => String(t.team).toLowerCase() === String(pick.team).toLowerCase() && String(t.league) === String(pick.league));
+  const rows = allTeams.filter(t => String(t.team).toLowerCase() === String(pick.team).toLowerCase() && dropTrailingPeriod(t.league) === dropTrailingPeriod(pick.league));
   if (!rows.length) return pick;
   const latest = rows.slice().sort((a, b) => (a.season < b.season ? -1 : 1)).pop();
   return { ...latest, crest: pick.crest };
@@ -257,7 +261,8 @@ function needRowHtml(th, n, title, priority, description) {
         <span style="font-size:22px;font-weight:900;color:${th.accent};margin-right:8px;">#${n}</span>
         <span style="font-size:25px;font-weight:800;color:${th.text};">${esc(title)}</span>${chip}
       </div>
-      ${description ? `<div style="margin-top:5px;font-size:20px;color:${th.textDim};line-height:1.3;">${esc(description)}</div>` : ''}
+      ${description ? `<div style="margin-top:5px;font-size:20px;color:${th.textDim};line-height:1.3;
+          display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;">${esc(description)}</div>` : ''}
     </div>`;
 }
 function whatWeNeedHtml(w, th, slots, needsPriority, needsTitle, needsText, board, perspective) {
@@ -276,7 +281,7 @@ function whatWeNeedHtml(w, th, slots, needsPriority, needsTitle, needsText, boar
   const gap = 22, headH = 34 + 20;
   const stacked = rows.map((r, i) => needRowHtml(th, i + 1, r.title, r.priority, r.description)).join(`<div style="height:${gap}px;"></div>`);
   const empty = !rows.length ? `<div style="color:${th.textFaint};font-size:20px;">No priorities flagged.</div>` : '';
-  const estRowH = 64;
+  const estRowH = 88; // title line + a full 2-line description (line-clamped in needRowHtml)
   const contentH = headH + (rows.length ? rows.reduce((s, r) => s + (r.description ? estRowH : 36), 0) + (rows.length - 1) * gap : 24);
   const heading = perspective === 'we' ? 'What We Need' : 'What They Need';
   const html = `<div style="width:${w}px;">
@@ -451,6 +456,18 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
     return () => { live = false; };
   }, [allTeamsProp]);
   const allTeams = allTeamsProp || allTeamsFetched;
+  // Safety net for the real race: a club picked via ClubPickerInput before
+  // this fetch lands resolves to the bare {team,league} pick (resolveTeamRow's
+  // own fallback when allTeams is still empty) — no season/attack/etc, so the
+  // header's season, every performance tile and most KPIs silently go blank.
+  // Once allTeams actually arrives, re-resolve a still-incomplete team
+  // against it so the real row replaces the bare pick.
+  useEffect(() => {
+    if (!team || (team.season && team.attack != null)) return;
+    if (!allTeams || !allTeams.length) return;
+    const resolved = resolveTeamRow(team, allTeams);
+    if (resolved && resolved !== team && (resolved.season || resolved.attack != null)) setTeam(resolved);
+  }, [team, allTeams]);
   const [overlay, setOverlay] = useState(() => emptyOverlay());
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState('');
