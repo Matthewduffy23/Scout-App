@@ -1697,12 +1697,17 @@ export default function App(){
           </div>
           <div style={T.fg}>
             <span style={T.fl}>Played in</span>
-            {[CURRENT_SEASON,PREV_SEASON].map(s=>{
-              const on=playedSeasons.has(s);
+            {[
+              ['Any', new Set()],
+              [CURRENT_SEASON, new Set([CURRENT_SEASON])],
+              [PREV_SEASON, new Set([PREV_SEASON])],
+              ['Either', new Set([CURRENT_SEASON,PREV_SEASON])],
+            ].map(([label,set])=>{
+              const on=playedSeasons.size===set.size&&[...set].every(s=>playedSeasons.has(s));
               return (
-                <label key={s} style={T.cr} onClick={()=>{setPlayedSeasons(prev=>{const n=new Set(prev);n.has(s)?n.delete(s):n.add(s);return n;});setPage(0);}}>
+                <label key={label} style={T.cr} onClick={()=>{setPlayedSeasons(set);setPage(0);}}>
                   <div style={T.cb(on)}>{on&&<span style={{color:'#fff',fontSize:8,lineHeight:1}}>✓</span>}</div>
-                  <span style={T.cl(on)}>{s}</span>
+                  <span style={T.cl(on)}>{label}</span>
                 </label>
               );
             })}
