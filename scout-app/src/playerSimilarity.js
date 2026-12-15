@@ -109,6 +109,10 @@ export function preparePlayerSim(allPlayers) {
     }
   }
   const seasons = new Set();
+  // A pipeline-missing season comes through as the literal string "nan" (same
+  // convention as foot/contractYear elsewhere) — never a real label, so it's
+  // dropped here rather than showing up as a season chip.
+  const validSeason = s => s && s !== 'nan' && s !== 'null' && s !== 'undefined';
   for (const rk of SIM_GROUPS) {
     const G = groups[rk];
     // Style roles used = the hexagon keys on at least 80% of the group's rows (some
@@ -117,7 +121,7 @@ export function preparePlayerSim(allPlayers) {
     G.roleKeys = Object.keys(rc).filter(k => rc[k] >= 0.8 * G.rows.length).sort();
     const bySeason = new Map();
     for (const r of G.rows) {
-      seasons.add(r.season);
+      if (validSeason(r.season)) seasons.add(r.season);
       r.rv = new Float64Array(G.roleKeys.length);
       G.roleKeys.forEach((k, c) => { const x = r.roles ? Number(r.roles[k]) : NaN; r.rv[c] = isFinite(x) ? x : NaN; });
       if (!bySeason.has(r.season)) bySeason.set(r.season, []);
@@ -210,6 +214,24 @@ export function careerRowFor(allPlayers, rk, playerId) {
 
 export const DEFAULT_CAREER_MINUTES = 1800;
 
+// footFilter: 'any' | 'same' (candidate's foot matches the subject player's, only
+// applied if the subject's own foot is known) | 'left' | 'right' | 'both'.
+function passesFootFilter(candidate, subjectPlayer, footFilter) {
+  if (footFilter === 'same') {
+    const f = subjectPlayer.foot;
+    if (f && f !== 'unknown' && f !== 'nan') return candidate.foot === f;
+    return true;
+  }
+  if (footFilter === 'left' || footFilter === 'right' || footFilter === 'both') return candidate.foot === footFilter;
+  return true;
+}
+// Height is stored in cm; a candidate with no height on file passes unless
+// excludeUnknownHeight is set.
+function passesHeightFilter(candidate, heightMin, heightMax, excludeUnknownHeight) {
+  if (candidate.height) return candidate.height >= heightMin && candidate.height <= heightMax;
+  return !excludeUnknownHeight;
+}
+
 /**
  * subject: { player } — the player whose career profile is compared.
  * opts: group (default the player's own), lsMin, lsMax, bands, regions, leagues
@@ -225,7 +247,8 @@ export function findSimilarPlayersCareer(subject, allPlayers, opts = {}) {
   const {
     group = null, lsMin = 0, lsMax = 101, bands = null, regions = null, leagues = null,
     ageMin = 0, ageMax = 99, minMinutes = DEFAULT_CAREER_MINUTES, n = 10, excludeSelf = true,
-    useRoles = true, weightOverrides = null,
+    useRoles = true, weightOverrides = null, footFilter = 'any',
+    heightMin = 0, heightMax = 999, excludeUnknownHeight = false,
   } = opts;
   const defRow = defaultFromRow(player);
   const rk = group || (defRow ? subjectGroup(player, defRow) : (player.roleKey || ''));
@@ -263,6 +286,8 @@ export function findSimilarPlayersCareer(subject, allPlayers, opts = {}) {
     if (useBands && !bands.has(r.band)) continue;
     if (useRegions && !regions.has(r.region)) continue;
     if (useLeagues && !leagues.has(r.norm)) continue;
+    if (!passesFootFilter(r.p, player, footFilter)) continue;
+    if (!passesHeightFilter(r.p, heightMin, heightMax, excludeUnknownHeight)) continue;
     let pd = 0, ad = 0, ok = true;
     for (const x of cols) {
       const v = r.v[x.c];
@@ -324,7 +349,8 @@ export function findSimilarPlayers(subject, allPlayers, opts = {}) {
   const {
     group = rowGroup(player, sd), seasons = null, lsMin = 0, lsMax = 101, bands = null, regions = null,
     leagues = null, ageMin = 0, ageMax = 99, minMinutes = 900, n = 10, onePerPlayer = true, excludeSelf = true,
-    useRoles = true, weightOverrides = null,
+    useRoles = true, weightOverrides = null, footFilter = 'any',
+    heightMin = 0, heightMax = 999, excludeUnknownHeight = false,
   } = opts;
   const G = P.groups[group];
   if (!G) return empty;
@@ -363,6 +389,8 @@ export function findSimilarPlayers(subject, allPlayers, opts = {}) {
     if (useBands && !bands.has(r.band)) continue;
     if (useRegions && !regions.has(r.region)) continue;
     if (useLeagues && !leagues.has(r.norm)) continue;
+    if (!passesFootFilter(r.p, player, footFilter)) continue;
+    if (!passesHeightFilter(r.p, heightMin, heightMax, excludeUnknownHeight)) continue;
     const cs = G.stats.get(r.season);
     let pd = 0, ad = 0, ok = true;
     for (const x of cols) {

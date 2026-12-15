@@ -16,6 +16,15 @@ import { preloadImages } from './TeamReport';
 
 const GROUP_LABEL = { GK: 'Goalkeepers', CB: 'Centre-backs', FB: 'Full-backs', CM: 'Midfielders', ATT: 'Attackers / wingers', CF: 'Strikers' };
 const rowKeyOf = (p, sd) => seasonRowKey(p, sd);
+const FOOT_FILTER_OPTS = [['any', 'Any'], ['same', 'Same as player'], ['left', 'Left'], ['right', 'Right'], ['both', 'Both']];
+// Height filter: data is stored in cm, options shown in feet'inches (same convention
+// and cm rounding as the player card / App.js bulk-search height filter).
+const HEIGHT_OPTIONS = Array.from({ length: 83 - 58 + 1 }, (_, i) => {
+  const totalInches = 58 + i;
+  const feet = Math.floor(totalInches / 12), inches = totalInches % 12;
+  return { cm: Math.round(totalInches * 2.54), label: `${feet}'${inches}"` };
+});
+const HEIGHT_MIN_DEFAULT = HEIGHT_OPTIONS[0].cm, HEIGHT_MAX_DEFAULT = HEIGHT_OPTIONS[HEIGHT_OPTIONS.length - 1].cm;
 
 export default function PlayerSimilarCalc({ player, players = [], onOpenPlayer }) {
   const isMobile = useIsMobile();
@@ -45,6 +54,10 @@ export default function PlayerSimilarCalc({ player, players = [], onOpenPlayer }
   const [ageMin, setAgeMin] = useState(15);
   const [ageMax, setAgeMax] = useState(45);
   const [minMinutes, setMinMinutes] = useState(900);
+  const [footFilter, setFootFilter] = useState('any');
+  const [heightMin, setHeightMin] = useState(HEIGHT_MIN_DEFAULT);
+  const [heightMax, setHeightMax] = useState(HEIGHT_MAX_DEFAULT);
+  const [excludeUnknownHeight, setExcludeUnknownHeight] = useState(false);
   const [n, setN] = useState(10);
   const [onePerPlayer, setOnePerPlayer] = useState(true);
   const [excludeSelf, setExcludeSelf] = useState(true);
@@ -89,7 +102,8 @@ export default function PlayerSimilarCalc({ player, players = [], onOpenPlayer }
     sdKey: sd ? rowKeyOf(player, sd) : '', group: activeGroup, seasons, lsMin, lsMax, bands, regions, leagues,
     ageMin: Number(ageMin) || 0, ageMax: ageMax === '' ? 99 : Number(ageMax),
     minMinutes: Number(minMinutes) || 0, n, onePerPlayer, excludeSelf, useRoles, weightOverrides: groupWeights,
-  }), [player, sd, activeGroup, seasons, lsMin, lsMax, bands, regions, leagues, ageMin, ageMax, minMinutes, n, onePerPlayer, excludeSelf, useRoles, groupWeights]);
+    footFilter, heightMin, heightMax, excludeUnknownHeight,
+  }), [player, sd, activeGroup, seasons, lsMin, lsMax, bands, regions, leagues, ageMin, ageMax, minMinutes, n, onePerPlayer, excludeSelf, useRoles, groupWeights, footFilter, heightMin, heightMax, excludeUnknownHeight]);
   const q = useDeferredValue(query); // typing in a box doesn't wait on a 50k-row scan
   const out = useMemo(() => {
     if (!P || !sd) return null;
@@ -128,6 +142,11 @@ export default function PlayerSimilarCalc({ player, players = [], onOpenPlayer }
     if (leagues.size) parts.push(`${leagues.size} league${leagues.size > 1 ? 's' : ''}`);
     parts.push(`Age ${query.ageMin}–${query.ageMax}`);
     parts.push(`Min ${query.minMinutes}' ${compareBasis === 'career' ? 'career' : ''}`.trim());
+    if (footFilter !== 'any') parts.push(`Foot: ${FOOT_FILTER_OPTS.find(([v]) => v === footFilter)?.[1] || footFilter}`);
+    if (heightMin > HEIGHT_MIN_DEFAULT || heightMax < HEIGHT_MAX_DEFAULT) {
+      const lbl = cm => HEIGHT_OPTIONS.find(o => o.cm === cm)?.label || `${cm}cm`;
+      parts.push(`Height ${lbl(heightMin)}–${lbl(heightMax)}`);
+    }
     if (useRoles) parts.push('+ style roles');
     if (customWeights) parts.push('custom weights');
     return parts.join(' · ');
@@ -273,6 +292,27 @@ export default function PlayerSimilarCalc({ player, players = [], onOpenPlayer }
             <div style={lbl}>Min minutes</div>
             <input aria-label="Min minutes" type="number" min={0} step={100} value={minMinutes} onChange={e => setMinMinutes(e.target.value)} style={{ ...inp, width: 60 }} />
           </div>
+          <div>
+            <div style={lbl}>Foot</div>
+            <select aria-label="Foot filter" value={footFilter} onChange={e => setFootFilter(e.target.value)} style={{ ...inp, width: 'auto' }}>
+              {FOOT_FILTER_OPTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </div>
+          <div>
+            <div style={lbl}>Height</div>
+            <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+              <select aria-label="Height min" value={heightMin} onChange={e => setHeightMin(Number(e.target.value))} style={{ ...inp, width: 'auto' }}>
+                {HEIGHT_OPTIONS.map(o => <option key={o.cm} value={o.cm}>{o.label}</option>)}
+              </select>
+              <span style={{ color: '#475569', fontSize: 11 }}>–</span>
+              <select aria-label="Height max" value={heightMax} onChange={e => setHeightMax(Number(e.target.value))} style={{ ...inp, width: 'auto' }}>
+                {HEIGHT_OPTIONS.map(o => <option key={o.cm} value={o.cm}>{o.label}</option>)}
+              </select>
+            </div>
+          </div>
+          <label style={{ display: 'inline-flex', gap: 5, alignItems: 'center', fontSize: 10.5, color: excludeUnknownHeight ? '#cbd5e1' : '#64748b', cursor: 'pointer', paddingBottom: 3 }}>
+            <input type="checkbox" checked={excludeUnknownHeight} onChange={() => setExcludeUnknownHeight(v => !v)} style={{ margin: 0, accentColor: '#3b7de8' }} />Exclude unknown height
+          </label>
           <div>
             <div style={lbl}>Position group</div>
             <select aria-label="Position group" value={activeGroup} onChange={e => setGroup(e.target.value === ownGroup ? null : e.target.value)} style={{ ...inp, width: 'auto' }}>
