@@ -306,7 +306,7 @@ function metaLineHtml(th, p, team, role) {
   if (role) parts.push(`<span>${esc(role)}</span>`);
   return parts.join(` <span style="color:${th.textFaint};">·</span> `);
 }
-function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, noteMaxH, noteFsz, colourByTier) {
+function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, noteMaxH, noteFsz, colourByTier, noteOneLine) {
   const { barW, barGap, photoD, photoGap, nameW, minutesW, rankW, statusW, topBandH } = dims;
   const { minutesX, rankX, statusX } = colOffsets(dims);
   const noteW = statusX + statusW - (barW + barGap + photoD + photoGap); // full row width, under the name to the row's right edge
@@ -321,7 +321,7 @@ function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels
   const starHtml = (override && override.star) ? ` <span style="color:#fbbf24;font-size:28px;vertical-align:1px;">★</span>` : '';
   const noteHtml = (note && noteMaxH > 0)
     ? `<div style="position:absolute;left:${barW + barGap + photoD + photoGap}px;top:${topBandH + 10}px;width:${noteW}px;max-height:${noteMaxH}px;
-          font-size:${noteFsz}px;font-style:italic;color:${th.textFaint};line-height:1.3;overflow:hidden;">${esc(note)}</div>` : '';
+          font-size:${noteFsz}px;font-style:italic;color:${th.textFaint};line-height:1.3;overflow:hidden;${noteOneLine ? 'white-space:nowrap;text-overflow:ellipsis;' : ''}">${esc(note)}</div>` : '';
   return `<div style="position:relative;height:${rowH}px;">
       <div style="position:absolute;left:0;top:0;width:${barW}px;height:100%;background:${statusColor(statusKey)};border-radius:3px;"></div>
       <div style="position:absolute;left:${barW + barGap}px;top:${topBandH / 2}px;transform:translateY(-50%);width:${photoD}px;height:${photoD}px;border-radius:50%;
@@ -350,44 +350,76 @@ function colOffsets(dims) {
 function nameWFor(w, dims) {
   return w - dims.barW - dims.barGap - dims.photoD - dims.photoGap - dims.minutesW - dims.rankW - dims.statusW - 3 * dims.colGap - dims.rankGap;
 }
-const NOTE_FONT_MAX = 19, NOTE_FONT_MIN = 17, NOTE_LINE_H = 1.3, NOTE_MAX_LINES = 3, NOTE_GAP = 10;
+const NOTE_FONT_MAX = 19, NOTE_FONT_MIN = 17, NOTE_FONT_FLOOR = 13, NOTE_LINE_H = 1.3, NOTE_MAX_LINES = 3, NOTE_GAP = 10;
 const ROW_GAP_MIN = 16, ROW_GAP_MAX = 44;
 // Row rhythm: every row on the page gets the SAME height (topBandH plus
 // however tall the tallest note among the shown rows needs — never one row
-// stretching taller than its neighbours), and the note font is one shared
-// size for the whole list (19, or 17 if that's what it takes for the
-// tallest note to fit at all). What actually changes with player count is
-// only the GAP between rows: whatever's left in availH once every row's
-// fixed height is accounted for, split evenly (capped at ROW_GAP_MAX so 4
-// players don't get an absurd gap) — 6+ players naturally fall back to the
-// gap floor instead. `fits` is false only once even the floor note font
-// still overflows availH at the gap floor, the signal the editor uses for
-// its "notes won't all fit" warning.
+// stretching taller than its neighbours). What changes with player count is
+// first the GAP between rows (whatever's left in availH once every row's
+// fixed height is accounted for, split evenly, capped at ROW_GAP_MAX), and
+// only once that's exhausted, the notes: up to 3 lines at 19px, then 17px,
+// then capped to a single line, then shrunk further down to a 13px floor —
+// never dropping a player to make room. `fits` only tracks the one thing
+// that's actually a hard floor: topBandH (fixed, it's the photo) times every
+// shown row plus the minimum gaps — if even THAT doesn't fit, nothing further
+// can be shrunk, so a note (never a row) may end up invisible, and that's
+// the one case the editor's "won't all fit" warning is for.
 function computeRowRhythm(shown, groupState, noteW, availH) {
   const { topBandH } = ROW_DIMS;
   const n = Math.max(shown.length, 1);
   const notes = shown.map(p => ((groupState.playerOverrides[playerKey(p)] || {}).note || '').trim());
   const hasNotes = notes.some(Boolean);
-  const noteHAt = (fsz) => hasNotes ? Math.max(0, ...notes.map(note => {
+  const baseMin = topBandH * shown.length + ROW_GAP_MIN * (n - 1);
+  const fits = baseMin <= availH;
+
+  if (!hasNotes) {
+    const rowH = topBandH;
+    let gap = ROW_GAP_MIN;
+    if (fits && n > 1) {
+      const extra = availH - rowH * shown.length - ROW_GAP_MIN * (n - 1);
+      gap = Math.min(ROW_GAP_MAX, ROW_GAP_MIN + Math.max(0, extra) / (n - 1));
+    }
+    return { fsz: NOTE_FONT_MAX, noteH: 0, oneLine: false, rowH, gap, fits };
+  }
+
+  const noteHAt = (fsz, maxLines) => Math.max(0, ...notes.map(note => {
     if (!note) return 0;
-    const lines = Math.min(NOTE_MAX_LINES, Math.max(1, estimateLines(note, fsz, noteW)));
+    const lines = Math.min(maxLines, Math.max(1, estimateLines(note, fsz, noteW)));
     return Math.ceil(lines * fsz * NOTE_LINE_H);
-  })) : 0;
-  let fsz = NOTE_FONT_MAX, noteH = noteHAt(fsz);
-  let rowH = topBandH + (noteH > 0 ? NOTE_GAP + noteH : 0);
-  let fits = rowH * shown.length + ROW_GAP_MIN * (n - 1) <= availH;
-  if (!fits && hasNotes) {
-    fsz = NOTE_FONT_MIN;
-    noteH = noteHAt(fsz);
+  }));
+  const totalAt = (rowH) => rowH * shown.length + ROW_GAP_MIN * (n - 1);
+
+  let fsz = NOTE_FONT_MAX, maxLines = NOTE_MAX_LINES, noteH = noteHAt(fsz, maxLines);
+  let rowH = topBandH + NOTE_GAP + noteH;
+  if (totalAt(rowH) > availH) {
+    fsz = NOTE_FONT_MIN; noteH = noteHAt(fsz, maxLines); rowH = topBandH + NOTE_GAP + noteH;
+  }
+  if (totalAt(rowH) > availH) {
+    maxLines = 1;
+    noteH = noteHAt(fsz, maxLines); rowH = topBandH + NOTE_GAP + noteH;
+  }
+  if (totalAt(rowH) > availH) {
+    for (fsz = NOTE_FONT_MIN - 1; fsz >= NOTE_FONT_FLOOR; fsz--) {
+      noteH = noteHAt(fsz, 1);
+      rowH = topBandH + NOTE_GAP + noteH;
+      if (totalAt(rowH) <= availH) break;
+    }
+  }
+  if (totalAt(rowH) > availH) {
+    // Even a single line at the smallest font doesn't fit every row — give
+    // notes only whatever's actually left over once the (fixed) photo rows
+    // and minimum gaps are accounted for, down to nothing, rather than ever
+    // clipping a row off the bottom.
+    const perRowBudget = Math.max(0, (availH - baseMin) / n - NOTE_GAP);
+    noteH = Math.min(noteH, perRowBudget);
     rowH = topBandH + (noteH > 0 ? NOTE_GAP + noteH : 0);
-    fits = rowH * shown.length + ROW_GAP_MIN * (n - 1) <= availH;
   }
   let gap = ROW_GAP_MIN;
-  if (fits && n > 1) {
+  if (totalAt(rowH) <= availH && n > 1) {
     const extra = availH - rowH * shown.length - ROW_GAP_MIN * (n - 1);
     gap = Math.min(ROW_GAP_MAX, ROW_GAP_MIN + Math.max(0, extra) / (n - 1));
   }
-  return { fsz, noteH, rowH, gap, fits };
+  return { fsz, noteH, oneLine: maxLines === 1, rowH, gap, fits };
 }
 function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, statusLabels, players, seasonRanks, group, colourByTier) {
   const shown = list.slice(0, DISPLAY_CAP);
@@ -412,7 +444,7 @@ function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, st
   const rowsHtml = shown.map((p, i) => {
     const override = groupState.playerOverrides[playerKey(p)] || {};
     const rankInfo = seasonRanks ? seasonRankLookup(seasonRanks, p, team.season, null) : null;
-    const rowHtml = optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rhythm.rowH, rhythm.noteH, rhythm.fsz, colourByTier);
+    const rowHtml = optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rhythm.rowH, rhythm.noteH, rhythm.fsz, colourByTier, rhythm.oneLine);
     const html = `<div style="position:absolute;left:0;top:${y}px;width:${w}px;">${rowHtml}</div>`;
     y += rhythm.rowH + rhythm.gap;
     return html;
@@ -1128,7 +1160,7 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
               <label style={UI.label}>Current options — {GROUP_LABELS[activeGroup]} (auto-filled, editable; shown capped at {DISPLAY_CAP} on the export)</label>
-              {!rowFit && <div style={{ ...UI.note, color: '#f87171' }}>Some notes won't fully fit even at the smallest export font — trim them.</div>}
+              {!rowFit && <div style={{ ...UI.note, color: '#f87171' }}>Too many players for the space — notes will be hidden to keep every row visible. Remove a player or two if that's not acceptable.</div>}
               {effectiveOrder.map((key, i) => {
                 const p = players.find(x => playerKey(x) === key);
                 if (!p) return null;
