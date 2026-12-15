@@ -1398,7 +1398,7 @@ const RADAR_METRICS = [
 
 // Raw value for a metric — metricGroups rows are [name, pct, raw]; the last two
 // metrics are plain fields on the team row.
-function rawMetric(t, group, name) {
+export function rawMetric(t, group, name) {
   if (!group) { const v = Number(t[name]); return isNaN(v) ? null : v; }
   const rows = t.metricGroups && t.metricGroups[group];
   if (!Array.isArray(rows)) return null;

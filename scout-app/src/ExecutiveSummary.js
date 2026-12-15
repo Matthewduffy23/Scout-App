@@ -35,7 +35,7 @@ import { photoUrl } from './photoName';
 import { useIsMobile, deliverPng, extractClubColors } from './utils';
 import {
   preloadImages, setSharedImageMap, UI, esc, gradeColor, formatMoney, foldIncludes,
-  seasonEndYear,
+  seasonEndYear, rawMetric,
 } from './TeamReport';
 import { CANVA_W, CANVA_H, HEADER_COLOR_PRESETS, FORMATIONS } from './Pitch';
 import { THEMES, ClubPickerInput } from './NextMoveSheet';
@@ -63,24 +63,61 @@ const KPI_CATALOG = [
 ];
 const DEFAULT_KPI_KEYS = ['squadQualityRank', 'avgAge', 'contractsExpiring'];
 
-// ─── Team performance tile catalog — all 5 shown by default, each removable.
+// ─── Team performance tile catalog — 5 fixed slots, each independently
+// pickable from this 11-item list (not a toggle-list of which show).
 const PERF_TILES = [
   { key: 'attack', label: 'Attack' },
   { key: 'defence', label: 'Defence' },
   { key: 'position', label: 'Position' },
   { key: 'xposition', label: 'xPosition' },
   { key: 'conceded', label: 'Goals Conceded' },
+  { key: 'scored', label: 'Goals Scored' },
+  { key: 'xg', label: 'xG' },
+  { key: 'xga', label: 'xGA' },
+  { key: 'possession', label: 'Possession' },
+  { key: 'pressing', label: 'Pressing' },
+  { key: 'points', label: 'Points' },
 ];
-const DEFAULT_PERF_KEYS = PERF_TILES.map(t => t.key);
+const DEFAULT_PERF_KEYS = ['attack', 'defence', 'position', 'xposition', 'conceded'];
+// Position/xPosition are handled separately (precomputed pointsRank/
+// xPointsRank on the team row); everything else ranks via teamStatRank —
+// either a plain field already on the team row, or (xG/xGA) a value only
+// reachable through the radar's own metricGroups lookup (rawMetric).
+const PERF_SOURCES = {
+  attack: { field: 'attack', dir: 'desc' },
+  defence: { field: 'defence', dir: 'desc' },
+  conceded: { field: 'goalsAgainst', dir: 'asc' },
+  scored: { field: 'goalsFor', dir: 'desc' },
+  possession: { field: 'possession', dir: 'desc' },
+  pressing: { field: 'pressing', dir: 'desc' },
+  points: { field: 'points', dir: 'desc' },
+  xg: { group: 'Attack', name: 'xG', dir: 'desc' },
+  xga: { group: 'Defence', name: 'xG Against', dir: 'asc' },
+};
+function metricRank(team, allTeams, source) {
+  if (source.field) return teamStatRank(team, allTeams, source.field, source.dir);
+  const key = `__${source.group}_${source.name}`.replace(/\s+/g, '_');
+  const mapped = (allTeams || []).map(t => ({ ...t, [key]: rawMetric(t, source.group, source.name) }));
+  const teamMapped = { ...team, [key]: rawMetric(team, source.group, source.name) };
+  return teamStatRank(teamMapped, mapped, key, source.dir);
+}
+// Always exactly 5 slots — pads/truncates whatever was saved (or the
+// catalog default) so a slot picker always has something to show.
+function normalizePerfKeys(arr) {
+  const src = (Array.isArray(arr) && arr.length) ? arr : DEFAULT_PERF_KEYS;
+  return Array.from({ length: 5 }, (_, i) => src[i] || null);
+}
 
 function emptyOverlay() {
   return {
     theme: 'dark', headerColor: null, formation: '4-2-3-1',
     escUsed: '', escAvailable: '',
     kpiKeys: DEFAULT_KPI_KEYS.slice(),
-    perfKeys: DEFAULT_PERF_KEYS.slice(),
+    perfKeys: normalizePerfKeys(DEFAULT_PERF_KEYS),
     xPositionText: '',
     headline: '',
+    perspective: 'they', // 'we' | 'they' — drives the first two column headings
+    targetsHeading: '', // editable third-column heading, default "Key Targets"
     needsPriority: {}, needsTitle: {}, needsText: {},
     targets: null, // null = not yet touched -> auto-seed from a Key Targets board
     budgetText: '', windowText: '', escSlotsText: '', outgoingText: '',
@@ -99,7 +136,7 @@ function boardForClub(team) {
 // targets, attaches the slot's position label (not stored on the raw target
 // itself — Key Targets only attaches it at render time), ranks by the
 // newer `status` vocab where set and falls back to the older `level` (A/B/C)
-// a board may still carry, then keeps the best 3 — "max 3 rows" per spec.
+// a board may still carry, then keeps the best 6 — "up to 6 targets" per spec.
 const STATUS_RANK = Object.fromEntries(TARGET_STATUS_CHIPS.map((s, i) => [s.key, i]));
 const LEVEL_RANK = { A: 0, B: 1, C: 2 };
 function autoTargetsFromBoard(board) {
@@ -116,7 +153,7 @@ function autoTargetsFromBoard(board) {
     const rb = b.status != null ? (STATUS_RANK[b.status] ?? 5) : (LEVEL_RANK[b.level] ?? 5);
     return ra - rb;
   });
-  return all.slice(0, 3);
+  return all.slice(0, 6);
 }
 
 function avgOf(nums) {
@@ -193,7 +230,7 @@ function statRowHtml(th, label, value, sub) {
       <div style="margin-top:8px;font-size:20px;font-weight:600;color:${th.textDim};">${esc(label)}${sub ? ` ${esc(sub)}` : ''}</div>
     </div>`;
 }
-function statsListHtml(w, th, kpis) {
+function statsListHtml(w, th, kpis, perspective) {
   const rows = kpis.filter(k => k.value !== '—');
   const gap = 46;
   const headH = 36 + 16;
@@ -201,8 +238,9 @@ function statsListHtml(w, th, kpis) {
   const empty = !rows.length ? `<div style="color:${th.textFaint};font-size:20px;">No stats available.</div>` : '';
   const estRowH = 100;
   const contentH = headH + (rows.length ? rows.length * estRowH + (rows.length - 1) * gap : 24);
+  const heading = perspective === 'we' ? 'Where We Are' : 'Where They Are';
   const html = `<div style="width:${w}px;">
-      <div style="font-size:34px;font-weight:800;text-transform:uppercase;letter-spacing:.02em;color:${th.accent};margin-bottom:20px;">Where We Are</div>
+      <div style="font-size:34px;font-weight:800;text-transform:uppercase;letter-spacing:.02em;color:${th.accent};margin-bottom:20px;">${heading}</div>
       ${stacked}${empty}
     </div>`;
   return { html, contentH };
@@ -222,7 +260,7 @@ function needRowHtml(th, n, title, priority, description) {
       ${description ? `<div style="margin-top:5px;font-size:20px;color:${th.textDim};line-height:1.3;">${esc(description)}</div>` : ''}
     </div>`;
 }
-function whatWeNeedHtml(w, th, slots, needsPriority, needsTitle, needsText, board) {
+function whatWeNeedHtml(w, th, slots, needsPriority, needsTitle, needsText, board, perspective) {
   const order = { crucial: 0, important: 1, depth: 2 };
   const rows = slots
     .map(slot => {
@@ -240,22 +278,24 @@ function whatWeNeedHtml(w, th, slots, needsPriority, needsTitle, needsText, boar
   const empty = !rows.length ? `<div style="color:${th.textFaint};font-size:20px;">No priorities flagged.</div>` : '';
   const estRowH = 64;
   const contentH = headH + (rows.length ? rows.reduce((s, r) => s + (r.description ? estRowH : 36), 0) + (rows.length - 1) * gap : 24);
+  const heading = perspective === 'we' ? 'What We Need' : 'What They Need';
   const html = `<div style="width:${w}px;">
-      <div style="font-size:34px;font-weight:800;text-transform:uppercase;letter-spacing:.02em;color:${th.accent};margin-bottom:20px;">What We Need</div>
+      <div style="font-size:34px;font-weight:800;text-transform:uppercase;letter-spacing:.02em;color:${th.accent};margin-bottom:20px;">${heading}</div>
       ${stacked}${empty}
     </div>`;
   return { html, contentH };
 }
 
-// ─── WHO WE WANT — max 3 target rows, plain row (no border box) ────────────
-function whoWeWantHtml(w, th, targets) {
-  const shown = (targets || []).slice(0, 3);
-  const gap = 18, headH = 34 + 20;
-  const stacked = shown.map(t => targetProfileRowHtml(th, t)).join(`<div style="height:${gap}px;"></div>`);
+// ─── KEY TARGETS (was "Who We Want") — editable heading, up to 6 target
+// rows, each POSITION badge + photo, name, club · age · fee, status ────────
+function keyTargetsHtml(w, th, targets, heading) {
+  const shown = (targets || []).slice(0, 6);
+  const gap = 16, headH = 34 + 20;
+  const stacked = shown.map(t => targetProfileRowHtml(th, t, { showPosition: true })).join(`<div style="height:${gap}px;"></div>`);
   const empty = !shown.length ? `<div style="color:${th.textFaint};font-size:20px;">No targets added yet.</div>` : '';
   const contentH = headH + (shown.length ? shown.length * 58 + (shown.length - 1) * gap : 24);
   const html = `<div style="width:${w}px;">
-      <div style="font-size:34px;font-weight:800;text-transform:uppercase;letter-spacing:.02em;color:${th.accent};margin-bottom:20px;">Who We Want</div>
+      <div style="font-size:34px;font-weight:800;text-transform:uppercase;letter-spacing:.02em;color:${th.accent};margin-bottom:20px;">${esc((heading || '').trim() || 'Key Targets')}</div>
       ${stacked}${empty}
     </div>`;
   return { html, contentH };
@@ -325,9 +365,9 @@ export function buildExecutiveSummaryElement(data, opts = {}) {
   const innerW = W - 2 * PAGE_MARGIN_X, colGap = 40;
   const colW = Math.floor((innerW - 2 * colGap) / 3);
 
-  const stats = statsListHtml(colW, th, kpis);
-  const need = whatWeNeedHtml(colW, th, slots, overlay.needsPriority, overlay.needsTitle, overlay.needsText, board);
-  const want = whoWeWantHtml(colW, th, targets);
+  const stats = statsListHtml(colW, th, kpis, overlay.perspective);
+  const need = whatWeNeedHtml(colW, th, slots, overlay.needsPriority, overlay.needsTitle, overlay.needsText, board, overlay.perspective);
+  const want = keyTargetsHtml(colW, th, targets, overlay.targetsHeading);
 
   const colsHtml = `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${colTop}px;width:${innerW}px;height:${colH}px;overflow:hidden;">
       <div style="position:absolute;left:0;top:0;width:${colW}px;">${stats.html}</div>
@@ -339,7 +379,7 @@ export function buildExecutiveSummaryElement(data, opts = {}) {
     { label: 'Budget', value: overlay.budgetText },
     { label: 'Window', value: overlay.windowText },
     { label: 'ESC slots', value: overlay.escSlotsText },
-    { label: 'Outgoing', value: overlay.outgoingText },
+    { label: 'Potential outgoings', value: overlay.outgoingText },
   ]);
   const bottomBlockHtml = bottomHtml ? `<div style="position:absolute;left:${PAGE_MARGIN_X}px;right:${PAGE_MARGIN_X}px;bottom:0;
       padding-top:18px;border-top:1px solid ${th.panelBorder};font-size:22px;">${bottomHtml}</div>` : '';
@@ -427,7 +467,8 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
       setOverlay({
         ...emptyOverlay(), ...saved,
         kpiKeys: (saved.kpiKeys && saved.kpiKeys.length) ? saved.kpiKeys : DEFAULT_KPI_KEYS.slice(),
-        perfKeys: (saved.perfKeys && saved.perfKeys.length) ? saved.perfKeys : DEFAULT_PERF_KEYS.slice(),
+        perfKeys: normalizePerfKeys(saved.perfKeys),
+        perspective: saved.perspective === 'we' ? 'we' : 'they',
         targets: Array.isArray(saved.targets) ? saved.targets.map(t => ({ ...t, status: migrateTargetStatus(t.status) })) : saved.targets,
       });
       return;
@@ -484,17 +525,17 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
 
   const perfTiles = useMemo(() => {
     if (!team) return [];
-    const info = {
-      attack: teamStatRank(team, allTeams, 'attack', 'desc'),
-      defence: teamStatRank(team, allTeams, 'defence', 'desc'),
-      position: (team.pointsRank != null && team.leagueSize != null) ? { rank: team.pointsRank, size: team.leagueSize } : null,
-      xposition: (team.xPointsRank != null && team.leagueSize != null) ? { rank: team.xPointsRank, size: team.leagueSize } : null,
-      conceded: teamStatRank(team, allTeams, 'goalsAgainst', 'asc'),
-    };
-    return overlay.perfKeys.map(key => ({
-      key, label: (PERF_TILES.find(t => t.key === key) || {}).label || key,
-      rankInfo: info[key], typedFallback: key === 'xposition' ? overlay.xPositionText : null,
-    }));
+    return overlay.perfKeys.map(key => {
+      if (!key) return null;
+      let rankInfo;
+      if (key === 'position') rankInfo = (team.pointsRank != null && team.leagueSize != null) ? { rank: team.pointsRank, size: team.leagueSize } : null;
+      else if (key === 'xposition') rankInfo = (team.xPointsRank != null && team.leagueSize != null) ? { rank: team.xPointsRank, size: team.leagueSize } : null;
+      else rankInfo = PERF_SOURCES[key] ? metricRank(team, allTeams, PERF_SOURCES[key]) : null;
+      return {
+        key, label: (PERF_TILES.find(t => t.key === key) || {}).label || key,
+        rankInfo, typedFallback: key === 'xposition' ? overlay.xPositionText : null,
+      };
+    }).filter(Boolean);
   }, [team, allTeams, overlay.perfKeys, overlay.xPositionText]);
 
   const targets = overlay.targets || [];
@@ -512,9 +553,10 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
       patch({ kpiKeys: [...overlay.kpiKeys, key] });
     }
   };
-  const togglePerf = (key) => {
-    const has = overlay.perfKeys.includes(key);
-    patch({ perfKeys: has ? overlay.perfKeys.filter(k => k !== key) : [...overlay.perfKeys, key] });
+  const setPerfSlot = (i, key) => {
+    const next = overlay.perfKeys.slice();
+    next[i] = key || null;
+    patch({ perfKeys: next });
   };
 
   const patchTarget = (id, p) => patch({ targets: targets.map(t => t.id === id ? { ...t, ...p } : t) });
@@ -621,6 +663,19 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
               </div>
             </div>
 
+            <div style={UI.block}>
+              <label style={UI.label}>Perspective (drives the first two column headings)</label>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {[['we', 'We'], ['they', 'They']].map(([v, label]) => (
+                  <button key={v} onClick={() => patch({ perspective: v })}
+                    style={{ flex: 1, padding: '6px 0', borderRadius: 5, cursor: 'pointer', fontSize: 11, fontWeight: 700,
+                             border: `1px solid ${overlay.perspective === v ? '#3b7de8' : '#1e2d45'}`,
+                             background: overlay.perspective === v ? '#0e2040' : 'transparent',
+                             color: overlay.perspective === v ? '#93c5fd' : '#8b98ad' }}>{label}</button>
+                ))}
+              </div>
+            </div>
+
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
               <label style={UI.label}>Headline (**bold** = pink highlight)</label>
               <textarea style={{ ...UI.input, minHeight: 72, resize: 'vertical', fontFamily: 'inherit' }}
@@ -629,17 +684,14 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Team performance tiles (removable — league rank, never a raw score)</label>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 6 }}>
-                {PERF_TILES.map(t => {
-                  const on = overlay.perfKeys.includes(t.key);
-                  return (
-                    <button key={t.key} onClick={() => togglePerf(t.key)}
-                      style={{ padding: '5px 9px', borderRadius: 6, fontSize: 10.5, fontWeight: 700, cursor: 'pointer',
-                               border: `1px solid ${on ? '#3b7de8' : '#1e2d45'}`, background: on ? '#0e2040' : 'transparent',
-                               color: on ? '#93c5fd' : '#8b98ad' }}>{t.label}</button>
-                  );
-                })}
+              <label style={UI.label}>Team performance tiles — 5 slots, each pick from the list (league rank, never a raw score)</label>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 6 }}>
+                {overlay.perfKeys.map((key, i) => (
+                  <select key={i} style={UI.select} value={key || ''} onChange={e => setPerfSlot(i, e.target.value)}>
+                    <option value="">— none —</option>
+                    {PERF_TILES.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}
+                  </select>
+                ))}
               </div>
               {overlay.perfKeys.includes('xposition') && (
                 <input style={UI.input} value={overlay.xPositionText} onChange={e => patch({ xPositionText: e.target.value })}
@@ -710,13 +762,21 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Who We Want (max 3 — auto-seeded from a saved Key Targets board)</label>
+              <label style={UI.label}>Third column heading</label>
+              <input style={UI.input} value={overlay.targetsHeading} onChange={e => patch({ targetsHeading: e.target.value })} placeholder="Key Targets" />
+            </div>
+
+            <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+              <label style={UI.label}>Key Targets (up to 6 — auto-seeded from a saved Key Targets board)</label>
               {targets.map((t, i) => (
                 <div key={t.id || i} style={{ padding: '6px 0', borderBottom: i < targets.length - 1 ? '1px solid #101a2c' : 'none' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                     <span style={{ flex: 1, minWidth: 0, fontSize: 11, color: '#c8d2e0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.name}</span>
                     <button onClick={() => patch({ targets: targets.filter((_, j) => j !== i) })} style={{ background: 'transparent', border: 'none', color: '#64748b', fontSize: 13, cursor: 'pointer' }}>×</button>
                   </div>
+                  <input style={{ ...UI.input, padding: '3px 6px', fontSize: 10.5, marginTop: 4 }}
+                    value={t.position || ''} placeholder="Position, e.g. RCB"
+                    onChange={e => patchTarget(t.id, { position: e.target.value })} />
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
                     {TARGET_STATUS_CHIPS.map(s => (
                       <button key={s.key} onClick={() => patchTarget(t.id, { status: t.status === s.key ? null : s.key })}
@@ -726,7 +786,7 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
                   </div>
                 </div>
               ))}
-              {targets.length < 3 && (
+              {targets.length < 6 && (
                 <TargetAdder players={players} onAdd={(t) => patch({ targets: [...targets, t] })} />
               )}
             </div>
@@ -737,7 +797,7 @@ export default function ExecutiveSummary({ players, allTeams: allTeamsProp, init
                 <input style={UI.input} value={overlay.budgetText} onChange={e => patch({ budgetText: e.target.value })} placeholder="Budget, e.g. £3m" />
                 <input style={UI.input} value={overlay.windowText} onChange={e => patch({ windowText: e.target.value })} placeholder="Window, e.g. January 2027" />
                 <input style={UI.input} value={overlay.escSlotsText} onChange={e => patch({ escSlotsText: e.target.value })} placeholder="ESC slots, e.g. 2 available" />
-                <input style={UI.input} value={overlay.outgoingText} onChange={e => patch({ outgoingText: e.target.value })} placeholder="Outgoing, e.g. Cabango (sell)" />
+                <input style={UI.input} value={overlay.outgoingText} onChange={e => patch({ outgoingText: e.target.value })} placeholder="Potential outgoings, e.g. Cabango (sell)" />
               </div>
             </div>
 

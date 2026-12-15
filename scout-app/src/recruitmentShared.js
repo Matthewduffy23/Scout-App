@@ -270,14 +270,20 @@ export function migrateTargetStatus(status) {
 // caller wraps it in its own card when the mockup wants one (Needs/Pitch
 // both box each player row; Executive Summary's Who We Want does not).
 export function targetProfileRowHtml(th, t, opts = {}) {
-  const { photoSize = 50, nameFsz = 24, metaFsz = 19, statusFsz = 18, boxed = false } = opts;
+  const { photoSize = 50, nameFsz = 24, metaFsz = 19, statusFsz = 18, boxed = false, showPosition = false } = opts;
   const img = t.kind === 'player' ? photoUrl(t.name, t.team) : null;
   const feeOrX = (t.fee && String(t.fee).trim()) || (t.xValue != null ? formatMoney(t.xValue) : null);
   const metaBits = [t.kind === 'player' ? t.team : null, t.age != null ? `${t.age}y` : null, feeOrX].filter(Boolean);
   const statusHtml = t.status ? `<span style="flex-shrink:0;font-size:${statusFsz}px;font-weight:800;text-transform:uppercase;
       color:${targetStatusColor(t.status)};white-space:nowrap;">${esc(resolveTargetStatusLabel(t.status))}</span>` : '';
+  // Executive Summary's Key Targets column flattens targets from every
+  // position, so unlike the per-slot-grouped Needs/Pitch layouts (where the
+  // slot heading already says the position) it needs its own badge.
+  const positionHtml = (showPosition && t.position) ? `<span style="flex-shrink:0;padding:3px 9px;border-radius:6px;background:${th.panelBorder};
+      color:${th.textDim};font-size:${Math.round(statusFsz * 0.78)}px;font-weight:800;text-transform:uppercase;letter-spacing:.03em;white-space:nowrap;">${esc(t.position)}</span>` : '';
   return `<div style="display:flex;align-items:center;gap:14px;box-sizing:border-box;
               ${boxed ? `border:1px solid ${th.panelBorder};border-radius:9px;padding:9px 14px;background:${th.panelBg};` : ''}">
+      ${positionHtml}
       <div style="width:${photoSize}px;height:${photoSize}px;border-radius:50%;flex-shrink:0;background-color:#1a2233;
                   background-image:url('${img || ''}');background-size:cover;background-position:center top;"></div>
       <div style="min-width:0;flex:1;">
