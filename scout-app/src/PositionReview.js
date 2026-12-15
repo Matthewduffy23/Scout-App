@@ -227,6 +227,14 @@ function buildSeasonRanks(players, season) {
   const minMins = (lg) => (YOUTH_LEAGUES.has(lg) ? 100 : 500);
   return buildLeagueRanks(players, season, { rowScore: (p, h) => h.sc, careerScore: () => null, minMins });
 }
+// Career-rank pool — buildLeagueRanks' own "all seasons" mode (keyed by
+// current league + position group + latest-season bucket), scored by
+// careerScore rather than a single season row — the same engine the app's
+// own League rank filter uses for "All seasons (career avg)".
+function buildCareerRanks(players) {
+  const minMins = (lg) => (YOUTH_LEAGUES.has(lg) ? 100 : 500);
+  return buildLeagueRanks(players, 'all', { rowScore: () => null, careerScore: (p) => p.careerScore, minMins });
+}
 
 // ─── Current Options rows (left column) ────────────────────────────────────
 // Largest font size (down to minFsz) that keeps `text` on one line within
@@ -330,7 +338,7 @@ function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels
         <div style="margin-top:3px;font-size:21px;color:${th.textDim};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${metaLineHtml(th, p, team, role)}</div>
       </div>
       <div style="position:absolute;left:${minutesX}px;top:${topBandH / 2}px;transform:translateY(-50%);">${minutesBlockHtml(minsInfo, minutesW, th)}</div>
-      <div style="position:absolute;left:${rankX}px;top:${topBandH / 2}px;transform:translateY(-50%);">${rankBlockHtml(th, rankInfo, rankW, group, colourByTier)}</div>
+      ${rankX != null ? `<div style="position:absolute;left:${rankX}px;top:${topBandH / 2}px;transform:translateY(-50%);">${rankBlockHtml(th, rankInfo, rankW, group, colourByTier)}</div>` : ''}
       <div style="position:absolute;left:${statusX}px;top:${topBandH / 2}px;transform:translateY(-50%);">${statusTextHtml(th, statusKey, statusLabels, statusW)}</div>
       ${noteHtml}
     </div>`;
@@ -342,12 +350,22 @@ const ROW_DIMS = { barW: 6, barGap: 22, photoD: 70, photoGap: 22, colGap: 26, ra
 // "will the notes fit" estimate, which needs the same nameW math.
 function colOffsets(dims) {
   const minutesX = dims.barW + dims.barGap + dims.photoD + dims.photoGap + dims.nameW + dims.colGap;
+  if (!dims.rankW) return { minutesX, rankX: null, statusX: minutesX + dims.minutesW + dims.colGap };
   const rankX = minutesX + dims.minutesW + dims.colGap + dims.rankGap;
   const statusX = rankX + dims.rankW + dims.colGap;
   return { minutesX, rankX, statusX };
 }
 function nameWFor(w, dims) {
+  if (!dims.rankW) return w - dims.barW - dims.barGap - dims.photoD - dims.photoGap - dims.minutesW - dims.statusW - 2 * dims.colGap;
   return w - dims.barW - dims.barGap - dims.photoD - dims.photoGap - dims.minutesW - dims.rankW - dims.statusW - 3 * dims.colGap - dims.rankGap;
+}
+// Rank column widths/gaps collapse to 0 in "Off" mode, and nameW/noteW widen
+// to absorb the freed space — the one place both currentOptionsHtml and
+// computeSWPlacement build the row's column dims, so they can never disagree
+// about how wide the name/note column is for a given rank mode.
+function rowDimsFor(w, rankMode) {
+  const base = rankMode === 'off' ? { ...ROW_DIMS, rankW: 0, rankGap: 0 } : ROW_DIMS;
+  return { ...base, nameW: nameWFor(w, base) };
 }
 const NOTE_FONT_MAX = 19, NOTE_FONT_MIN = 17, NOTE_LINE_H = 1.3, NOTE_MAX_LINES = 3, NOTE_GAP = 10;
 const ROW_GAP_MIN = 16, ROW_GAP_MAX = 44;
@@ -488,29 +506,31 @@ function computeRowRhythm(shown, groupState, noteW, availH) {
 
   return { fsz, rowHeights, noteLines, gap, fits: fits && fitsNotes };
 }
-function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, statusLabels, players, seasonRanks, group, colourByTier) {
+function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, statusLabels, players, ranks, rankMode, group, colourByTier) {
   const shown = list.slice(0, DISPLAY_CAP);
   const extra = list.length - shown.length;
-  const dims = { ...ROW_DIMS, nameW: nameWFor(w, ROW_DIMS) };
+  const dims = rowDimsFor(w, rankMode);
   const { minutesX, rankX, statusX } = colOffsets(dims);
   const noteW = statusX + dims.statusW - (dims.barW + dims.barGap + dims.photoD + dims.photoGap);
   const headingH = 54, headerRowH = 36;
   const availH = Math.max(0, h - headingH - headerRowH);
   const rhythm = computeRowRhythm(shown, groupState, noteW, availH);
+  const rankSeasonArg = rankMode === 'career' ? 'all' : team.season;
 
   // Three small captions, each sitting directly above its own column — not
   // one clustered "MINUTES · LEAGUE RANK · STATUS" string — aligned the same
   // way as that column's own content (minutes left, rank centred, view right).
+  // Rank's own caption (and the whole column) is skipped entirely in "Off" mode.
   const headerLabelStyle = `position:absolute;top:${headingH + 4}px;font-size:16px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:${th.textFaint};white-space:nowrap;overflow:hidden;`;
   const headerRowHtml = `
       <div style="${headerLabelStyle}left:${minutesX}px;width:${dims.minutesW}px;text-align:left;">${esc(`MINUTES ${shortSeason(team.season)}`)}</div>
-      <div style="${headerLabelStyle}left:${rankX}px;width:${dims.rankW}px;text-align:center;">LEAGUE RANK</div>
+      ${rankX != null ? `<div style="${headerLabelStyle}left:${rankX}px;width:${dims.rankW}px;text-align:center;">${rankMode === 'career' ? 'CAREER RANK' : 'SEASON RANK'}</div>` : ''}
       <div style="${headerLabelStyle}left:${statusX}px;width:${dims.statusW}px;text-align:right;">VIEW</div>`;
 
   let y = headingH + headerRowH;
   const rowsHtml = shown.map((p, i) => {
     const override = groupState.playerOverrides[playerKey(p)] || {};
-    const rankInfo = seasonRanks ? seasonRankLookup(seasonRanks, p, team.season, null) : null;
+    const rankInfo = ranks ? seasonRankLookup(ranks, p, rankSeasonArg, null) : null;
     const rowH = rhythm.rowHeights[i];
     const rowHtml = optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, rhythm.noteLines[i], rhythm.fsz, colourByTier);
     const html = `<div style="position:absolute;left:0;top:${y}px;width:${w}px;">${rowHtml}</div>`;
@@ -1000,12 +1020,12 @@ export function computeLayout(headerColor) {
 // Pure numbers only (no HTML/theme/images needed) — shared by the export
 // and the sidebar's own paragraph-fit budget, which must agree on this
 // before either can say how much room the right panel's paragraph has.
-function computeSWPlacement(L, groupState, list, players) {
+function computeSWPlacement(L, groupState, list, players, rankMode) {
   const alsoCoverEntries = groupState.alsoCover || [];
   const alsoCoverH = alsoCoverEntries.length ? alsoCoverHeight(alsoCoverEntries, players, L.leftW) + 20 : 0;
   const optsH = (L.bodyH - PANEL_PAD_Y) - alsoCoverH;
   const shown = list.slice(0, DISPLAY_CAP);
-  const dims = { ...ROW_DIMS, nameW: nameWFor(L.leftW, ROW_DIMS) };
+  const dims = rowDimsFor(L.leftW, rankMode);
   const { statusX } = colOffsets(dims);
   const noteW = statusX + dims.statusW - (dims.barW + dims.barGap + dims.photoD + dims.photoGap);
   const headingH = 54, headerRowH = 36;
@@ -1028,16 +1048,17 @@ export function buildPositionReviewElement(data, opts = {}) {
   const group = overlay.activeGroup;
   const groupState = overlay.groups[group];
   const colourByTier = !!overlay.colourRanksByTier;
+  const rankMode = overlay.rankMode || 'season';
   const headerHtml = overlay.headerColor === 'none' ? '' : pageHeaderHtml(team, th, overlay.headerColor, GROUP_TITLES[group]);
   const L = computeLayout(overlay.headerColor);
 
-  const seasonRanks = buildSeasonRanks(players, team.season);
-  const sw = computeSWPlacement(L, groupState, list, players);
+  const ranks = rankMode === 'off' ? null : rankMode === 'career' ? buildCareerRanks(players) : buildSeasonRanks(players, team.season);
+  const sw = computeSWPlacement(L, groupState, list, players, rankMode);
   // Shifted down by PANEL_PAD_Y so "Current options" sits on the exact same
   // top line as the right panel's own heading (which starts PANEL_PAD_Y
   // below the panel's border, its own CSS padding-top).
   const optsTop = L.bodyTop + PANEL_PAD_Y;
-  const opts1 = currentOptionsHtml(L.leftW, sw.optsH, th, team, list, groupState, photoOverrides, overlay.statusLabels, players, seasonRanks, group, colourByTier);
+  const opts1 = currentOptionsHtml(L.leftW, sw.optsH, th, team, list, groupState, photoOverrides, overlay.statusLabels, players, ranks, rankMode, group, colourByTier);
   const swLeftHtml = sw.useLeftColumn ? strengthsWeaknessesBlockHtml(th, sw.swText, L.leftW) : '';
   const alsoCoverEntries = groupState.alsoCover || [];
   const alsoCoverHtml = alsoCoverBlockHtml(th, alsoCoverEntries, players);
@@ -1130,8 +1151,8 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
   // with what will actually render.
   const swPlacement = useMemo(() => {
     const L = computeLayout(overlay.headerColor);
-    return computeSWPlacement(L, groupState, list, players);
-  }, [overlay.headerColor, groupState, list, players]);
+    return computeSWPlacement(L, groupState, list, players, overlay.rankMode || 'season');
+  }, [overlay.headerColor, groupState, list, players, overlay.rankMode]);
   const paragraphFit = useMemo(() => {
     const L = computeLayout(overlay.headerColor);
     const swChipsText = swPlacement.useLeftColumn ? '' : swPlacement.swText;
@@ -1305,6 +1326,16 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
               <input style={{ ...UI.input, marginBottom: 6 }} value={groupState.eyebrow || ''}
                 onChange={e => patchGroup(activeGroup, { eyebrow: e.target.value })}
                 placeholder="Eyebrow above the title, e.g. RECRUITMENT PLAN · JANUARY 2027" />
+              <label style={{ ...UI.label, marginTop: 6 }}>Rank column</label>
+              <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+                {[['season', 'Season rank'], ['career', 'Career rank'], ['off', 'Off']].map(([v, label]) => (
+                  <button key={v} onClick={() => setOverlay(o => ({ ...o, rankMode: v }))}
+                    style={{ flex: 1, padding: '6px 0', borderRadius: 5, cursor: 'pointer', fontSize: 11, fontWeight: 700,
+                             border: `1px solid ${(overlay.rankMode || 'season') === v ? '#3b7de8' : '#1e2d45'}`,
+                             background: (overlay.rankMode || 'season') === v ? '#0e2040' : 'transparent',
+                             color: (overlay.rankMode || 'season') === v ? '#93c5fd' : '#8b98ad' }}>{label}</button>
+                ))}
+              </div>
               <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#8b98ad', cursor: 'pointer' }}>
                 <input type="checkbox" checked={!!overlay.colourRanksByTier}
                   onChange={e => setOverlay(o => ({ ...o, colourRanksByTier: e.target.checked }))} />
