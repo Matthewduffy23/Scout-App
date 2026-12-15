@@ -203,17 +203,25 @@ export const statusLabel = (key) => (STATUS_CHIPS.find(s => s.key === key) || {}
 export const resolveStatusLabel = (key, labels) => (labels && labels[key]) || statusLabel(key);
 
 // 2026-12-11 rebuild (review.png): per-group shapes for the "<next season>
-// DEPTH" mini-pitch slice — up to 3 slots across, matching Matty's spec per
+// DEPTH" mini-pitch slice — up to 4 slots across, matching Matty's spec per
 // position group exactly. First entry in each array is the default shape.
+// The two whole-back-line shapes (back4wide/wb3) mix in positions outside
+// the group's own roster (e.g. LB/RB on the CB page) — pick them via "…or
+// type any name" on those slots since the starter dropdown only lists this
+// group's own players.
 export const DEPTH_SHAPES = {
   GK: [{ key: 'gk', label: 'GK', slots: ['GK'] }],
   CB: [
     { key: 'back4', label: 'Back 4', slots: ['LCB', 'RCB'] },
     { key: 'back3', label: 'Back 3', slots: ['LCB', 'CB', 'RCB'] },
+    { key: 'back4wide', label: 'LB/LCB/RCB/RB', slots: ['LB', 'LCB', 'RCB', 'RB'] },
+    { key: 'wb3', label: 'LWB/CB/CB/RWB', slots: ['LWB', 'CB', 'CB', 'RWB'] },
   ],
   FB: [
     { key: 'fb', label: 'FB', slots: ['LB', 'RB'] },
     { key: 'wb', label: 'WB', slots: ['LWB', 'RWB'] },
+    { key: 'back4wide', label: 'LB/LCB/RCB/RB', slots: ['LB', 'LCB', 'RCB', 'RB'] },
+    { key: 'wb3', label: 'LWB/CB/CB/RWB', slots: ['LWB', 'CB', 'CB', 'RWB'] },
   ],
   CM: [
     { key: 'cmdmam', label: 'CM/DM/AM', slots: ['CM', 'DM', 'AM'] },

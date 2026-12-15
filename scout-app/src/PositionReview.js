@@ -258,13 +258,14 @@ function minutesBlockHtml(info, w, th) {
       ${info.note ? `<div style="margin-top:4px;font-size:15px;font-style:italic;color:${th.textFaint};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(info.note)}</div>` : ''}
     </div>`;
 }
-// Rank coloured by tier (quartileColor's own top-quarter-green/bottom-red
-// scale, {rank,size} shape — adapted here from {rank,n}) plus a small "of N
-// CBs" sub-label so a bare number always reads against its pool.
+// Rank, white by default — "Colour ranks by tier" switches it to
+// quartileColor's own top-quarter-green/bottom-red scale ({rank,size} shape,
+// adapted here from {rank,n}) — plus a small "of N CBs" sub-label so a bare
+// number always reads against its pool.
 const RANK_GROUP_PLURAL = { GK: 'GKs', CB: 'CBs', FB: 'FBs', CM: 'CMs', 'AM/W': 'AM/Ws', ST: 'STs' };
-function rankBlockHtml(th, rankInfo, w, group) {
+function rankBlockHtml(th, rankInfo, w, group, colourByTier) {
   if (!rankInfo) return `<div style="width:${w}px;text-align:center;font-size:30px;font-weight:800;color:${th.textFaint};">—</div>`;
-  const color = quartileColor({ rank: rankInfo.rank, size: rankInfo.n });
+  const color = colourByTier ? quartileColor({ rank: rankInfo.rank, size: rankInfo.n }) : '#fff';
   const plural = RANK_GROUP_PLURAL[group] || `${group}s`;
   const subLabel = `of ${rankInfo.n} ${plural}`;
   const subFsz = fitLineFontSize(subLabel, w - 4, 15, 10, 0.58);
@@ -305,7 +306,7 @@ function metaLineHtml(th, p, team, role) {
   if (role) parts.push(`<span>${esc(role)}</span>`);
   return parts.join(` <span style="color:${th.textFaint};">·</span> `);
 }
-function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, noteMaxH, noteFsz) {
+function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, noteMaxH, noteFsz, colourByTier) {
   const { barW, barGap, photoD, photoGap, nameW, minutesW, rankW, statusW, topBandH } = dims;
   const { minutesX, rankX, statusX } = colOffsets(dims);
   const noteW = statusX + statusW - (barW + barGap + photoD + photoGap); // full row width, under the name to the row's right edge
@@ -330,7 +331,7 @@ function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels
         <div style="margin-top:3px;font-size:21px;color:${th.textDim};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${metaLineHtml(th, p, team, role)}</div>
       </div>
       <div style="position:absolute;left:${minutesX}px;top:${topBandH / 2}px;transform:translateY(-50%);">${minutesBlockHtml(minsInfo, minutesW, th)}</div>
-      <div style="position:absolute;left:${rankX}px;top:${topBandH / 2}px;transform:translateY(-50%);">${rankBlockHtml(th, rankInfo, rankW, group)}</div>
+      <div style="position:absolute;left:${rankX}px;top:${topBandH / 2}px;transform:translateY(-50%);">${rankBlockHtml(th, rankInfo, rankW, group, colourByTier)}</div>
       <div style="position:absolute;left:${statusX}px;top:${topBandH / 2}px;transform:translateY(-50%);">${statusTextHtml(th, statusKey, statusLabels, statusW)}</div>
       ${noteHtml}
     </div>`;
@@ -350,64 +351,45 @@ function nameWFor(w, dims) {
   return w - dims.barW - dims.barGap - dims.photoD - dims.photoGap - dims.minutesW - dims.rankW - dims.statusW - 3 * dims.colGap - dims.rankGap;
 }
 const NOTE_FONT_MAX = 19, NOTE_FONT_MIN = 17, NOTE_LINE_H = 1.3, NOTE_MAX_LINES = 3, NOTE_GAP = 10;
-// Per-row plan: the note font size (19 down to a floor of 17) and each
-// row's own note "budget" height, computed so the WHOLE list — fixed-height
-// top bands plus however tall each note wants to be — always fits availH.
-// Natural note height wins whenever it fits; only once even the 17px floor
-// doesn't, every note's budget is scaled down proportionally (never any one
-// row stretching past its fair share) and `fits` goes false, the signal the
-// editor uses for its "notes won't all fit" warning.
-function computeRowPlan(shown, groupState, noteW, availH) {
+const ROW_GAP_MIN = 16, ROW_GAP_MAX = 44;
+// Row rhythm: every row on the page gets the SAME height (topBandH plus
+// however tall the tallest note among the shown rows needs — never one row
+// stretching taller than its neighbours), and the note font is one shared
+// size for the whole list (19, or 17 if that's what it takes for the
+// tallest note to fit at all). What actually changes with player count is
+// only the GAP between rows: whatever's left in availH once every row's
+// fixed height is accounted for, split evenly (capped at ROW_GAP_MAX so 4
+// players don't get an absurd gap) — 6+ players naturally fall back to the
+// gap floor instead. `fits` is false only once even the floor note font
+// still overflows availH at the gap floor, the signal the editor uses for
+// its "notes won't all fit" warning.
+function computeRowRhythm(shown, groupState, noteW, availH) {
   const { topBandH } = ROW_DIMS;
-  const gap = 16;
   const n = Math.max(shown.length, 1);
   const notes = shown.map(p => ((groupState.playerOverrides[playerKey(p)] || {}).note || '').trim());
-  const natural = (fsz) => notes.map(note => {
+  const hasNotes = notes.some(Boolean);
+  const noteHAt = (fsz) => hasNotes ? Math.max(0, ...notes.map(note => {
     if (!note) return 0;
     const lines = Math.min(NOTE_MAX_LINES, Math.max(1, estimateLines(note, fsz, noteW)));
     return Math.ceil(lines * fsz * NOTE_LINE_H);
-  });
-  let fsz = NOTE_FONT_MAX, noteHeights = natural(fsz);
-  const totalFor = (heights) => topBandH * shown.length + gap * (n - 1)
-    + heights.reduce((a, h) => a + (h > 0 ? NOTE_GAP + h : 0), 0);
-  if (totalFor(noteHeights) > availH) { fsz = NOTE_FONT_MIN; noteHeights = natural(fsz); }
-  let fits = totalFor(noteHeights) <= availH;
-  if (!fits) {
-    const fixedH = topBandH * shown.length + gap * (n - 1) + noteHeights.reduce((a, h) => a + (h > 0 ? NOTE_GAP : 0), 0);
-    const noteBudget = Math.max(0, availH - fixedH);
-    // Snap every allocation to a whole number of lines at the floor font, so
-    // a clip (unavoidable once even 17px doesn't fit) always lands on a
-    // clean line break rather than slicing through mid-line. A plain
-    // proportional split can round every row down to zero at once when the
-    // budget is this tight (one line each costing more than its fair
-    // share) — instead guarantee one line to as many rows as the budget
-    // actually covers (in list order) before anything grows past that, so
-    // an overloaded page degrades to "some rows keep a one-line note" never
-    // "every note vanishes" while the ones that still fit stay readable.
-    const lineH = NOTE_FONT_MIN * NOTE_LINE_H;
-    const noteRows = noteHeights.map((h, i) => (h > 0 ? i : -1)).filter(i => i >= 0);
-    const guaranteed = noteRows.length * lineH;
-    const newHeights = noteHeights.map(() => 0);
-    if (guaranteed <= noteBudget) {
-      const leftover = noteBudget - guaranteed;
-      const extraWeights = noteRows.map(i => Math.max(0, noteHeights[i] - lineH));
-      const sumExtra = extraWeights.reduce((a, b) => a + b, 0);
-      noteRows.forEach((i, k) => {
-        const extra = sumExtra > 0 ? leftover * (extraWeights[k] / sumExtra) : 0;
-        newHeights[i] = Math.floor((lineH + extra) / lineH) * lineH;
-      });
-    } else {
-      let remaining = noteBudget;
-      for (const i of noteRows) {
-        if (remaining >= lineH) { newHeights[i] = lineH; remaining -= lineH; }
-      }
-    }
-    noteHeights = newHeights;
+  })) : 0;
+  let fsz = NOTE_FONT_MAX, noteH = noteHAt(fsz);
+  let rowH = topBandH + (noteH > 0 ? NOTE_GAP + noteH : 0);
+  let fits = rowH * shown.length + ROW_GAP_MIN * (n - 1) <= availH;
+  if (!fits && hasNotes) {
+    fsz = NOTE_FONT_MIN;
+    noteH = noteHAt(fsz);
+    rowH = topBandH + (noteH > 0 ? NOTE_GAP + noteH : 0);
+    fits = rowH * shown.length + ROW_GAP_MIN * (n - 1) <= availH;
   }
-  const rowHeights = noteHeights.map(h => topBandH + (h > 0 ? NOTE_GAP + h : 0));
-  return { fsz, noteHeights, rowHeights, fits, gap };
+  let gap = ROW_GAP_MIN;
+  if (fits && n > 1) {
+    const extra = availH - rowH * shown.length - ROW_GAP_MIN * (n - 1);
+    gap = Math.min(ROW_GAP_MAX, ROW_GAP_MIN + Math.max(0, extra) / (n - 1));
+  }
+  return { fsz, noteH, rowH, gap, fits };
 }
-function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, statusLabels, players, seasonRanks, group) {
+function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, statusLabels, players, seasonRanks, group, colourByTier) {
   const shown = list.slice(0, DISPLAY_CAP);
   const extra = list.length - shown.length;
   const dims = { ...ROW_DIMS, nameW: nameWFor(w, ROW_DIMS) };
@@ -415,7 +397,7 @@ function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, st
   const noteW = statusX + dims.statusW - (dims.barW + dims.barGap + dims.photoD + dims.photoGap);
   const headingH = 54, headerRowH = 36;
   const availH = Math.max(0, h - headingH - headerRowH);
-  const plan = computeRowPlan(shown, groupState, noteW, availH);
+  const rhythm = computeRowRhythm(shown, groupState, noteW, availH);
 
   // Three small captions, each sitting directly above its own column — not
   // one clustered "MINUTES · LEAGUE RANK · STATUS" string — aligned the same
@@ -430,10 +412,9 @@ function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, st
   const rowsHtml = shown.map((p, i) => {
     const override = groupState.playerOverrides[playerKey(p)] || {};
     const rankInfo = seasonRanks ? seasonRankLookup(seasonRanks, p, team.season, null) : null;
-    const rowH = plan.rowHeights[i];
-    const rowHtml = optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, plan.noteHeights[i], plan.fsz);
+    const rowHtml = optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rhythm.rowH, rhythm.noteH, rhythm.fsz, colourByTier);
     const html = `<div style="position:absolute;left:0;top:${y}px;width:${w}px;">${rowHtml}</div>`;
-    y += rowH + plan.gap;
+    y += rhythm.rowH + rhythm.gap;
     return html;
   }).join('');
   const extraHtml = extra > 0 ? `<div style="position:absolute;left:4px;top:${y}px;font-size:21px;font-weight:700;color:${th.textFaint};">+${extra} others in the squad</div>` : '';
@@ -442,29 +423,52 @@ function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, st
       <div style="font-size:38px;font-weight:800;letter-spacing:.02em;text-transform:uppercase;color:${th.accent};">Current options</div>
       ${headerRowHtml}${rowsHtml}${empty}${extraHtml}
     </div>`;
-  return { html, bottomY: shown.length ? y - plan.gap : headingH + headerRowH, notesFit: plan.fits };
+  return { html, bottomY: shown.length ? y - rhythm.gap : headingH + headerRowH, notesFit: rhythm.fits };
 }
 
-// "Can also cover" — a compact subtle line under the list, any player from
-// any position (not the Covers-tag-on-a-full-row mechanic this replaces).
-function alsoCoverLineHtml(th, keys, players) {
-  const names = (keys || []).map(key => {
+// "Can also cover" — any player from any position, each with its own
+// editable note (e.g. "J. Felix (RWB): can play RCB in a back 3"), stacked
+// as a small labeled block under the list (and, if it fits, under the
+// Strengths/Weaknesses block too). `entries` is {key, note}[]; a bare string
+// is also accepted (pre-note saved data) and treated as note: ''.
+function alsoCoverBlockHtml(th, entries, players) {
+  const rows = (entries || []).map(entry => {
+    const key = typeof entry === 'string' ? entry : entry.key;
+    const note = typeof entry === 'string' ? '' : (entry.note || '').trim();
     const p = players.find(x => playerKey(x) === key);
     if (!p) return null;
     const abbr = canon(posTok(p));
-    return `<b style="color:${th.text};font-weight:700;">${esc(p.name)}</b> <span style="color:${th.textFaint};">(${esc(abbr)})</span>`;
+    const noteHtml = note ? `: <span style="color:${th.textDim};">${esc(note)}</span>` : '';
+    return `<div style="margin-top:7px;font-size:20px;color:${th.textDim};line-height:1.3;">
+        <b style="color:${th.text};font-weight:700;">${esc(p.name)}</b> <span style="color:${th.textFaint};">(${esc(abbr)})</span>${noteHtml}
+      </div>`;
   }).filter(Boolean);
-  if (!names.length) return '';
-  return `<div style="font-size:22px;color:${th.textDim};">Can also cover: ${names.join(` <span style="color:${th.textFaint};">·</span> `)}</div>`;
+  if (!rows.length) return '';
+  return `<div>${fieldLabelHtml(th, 'Can also cover')}${rows.join('')}</div>`;
+}
+// Height estimate for alsoCoverBlockHtml, same character-count convention as
+// the rest of this page's layout budgets.
+function alsoCoverHeight(entries, players, w) {
+  const valid = (entries || []).map(entry => {
+    const key = typeof entry === 'string' ? entry : entry.key;
+    return players.find(x => playerKey(x) === key) ? entry : null;
+  }).filter(Boolean);
+  if (!valid.length) return 0;
+  let h = 26; // field label
+  valid.forEach(entry => {
+    const note = typeof entry === 'string' ? '' : (entry.note || '').trim();
+    h += note ? 7 + estimateWrapHeight(note, 20, w - 140, 1.3) : 31;
+  });
+  return h;
 }
 
 // ─── Right panel ────────────────────────────────────────────────────────────
 function fieldLabelHtml(th, label) {
   return `<div style="font-size:20px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:${th.textFaint};">${esc(label)}</div>`;
 }
-function targetBulletHtml(th, b, idx) {
+function targetBulletHtml(th, b, idx, hideTags) {
   if (!b || !(b.name || '').trim()) return '';
-  const pr = PRIORITY.find(x => x.key === b.importance);
+  const pr = hideTags ? null : PRIORITY.find(x => x.key === b.importance);
   const chip = pr ? `<span style="margin-left:10px;padding:3px 12px;border-radius:7px;background:${pr.color};
       color:#1f2937;font-size:19px;font-weight:800;text-transform:uppercase;letter-spacing:.03em;white-space:nowrap;">${esc(pr.label)}</span>` : '';
   const details = [b.ageRange, b.budget].filter(Boolean).join(' · ');
@@ -477,43 +481,86 @@ function targetBulletHtml(th, b, idx) {
       ${details ? `<div style="margin-top:3px;font-size:21px;color:${th.textFaint};">${esc(details)}</div>` : ''}
     </div>`;
 }
-function targetProfileHtml(th, bullets) {
-  const rows = (bullets || []).map((b, i) => targetBulletHtml(th, b, i)).filter(Boolean).join('');
+function targetProfileHtml(th, bullets, hideTags) {
+  const rows = (bullets || []).map((b, i) => targetBulletHtml(th, b, i, hideTags)).filter(Boolean).join('');
   return `<div>${fieldLabelHtml(th, 'Target profiles')}${rows || `<div style="font-size:22px;color:${th.textFaint};margin-top:10px;">None added.</div>`}</div>`;
 }
 
-// Optional "STRENGTHS / NEEDS" block — manual bullets, one per line, each
-// typed with a leading "+" (kept, green) or "-"/"−" (needs, red) sign that's
-// stripped from the displayed text and used only to pick the bullet's
-// colour. Sits between the paragraph and Target profiles; hidden entirely
-// when there's nothing typed, same "hide if empty" convention as every other
-// optional field on this page.
+// Optional "STRENGTHS / WEAKNESSES" block — manual bullets, one per line,
+// each typed with a leading "+" (strength, green) or "-"/"−" (weakness, red)
+// sign that's stripped from the displayed text and used to both pick the
+// bullet's colour and sort it into its own list. Lines with no sign are
+// dropped (the editor's own placeholder always shows signed examples).
+// Normally sits at the bottom of the LEFT column, under the player list and
+// above "Can also cover", as two side-by-side mini lists — see
+// computeSWPlacement for the "does it actually fit there" decision. When it
+// doesn't (a packed page, e.g. 6+ players), buildPositionReviewElement falls
+// back to strengthsWeaknessesChipsHtml instead, a compact single row of
+// chips under the right panel's headline. Hidden entirely when there's
+// nothing typed, same "hide if empty" convention as every other optional
+// field on this page.
 function parseStrengthsNeeds(text) {
   return String(text || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
     const sign = l[0] === '+' ? '+' : (l[0] === '-' || l[0] === '−') ? '-' : null;
     const body = sign ? l.slice(1).trim() : l;
     return { sign, body };
-  }).filter(it => it.body);
+  }).filter(it => it.body && it.sign);
 }
-function strengthsNeedsHtml(th, text, w) {
+function swColumnHtml(th, items, label, color, bullet) {
+  if (!items.length) return '';
+  const rows = items.map(it => `<div style="display:flex;gap:9px;margin-top:7px;">
+      <span style="flex-shrink:0;font-weight:900;color:${color};font-size:20px;line-height:1.3;">${bullet}</span>
+      <span style="font-size:19px;color:${th.textDim};line-height:1.3;">${esc(it.body)}</span>
+    </div>`).join('');
+  return `<div>${fieldLabelHtml(th, label)}${rows}</div>`;
+}
+function strengthsWeaknessesBlockHtml(th, text, w) {
+  const items = parseStrengthsNeeds(text);
+  const strengths = items.filter(it => it.sign === '+');
+  const weaknesses = items.filter(it => it.sign === '-');
+  if (!strengths.length && !weaknesses.length) return '';
+  const colGap = 32, colW = Math.floor((w - colGap) / 2);
+  return `<div style="display:flex;gap:${colGap}px;width:${w}px;">
+      <div style="width:${colW}px;">${swColumnHtml(th, strengths, 'Strengths', '#4ade80', '+')}</div>
+      <div style="width:${colW}px;">${swColumnHtml(th, weaknesses, 'Weaknesses', '#f87171', '−')}</div>
+    </div>`;
+}
+function strengthsWeaknessesHeight(w, text) {
+  const items = parseStrengthsNeeds(text);
+  const strengths = items.filter(it => it.sign === '+');
+  const weaknesses = items.filter(it => it.sign === '-');
+  if (!strengths.length && !weaknesses.length) return 0;
+  const colGap = 32, colW = Math.floor((w - colGap) / 2);
+  const colHeight = (arr) => {
+    if (!arr.length) return 0;
+    let h = 26; // field label
+    arr.forEach(it => { h += 7 + estimateWrapHeight(it.body, 19, colW - 29, 1.3); });
+    return h;
+  };
+  return Math.max(colHeight(strengths), colHeight(weaknesses));
+}
+// Compact fallback for a packed page: one row of small +/− chips under the
+// right panel's headline instead of the full two-column left-column block.
+function strengthsWeaknessesChipsHtml(th, text, w) {
   const items = parseStrengthsNeeds(text);
   if (!items.length) return '';
-  const rows = items.map(it => {
-    const color = it.sign === '-' ? '#f87171' : it.sign === '+' ? '#4ade80' : th.textDim;
-    const bullet = it.sign === '-' ? '−' : it.sign === '+' ? '+' : '•';
-    return `<div style="display:flex;gap:9px;margin-top:7px;">
-        <span style="flex-shrink:0;font-weight:900;color:${color};font-size:22px;line-height:1.3;">${bullet}</span>
-        <span style="font-size:21px;color:${th.textDim};line-height:1.3;">${esc(it.body)}</span>
-      </div>`;
+  const chips = items.map(it => {
+    const isNeg = it.sign === '-';
+    const color = isNeg ? '#f87171' : '#4ade80';
+    return `<span style="display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:7px;background:${color}22;margin:0 8px 8px 0;">
+        <span style="font-weight:900;color:${color};font-size:16px;">${isNeg ? '−' : '+'}</span>
+        <span style="font-size:15px;color:${th.textDim};">${esc(it.body)}</span>
+      </span>`;
   }).join('');
-  return `<div style="margin-top:18px;width:${w}px;">${fieldLabelHtml(th, 'Strengths / Needs')}${rows}</div>`;
+  return `<div style="margin-top:16px;width:${w}px;">${chips}</div>`;
 }
-function strengthsNeedsHeight(w, text) {
+// Rough estimate (chips wrap unpredictably character-by-character; assumes
+// ~3 chips per line, generous enough that the budget never under-reserves).
+function strengthsWeaknessesChipsHeight(text) {
   const items = parseStrengthsNeeds(text);
   if (!items.length) return 0;
-  let h = 18 + 26; // margin-top + field label
-  items.forEach(it => { h += 7 + estimateWrapHeight(it.body, 21, w - 31, 1.3); });
-  return h;
+  const rows = Math.ceil(items.length / 3);
+  return 16 + rows * 38;
 }
 
 // "<next season> DEPTH" section label — editable (default auto-computed
@@ -550,58 +597,53 @@ function slotBottomInfo(entry, players) {
   }
   return null;
 }
-const DEPTH_TOP_FONT_MAX = 19, DEPTH_TOP_FONT_MIN = 14, DEPTH_TOP_LINE_H = 1.2;
-const DEPTH_BOTTOM_FONT_MAX = 16, DEPTH_BOTTOM_FONT_MIN = 12, DEPTH_BOTTOM_LINE_H = 1.18;
+const DEPTH_TOP_FONT_MAX = 19, DEPTH_TOP_FONT_MIN = 13, DEPTH_TOP_LINE_H = 1.2;
+const DEPTH_BOTTOM_FONT_MAX = 16, DEPTH_BOTTOM_FONT_MIN = 11, DEPTH_BOTTOM_LINE_H = 1.18;
 const DEPTH_TOP_PAD = 22, DEPTH_BADGE_H = 22, DEPTH_TOP_MARGIN = 12, DEPTH_BOTTOM_MARGIN = 4, DEPTH_BOTTOM_RESERVE = 26, DEPTH_CARD_MIN_H = 150;
-// All top-row names share one font size (the largest that keeps every slot's
-// text to at most 2 lines), and all depth names share one smaller size —
-// never one slot shrinking independently of its neighbours. Also returns the
-// card's own content height so the outline can grow to fit instead of ever
-// clipping or overlapping the decorative penalty-box line at its foot.
-// Per-char width ratios for estimateLines, calibrated heavier than the
+// All top-row names share one font size — the largest that still keeps
+// EVERY slot's text on a single line, shrunk uniformly until the longest one
+// fits, floor 13px — never wrapping and never one slot shrinking
+// independently of its neighbours. Depth names share one size smaller still
+// (also single-line, its own floor). Also returns the card's own content
+// height so the outline can grow to fit instead of ever clipping or
+// overlapping the decorative penalty-box line at its foot.
+// Per-char width ratios for fitLineFontSize, calibrated heavier than the
 // generic 0.56 default — these lines render font-weight 800/600, which
 // measurably runs wider per character than the plain body text 0.56 was
-// calibrated for (see statusTextHtml's own note on bold caps). Using the
-// plain default here under-counted real wrapped lines on long typed names,
-// sizing the card a line short and letting the depth name overlap the
-// decorative box beneath it — erring wide instead means the estimate can
-// only ever ask for MORE room than needed, never less.
+// calibrated for (see statusTextHtml's own note on bold caps). Erring wide
+// means the estimate can only ever ask for a SMALLER font than strictly
+// needed, never let real text overflow past the one-line fit it computed.
 const DEPTH_TOP_CHAR_W = 0.64, DEPTH_BOTTOM_CHAR_W = 0.6;
 function depthLayoutFor(innerW, shape, groupState, players, th) {
   const slots = shape.slots.map((label, i) => groupState.depthSlots[i]);
   const tops = slots.map(entry => slotTopInfo(th, entry, groupState, players));
   const bottoms = slots.map(entry => slotBottomInfo(entry, players));
+  // Largest single shared size that keeps every slot's text on one line —
+  // the font shrinks to whatever the LONGEST text among them needs.
   const fitUniform = (infos, maxFsz, minFsz, charW) => {
-    for (let fsz = maxFsz; fsz >= minFsz; fsz--) {
-      if (infos.every(info => !info || estimateLines(info.text, fsz, innerW, charW) <= 2)) return fsz;
-    }
-    return minFsz;
+    let best = maxFsz;
+    infos.forEach(info => {
+      if (!info) return;
+      best = Math.min(best, fitLineFontSize(info.text, innerW, maxFsz, minFsz, charW));
+    });
+    return best;
   };
   const topFsz = fitUniform(tops, DEPTH_TOP_FONT_MAX, DEPTH_TOP_FONT_MIN, DEPTH_TOP_CHAR_W);
-  const bottomFsz = fitUniform(bottoms, DEPTH_BOTTOM_FONT_MAX, DEPTH_BOTTOM_FONT_MIN, DEPTH_BOTTOM_CHAR_W);
-  // Not capped at 2 — an unusually long typed name that still doesn't fit
-  // two lines even at the floor font grows the card another line rather
-  // than ever being silently clipped.
-  const topLines = Math.max(1, ...tops.map(info => info ? estimateLines(info.text, topFsz, innerW, DEPTH_TOP_CHAR_W) : 1));
-  const bottomLines = Math.max(1, ...bottoms.map(info => info ? estimateLines(info.text, bottomFsz, innerW, DEPTH_BOTTOM_CHAR_W) : 1));
+  const bottomCap = Math.min(DEPTH_BOTTOM_FONT_MAX, topFsz - 1);
+  const bottomFsz = fitUniform(bottoms, bottomCap, DEPTH_BOTTOM_FONT_MIN, DEPTH_BOTTOM_CHAR_W);
   const hasTop = tops.some(Boolean), hasBottom = bottoms.some(Boolean);
-  const topBlockH = hasTop ? DEPTH_TOP_MARGIN + topLines * Math.ceil(topFsz * DEPTH_TOP_LINE_H) : 0;
-  const bottomBlockH = hasBottom ? DEPTH_BOTTOM_MARGIN + bottomLines * Math.ceil(bottomFsz * DEPTH_BOTTOM_LINE_H) : 0;
+  const topBlockH = hasTop ? DEPTH_TOP_MARGIN + Math.ceil(topFsz * DEPTH_TOP_LINE_H) : 0;
+  const bottomBlockH = hasBottom ? DEPTH_BOTTOM_MARGIN + Math.ceil(bottomFsz * DEPTH_BOTTOM_LINE_H) : 0;
   const cardH = Math.max(DEPTH_CARD_MIN_H, DEPTH_TOP_PAD + DEPTH_BADGE_H + topBlockH + bottomBlockH + DEPTH_BOTTOM_RESERVE);
   return { tops, bottoms, topFsz, bottomFsz, cardH };
 }
 // Slot content only — no card border (the mockup's "no boxes around slots"):
 // a small grey position badge, a bold starter name/typed name/target profile
 // line, and a smaller grey depth name underneath — sized uniformly across
-// every slot in the shape (depthLayoutFor), wrapping (normally to 2 lines,
-// more only if an unusually long typed name needs it) rather than ever
-// being cut off.
+// every slot in the shape (depthLayoutFor) and never wrapping (nowrap is a
+// defensive backstop only — depthLayoutFor already guarantees one line fits).
 function depthSlotCardHtml(w, th, slotLabel, top, bottom, topFsz, bottomFsz) {
-  const innerW = Math.max(40, w - 20);
-  // No line-clamp: depthLayoutFor already sized the card to whatever number
-  // of lines this text actually needs, so it wraps in full rather than ever
-  // being visually truncated.
-  const wrapStyle = '';
+  const wrapStyle = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
   const badge = `<span style="display:inline-block;padding:3px 11px;border-radius:6px;background:${th.panelBorder};
       color:${th.textDim};font-size:15px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;">${esc(slotLabel)}</span>`;
   const topHtml = top
@@ -651,7 +693,7 @@ function depthBlockHeightFor(w, shape, groupState, players) {
 // (heading/headline/target profiles) is treated as a fixed, reserved cost,
 // the depth slice itself is a fixed, reserved cost, and the one genuinely
 // variable-length field — the typed paragraph — gets whatever's left, with
-// its own font shrinking (24px down to a floor of 18px) to make that work.
+// its own font shrinking (24px down to a floor of 17px) to make that work.
 // Heights below are estimates (character-count word-wrap, the same approach
 // the rest of this codebase already uses for pagination — e.g.
 // recruitmentShared.js's targetListRowHeight — rather than a live DOM
@@ -660,7 +702,7 @@ function depthBlockHeightFor(w, shape, groupState, players) {
 // shrinking the paragraph sooner, never toward letting it overflow into the
 // depth slice. The paragraph's own container also gets a hard CSS
 // max-height+overflow:hidden as a second, unconditional guarantee.
-const PARA_FONT_MAX = 24, PARA_FONT_MIN = 18;
+const PARA_FONT_MAX = 24, PARA_FONT_MIN = 17;
 function estimateWrapHeight(text, fontSize, widthPx, lineHeight = 1.4) {
   const words = String(text || '').trim().split(/\s+/).filter(Boolean);
   if (!words.length) return 0;
@@ -686,19 +728,21 @@ function targetProfilesHeight(w, bullets) {
   });
   return h;
 }
-// Returns the font size (24..18) the paragraph should render at, how tall
+// Returns the font size (24..17) the paragraph should render at, how tall
 // its reserved box is, and whether it still doesn't fit even at the floor
 // (the signal the editor uses to show its "trim it" warning). `shape`/
 // `players` let the depth slice's own (now dynamic, not fixed-height) size
-// feed into the same budget the paragraph shrinks around.
-function paragraphFitFont(w, availH, groupState, shape, players) {
+// feed into the same budget the paragraph shrinks around. `swChipsText` is
+// non-empty only when computeSWPlacement decided Strengths/Weaknesses
+// doesn't fit the left column this time and must reserve room here instead.
+function paragraphFitFont(w, availH, groupState, shape, players, swChipsText) {
   const headingH = 46;
   const headlineH = (groupState.verdictHeadline || '').trim()
     ? 18 + estimateWrapHeight(groupState.verdictHeadline, 34, w, 1.25) : 0;
+  const chipsH = swChipsText ? strengthsWeaknessesChipsHeight(swChipsText) : 0;
   const tpH = 24 + targetProfilesHeight(w, groupState.targetBullets);
-  const snH = strengthsNeedsHeight(w, groupState.strengthsNeeds);
   const depthH = shape ? depthBlockHeightFor(w, shape, groupState, players || []) : 0;
-  const reserved = headingH + headlineH + tpH + snH + depthH;
+  const reserved = headingH + headlineH + chipsH + tpH + depthH;
   const text = (groupState.paragraph || '').trim();
   const budget = Math.max(0, availH - reserved - (text ? 14 : 0));
   if (!text) return { fontSize: PARA_FONT_MAX, fits: true, budget };
@@ -712,16 +756,16 @@ function paragraphFitFont(w, availH, groupState, shape, players) {
   return { fontSize: PARA_FONT_MIN, fits: false, budget: snap(PARA_FONT_MIN) };
 }
 
-function monthViewHtml(w, availH, th, groupState, team, players, group) {
+function monthViewHtml(w, availH, th, groupState, team, players, group, swChipsText, hidePriorityTags) {
   const heading = groupState.viewHeading || 'Summer View';
   const activeShape = shapeFor(group, groupState.depthShape);
-  const { fontSize: paraFsz, budget: paraBudget } = paragraphFitFont(w, availH, groupState, activeShape, players);
+  const { fontSize: paraFsz, budget: paraBudget } = paragraphFitFont(w, availH, groupState, activeShape, players, swChipsText);
   return `<div style="width:${w}px;box-sizing:border-box;">
       <div style="font-size:38px;font-weight:800;letter-spacing:.02em;text-transform:uppercase;color:${th.accent};">${esc(heading)}</div>
       ${groupState.verdictHeadline ? `<div style="margin-top:18px;font-size:34px;font-weight:800;color:${th.text};line-height:1.25;">${mdBold(groupState.verdictHeadline)}</div>` : ''}
+      ${swChipsText ? strengthsWeaknessesChipsHtml(th, swChipsText, w) : ''}
       ${groupState.paragraph ? `<div style="margin-top:14px;max-height:${paraBudget}px;overflow:hidden;font-size:${paraFsz}px;color:${th.textDim};line-height:1.4;">${mdBold(groupState.paragraph)}</div>` : ''}
-      ${strengthsNeedsHtml(th, groupState.strengthsNeeds, w)}
-      <div style="margin-top:24px;">${targetProfileHtml(th, groupState.targetBullets)}</div>
+      <div style="margin-top:24px;">${targetProfileHtml(th, groupState.targetBullets, hidePriorityTags)}</div>
       ${activeShape ? `<div style="margin-top:26px;">
         ${depthHeaderHtml(th, resolveDepthHeading(groupState, team))}
         <div style="margin-top:14px;">${depthSlotsRowHtml(w, th, activeShape, groupState, players)}</div>
@@ -746,6 +790,31 @@ export function computeLayout(headerColor) {
   };
 }
 
+// Decides whether the Strengths/Weaknesses block fits in the leftover space
+// under the player list (and above "Can also cover") in the left column, or
+// needs to fall back to compact chips under the right panel's headline.
+// Pure numbers only (no HTML/theme/images needed) — shared by the export
+// and the sidebar's own paragraph-fit budget, which must agree on this
+// before either can say how much room the right panel's paragraph has.
+function computeSWPlacement(L, groupState, list, players) {
+  const alsoCoverEntries = groupState.alsoCover || [];
+  const alsoCoverH = alsoCoverEntries.length ? alsoCoverHeight(alsoCoverEntries, players, L.leftW) + 20 : 0;
+  const optsH = (L.bodyH - PANEL_PAD_Y) - alsoCoverH;
+  const shown = list.slice(0, DISPLAY_CAP);
+  const dims = { ...ROW_DIMS, nameW: nameWFor(L.leftW, ROW_DIMS) };
+  const { statusX } = colOffsets(dims);
+  const noteW = statusX + dims.statusW - (dims.barW + dims.barGap + dims.photoD + dims.photoGap);
+  const headingH = 54, headerRowH = 36;
+  const availH = Math.max(0, optsH - headingH - headerRowH);
+  const rhythm = computeRowRhythm(shown, groupState, noteW, availH);
+  const bottomY = headingH + headerRowH + (shown.length ? shown.length * rhythm.rowH + Math.max(0, shown.length - 1) * rhythm.gap : 0);
+  const swText = groupState.strengthsNeeds || '';
+  const swH = strengthsWeaknessesHeight(L.leftW, swText);
+  const leftover = optsH - bottomY;
+  const useLeftColumn = swH > 0 && leftover >= swH + 20;
+  return { optsH, alsoCoverH, bottomY, swH, swText, useLeftColumn, rhythm };
+}
+
 export function buildPositionReviewElement(data, opts = {}) {
   const { images = {} } = opts;
   setSharedImageMap(images);
@@ -753,19 +822,22 @@ export function buildPositionReviewElement(data, opts = {}) {
   const th = THEMES[overlay.theme] || THEMES.dark;
   const group = overlay.activeGroup;
   const groupState = overlay.groups[group];
+  const colourByTier = !!overlay.colourRanksByTier;
   const headerHtml = overlay.headerColor === 'none' ? '' : pageHeaderHtml(team, th, overlay.headerColor, GROUP_TITLES[group]);
   const L = computeLayout(overlay.headerColor);
 
   const seasonRanks = buildSeasonRanks(players, team.season);
-  const alsoCoverKeys = groupState.alsoCover || [];
-  const alsoCoverH = alsoCoverKeys.length ? 44 : 0;
+  const sw = computeSWPlacement(L, groupState, list, players);
   // Shifted down by PANEL_PAD_Y so "Current options" sits on the exact same
   // top line as the right panel's own heading (which starts PANEL_PAD_Y
   // below the panel's border, its own CSS padding-top).
   const optsTop = L.bodyTop + PANEL_PAD_Y;
-  const optsH = (L.bodyH - PANEL_PAD_Y) - alsoCoverH;
-  const opts1 = currentOptionsHtml(L.leftW, optsH, th, team, list, groupState, photoOverrides, overlay.statusLabels, players, seasonRanks, group);
-  const alsoCoverHtml = alsoCoverLineHtml(th, alsoCoverKeys, players);
+  const opts1 = currentOptionsHtml(L.leftW, sw.optsH, th, team, list, groupState, photoOverrides, overlay.statusLabels, players, seasonRanks, group, colourByTier);
+  const swLeftHtml = sw.useLeftColumn ? strengthsWeaknessesBlockHtml(th, sw.swText, L.leftW) : '';
+  const alsoCoverEntries = groupState.alsoCover || [];
+  const alsoCoverHtml = alsoCoverBlockHtml(th, alsoCoverEntries, players);
+  const alsoCoverTop = sw.bottomY + (sw.useLeftColumn ? sw.swH + 20 : 0) + 20;
+  const swChipsText = sw.useLeftColumn ? '' : sw.swText;
 
   // Optional small eyebrow line above the pink page title — only meaningful
   // when there's a title to sit above (a header is actually showing).
@@ -789,13 +861,14 @@ export function buildPositionReviewElement(data, opts = {}) {
       <style>${MONTSERRAT_EMBED_CSS}</style>
       ${headerHtml}
       ${eyebrowHtml}
-      <div style="position:absolute;left:${MARGIN_X}px;top:${optsTop}px;width:${L.leftW}px;height:${optsH}px;">
+      <div style="position:absolute;left:${MARGIN_X}px;top:${optsTop}px;width:${L.leftW}px;height:${sw.optsH}px;">
         ${opts1.html}
-        ${alsoCoverHtml ? `<div style="position:absolute;left:4px;top:${optsH + 10}px;width:${L.leftW}px;">${alsoCoverHtml}</div>` : ''}
+        ${swLeftHtml ? `<div style="position:absolute;left:4px;top:${sw.bottomY + 20}px;width:${L.leftW}px;">${swLeftHtml}</div>` : ''}
+        ${alsoCoverHtml ? `<div style="position:absolute;left:4px;top:${alsoCoverTop}px;width:${L.leftW}px;">${alsoCoverHtml}</div>` : ''}
       </div>
       <div style="position:absolute;left:${MARGIN_X + L.leftW + L.colGap}px;top:${L.bodyTop}px;width:${L.rightW}px;height:${L.bodyH}px;
                   border:1px solid ${th.panelBorder};border-radius:12px;background:${th.panelBg};box-sizing:border-box;padding:${PANEL_PAD_Y}px ${PANEL_PAD_X}px;overflow:hidden;">
-        ${monthViewHtml(L.rightInnerW, L.rightInnerH, th, groupState, team, players, group)}
+        ${monthViewHtml(L.rightInnerW, L.rightInnerH, th, groupState, team, players, group, swChipsText, !!overlay.hidePriorityTags)}
       </div>
       ${footerHtml}
     </div>`;
@@ -848,24 +921,22 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
     [squad, players, team, activeGroup, groupState.order]);
   const activeShape = shapeFor(activeGroup, groupState.depthShape);
   const shapesForGroup = DEPTH_SHAPES[activeGroup] || [];
+  // Same "does Strengths/Weaknesses fit the left column" decision the
+  // export makes (computeSWPlacement), so the paragraph budget below agrees
+  // with what will actually render.
+  const swPlacement = useMemo(() => {
+    const L = computeLayout(overlay.headerColor);
+    return computeSWPlacement(L, groupState, list, players);
+  }, [overlay.headerColor, groupState, list, players]);
   const paragraphFit = useMemo(() => {
     const L = computeLayout(overlay.headerColor);
-    return paragraphFitFont(L.rightInnerW, L.rightInnerH, groupState, activeShape, players);
-  }, [overlay.headerColor, groupState, activeShape, players]);
+    const swChipsText = swPlacement.useLeftColumn ? '' : swPlacement.swText;
+    return paragraphFitFont(L.rightInnerW, L.rightInnerH, groupState, activeShape, players, swChipsText);
+  }, [overlay.headerColor, groupState, activeShape, players, swPlacement]);
   // Same "will it fit" question for the left column's full-row-width notes,
   // mirroring what currentOptionsHtml itself will compute at export time —
   // the editor's warning must never disagree with what actually renders.
-  const rowFit = useMemo(() => {
-    const L = computeLayout(overlay.headerColor);
-    const shown = list.slice(0, DISPLAY_CAP);
-    const alsoCoverH = (groupState.alsoCover || []).length ? 44 : 0;
-    const optsH = (L.bodyH - PANEL_PAD_Y) - alsoCoverH;
-    const dims = { ...ROW_DIMS, nameW: nameWFor(L.leftW, ROW_DIMS) };
-    const { statusX } = colOffsets(dims);
-    const noteW = statusX + dims.statusW - (dims.barW + dims.barGap + dims.photoD + dims.photoGap);
-    const availH = Math.max(0, optsH - 54 - 36);
-    return computeRowPlan(shown, groupState, noteW, availH).fits;
-  }, [overlay.headerColor, list, groupState]);
+  const rowFit = swPlacement.rhythm.fits;
 
   const patchGroup = (g, patch) => setOverlay(o => ({ ...o, groups: { ...o.groups, [g]: { ...o.groups[g], ...patch } } }));
   const setActiveGroup = (g) => setOverlay(o => ({ ...o, activeGroup: g }));
@@ -903,11 +974,20 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
     patchGroup(activeGroup, { depthSlots: slots });
   };
   const addAlsoCover = (p) => {
-    const keys = groupState.alsoCover || [];
-    if (keys.includes(playerKey(p))) return;
-    patchGroup(activeGroup, { alsoCover: [...keys, playerKey(p)] });
+    const entries = groupState.alsoCover || [];
+    const key = playerKey(p);
+    if (entries.some(e => (typeof e === 'string' ? e : e.key) === key)) return;
+    patchGroup(activeGroup, { alsoCover: [...entries, { key, note: '' }] });
   };
-  const removeAlsoCover = (key) => patchGroup(activeGroup, { alsoCover: (groupState.alsoCover || []).filter(k => k !== key) });
+  const removeAlsoCover = (key) => patchGroup(activeGroup, {
+    alsoCover: (groupState.alsoCover || []).filter(e => (typeof e === 'string' ? e : e.key) !== key),
+  });
+  const setAlsoCoverNote = (key, note) => patchGroup(activeGroup, {
+    alsoCover: (groupState.alsoCover || []).map(e => {
+      const k = typeof e === 'string' ? e : e.key;
+      return k === key ? { key: k, note } : (typeof e === 'string' ? { key: e, note: '' } : e);
+    }),
+  });
 
   const handleDownload = async () => {
     if (!team) return;
@@ -916,7 +996,7 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
     try {
       const { toPng } = await import('html-to-image');
       const shown = list.slice(0, DISPLAY_CAP);
-      const alsoCoverPlayers = (groupState.alsoCover || []).map(k => players.find(p => playerKey(p) === k)).filter(Boolean);
+      const alsoCoverPlayers = (groupState.alsoCover || []).map(e => players.find(p => playerKey(p) === (typeof e === 'string' ? e : e.key))).filter(Boolean);
       const depthPlayers = groupState.depthSlots.flatMap(s => [s.starterKey, s.depthKey]).filter(Boolean)
         .map(k => players.find(p => playerKey(p) === k)).filter(Boolean);
       const urls = [teamCrest(team.team), leagueLogo(team.league), leagueFlag(team.league),
@@ -1020,10 +1100,15 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
               <input style={{ ...UI.input, marginBottom: 6 }} value={groupState.eyebrow || ''}
                 onChange={e => patchGroup(activeGroup, { eyebrow: e.target.value })}
                 placeholder="Eyebrow above the title, e.g. RECRUITMENT PLAN · JANUARY 2027" />
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#8b98ad', cursor: 'pointer' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#8b98ad', cursor: 'pointer', marginBottom: 6 }}>
                 <input type="checkbox" checked={overlay.showFooter !== false}
                   onChange={e => setOverlay(o => ({ ...o, showFooter: e.target.checked }))} />
                 Footer: "Data: Wyscout · Scout Index"
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#8b98ad', cursor: 'pointer' }}>
+                <input type="checkbox" checked={!!overlay.colourRanksByTier}
+                  onChange={e => setOverlay(o => ({ ...o, colourRanksByTier: e.target.checked }))} />
+                Colour ranks by tier (default: white)
               </label>
             </div>
 
@@ -1081,20 +1166,27 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Can also cover (any position — shown as a subtle line under the list)</label>
-              {(groupState.alsoCover || []).map(key => {
+              <label style={UI.label}>Can also cover (any position — each gets its own editable note)</label>
+              {(groupState.alsoCover || []).map(entry => {
+                const key = typeof entry === 'string' ? entry : entry.key;
+                const note = typeof entry === 'string' ? '' : (entry.note || '');
                 const p = players.find(x => playerKey(x) === key);
                 if (!p) return null;
                 return (
-                  <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '3px 0' }}>
-                    <span style={{ flex: 1, minWidth: 0, fontSize: 11.5, color: '#c8d2e0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {p.name} <span style={{ color: '#55617a' }}>({canon(posTok(p))})</span>
-                    </span>
-                    <button onClick={() => removeAlsoCover(key)} style={{ background: 'transparent', border: 'none', color: '#f87171', fontSize: 13, cursor: 'pointer' }}>×</button>
+                  <div key={key} style={{ padding: '4px 0', borderBottom: '1px solid #101a2c' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <span style={{ flex: 1, minWidth: 0, fontSize: 11.5, color: '#c8d2e0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {p.name} <span style={{ color: '#55617a' }}>({canon(posTok(p))})</span>
+                      </span>
+                      <button onClick={() => removeAlsoCover(key)} style={{ background: 'transparent', border: 'none', color: '#f87171', fontSize: 13, cursor: 'pointer' }}>×</button>
+                    </div>
+                    <input value={note} onChange={e => setAlsoCoverNote(key, e.target.value)}
+                      placeholder={`Note, e.g. can play RCB in a back 3`}
+                      style={{ ...UI.input, marginTop: 3, padding: '3px 6px', fontSize: 10.5 }} />
                   </div>
                 );
               })}
-              <PlayerAdder players={players} excludeKeys={groupState.alsoCover || []} onAdd={addAlsoCover} placeholder="+ add a player who can cover here…" />
+              <PlayerAdder players={players} excludeKeys={(groupState.alsoCover || []).map(e => typeof e === 'string' ? e : e.key)} onAdd={addAlsoCover} placeholder="+ add a player who can cover here…" />
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
@@ -1123,14 +1215,24 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Strengths / Needs (optional — one per line; hidden if empty)</label>
+              <label style={UI.label}>Strengths / Weaknesses (optional — one per line; + strength, − weakness; hidden if empty)</label>
               <textarea style={{ ...UI.input, minHeight: 72, resize: 'vertical', fontFamily: 'inherit' }}
                 value={groupState.strengthsNeeds} onChange={e => patchGroup(activeGroup, { strengthsNeeds: e.target.value })}
                 placeholder={'+ Ball progression\n− Recovery pace\n− Aerial dominance'} />
+              <div style={{ ...UI.note, marginTop: 4 }}>
+                {swPlacement.useLeftColumn ? 'Fits under the player list.' : (swPlacement.swH > 0 ? 'Shown as compact chips in the right panel (not enough room under the list).' : '')}
+              </div>
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Target profiles — up to 3 (#1, #2, #3)</label>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                <label style={{ ...UI.label, marginBottom: 0 }}>Target profiles — up to 3 (#1, #2, #3)</label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10.5, color: '#8b98ad', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={!!overlay.hidePriorityTags}
+                    onChange={e => setOverlay(o => ({ ...o, hidePriorityTags: e.target.checked }))} />
+                  Hide tags
+                </label>
+              </div>
               {[0, 1, 2].map(i => {
                 const b = groupState.targetBullets[i] || emptyBullet();
                 const setBullet = (patch) => { const arr = groupState.targetBullets.map(x => ({ ...x })); arr[i] = { ...arr[i], ...patch }; patchGroup(activeGroup, { targetBullets: arr }); };
@@ -1156,7 +1258,7 @@ export default function PositionReview({ players, allTeams: allTeamsProp, initia
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Depth section — up to 3 slots</label>
+              <label style={UI.label}>Depth section — up to 4 slots</label>
               <input style={{ ...UI.input, marginBottom: 8 }} value={groupState.depthHeadingOverride || ''}
                 onChange={e => patchGroup(activeGroup, { depthHeadingOverride: e.target.value })}
                 placeholder={`Heading, default: ${nextSeasonLabel(team)} DEPTH`} />
