@@ -315,21 +315,27 @@ function rankBlockHtml(th, rankInfo, w, group, colourByTier) {
       <div style="font-size:${subFsz}px;font-weight:700;color:${th.textFaint};margin-top:4px;white-space:nowrap;overflow:hidden;">${esc(subLabel)}</div>
     </div>`;
 }
-// Status text must never wrap ("NEW" / "CONTRACT" on two lines) — shrink the
-// font to whatever keeps the (possibly user-retyped, possibly long) label on
-// one line within the reserved column instead.
-function statusTextHtml(th, statusKey, statusLabels, w) {
+// Every row's status label shares ONE font size across the whole page —
+// sized once from the built-in STATUS_CHIPS defaults (never from whatever a
+// club has retyped them to), so the size stays predictable rather than
+// drifting with edits. A custom label longer than that still fits (wraps to
+// 2 lines, right-aligned, same size) rather than shrinking — shrinking per
+// row was the old behavior and made "NEW CONTRACT" vs "KEEP" read at
+// different sizes on the same page.
+function statusFontSize(w) {
+  const maxW = w - 6;
+  const defaults = STATUS_CHIPS.map(s => s.label.toUpperCase());
+  for (let fsz = 24; fsz >= 22; fsz--) {
+    if (defaults.every(l => measureTextPx(l, fsz, 800) <= maxW)) return fsz;
+  }
+  return 22;
+}
+function statusTextHtml(th, statusKey, statusLabels, w, fsz) {
   const label = resolveStatusLabel(statusKey, statusLabels);
-  // Bold ALL-CAPS text runs noticeably wider per character than the 0.56
-  // estimate calibrated for mixed-case body copy — a label like "New
-  // Contract" rendered uppercase at 26px previously came out ~250px wide
-  // against a 200px column (not just clipped at the edge but visually
-  // painted over by the right panel, since it's drawn after this column).
-  // 0.72 plus a few px of safety margin keeps the shrink genuinely
-  // conservative enough that one line always actually fits.
-  const fsz = fitLineFontSize(label, w - 6, 26, 12, 0.72);
-  return `<div style="width:${w}px;text-align:right;font-size:${fsz}px;font-weight:800;line-height:1.1;
-      white-space:nowrap;overflow:hidden;text-transform:uppercase;color:${statusColor(statusKey)};">${esc(label)}</div>`;
+  const lines = wrapLinesMeasured(label, fsz, 800, w - 6, 2);
+  return `<div style="width:${w}px;text-align:right;font-size:${fsz}px;font-weight:800;line-height:1.15;text-transform:uppercase;color:${statusColor(statusKey)};">
+      ${lines.map(l => `<div style="white-space:nowrap;overflow:hidden;">${esc(l)}</div>`).join('')}
+    </div>`;
 }
 // Age · contract year (red if it expires this coming summer, amber if the
 // summer after) · height · foot · role (the app's own bestRole by default,
@@ -406,7 +412,7 @@ function metaLineHtml(th, metaRow, fsz) {
     ? `<div style="margin-top:3px;font-size:${fsz}px;color:${th.textDim};white-space:nowrap;overflow:hidden;">${esc(role)}</div>` : '';
   return line1Html + line2Html;
 }
-function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, noteLines, noteFsz, colourByTier, metaRow, metaFsz) {
+function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, noteLines, noteFsz, colourByTier, metaRow, metaFsz, statusFsz) {
   const { barW, barGap, photoD, photoGap, nameW, minutesW, rankW, statusW, topBandH } = dims;
   const { minutesX, rankX, statusX } = colOffsets(dims);
   const noteW = statusX + statusW - (barW + barGap + photoD + photoGap); // full row width, under the name to the row's right edge
@@ -435,7 +441,7 @@ function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels
       </div>
       <div style="position:absolute;left:${minutesX}px;top:${topBandH / 2}px;transform:translateY(-50%);">${minutesBlockHtml(minsInfo, minutesW, th)}</div>
       ${rankX != null ? `<div style="position:absolute;left:${rankX}px;top:${topBandH / 2}px;transform:translateY(-50%);">${rankBlockHtml(th, rankInfo, rankW, group, colourByTier)}</div>` : ''}
-      <div style="position:absolute;left:${statusX}px;top:${topBandH / 2}px;transform:translateY(-50%);">${statusTextHtml(th, statusKey, statusLabels, statusW)}</div>
+      <div style="position:absolute;left:${statusX}px;top:${topBandH / 2}px;transform:translateY(-50%);">${statusTextHtml(th, statusKey, statusLabels, statusW, statusFsz)}</div>
       ${noteHtml}
     </div>`;
 }
@@ -446,9 +452,13 @@ function optionRowHtml(dims, th, p, team, override, photoOverrides, statusLabels
 // meta line before the fit cascade below ever has to kick in.
 // rankW must stay wide enough for the "SEASON RANK"/"CAREER RANK" header
 // label at its fixed 16px — that header has no shrink-to-fit fallback the
-// way the row content below it does (rankBlockHtml/statusTextHtml both
-// auto-shrink their font to fit).
-const ROW_DIMS = { barW: 6, barGap: 22, photoD: 70, photoGap: 22, colGap: 20, rankGap: 20, minutesW: 195, rankW: 145, statusW: 140, topBandH: 84 };
+// way rankBlockHtml's own row content does (auto-shrinks its "of N CBs"
+// sub-label to fit).
+// statusW fits "NEW CONTRACT" (the longest STATUS_CHIPS default) on one
+// line at 24px bold with room to spare (measured via measureTextPx, see
+// statusFontSize) — rankGap trimmed so Rank sits a little closer to Minutes,
+// freeing the room View actually needed instead of stealing it from nameW.
+const ROW_DIMS = { barW: 6, barGap: 22, photoD: 70, photoGap: 22, colGap: 18, rankGap: 14, minutesW: 175, rankW: 145, statusW: 230, topBandH: 84 };
 // Shared left-edge x for each of the three right-hand columns (minutes/
 // rank/view) — used by both the data rows and the column header labels so
 // the two can never drift out of alignment, and by the sidebar's own
@@ -623,6 +633,7 @@ function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, st
   const rowDims = { ...dims, topBandH };
   const rhythm = computeRowRhythm(shown, groupState, noteW, availH, topBandH);
   const rankSeasonArg = rankMode === 'career' ? 'all' : team.season;
+  const statusFsz = statusFontSize(dims.statusW);
 
   // Three small captions, each sitting directly above its own column — not
   // one clustered "MINUTES · LEAGUE RANK · STATUS" string — aligned the same
@@ -639,7 +650,7 @@ function currentOptionsHtml(w, h, th, team, list, groupState, photoOverrides, st
     const override = groupState.playerOverrides[playerKey(p)] || {};
     const rankInfo = ranks ? seasonRankLookup(ranks, p, rankSeasonArg, null) : null;
     const rowH = rhythm.rowHeights[i];
-    const rowHtml = optionRowHtml(rowDims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, rhythm.noteLines[i], rhythm.fsz, colourByTier, metaFit.rows[i], metaFit.fsz);
+    const rowHtml = optionRowHtml(rowDims, th, p, team, override, photoOverrides, statusLabels, rankInfo, group, rowH, rhythm.noteLines[i], rhythm.fsz, colourByTier, metaFit.rows[i], metaFit.fsz, statusFsz);
     const html = `<div style="position:absolute;left:0;top:${y}px;width:${w}px;">${rowHtml}</div>`;
     y += rowH + rhythm.gap;
     return html;
