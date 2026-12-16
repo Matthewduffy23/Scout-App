@@ -981,7 +981,9 @@ export const TEAM_CONTEXT_BANDS = {
   Quality:    [16, 52, 92],
 };
 
-function rolesRankedSvgHtml(maxWidth = 408, roles = PLACEHOLDER_ROLES) {
+// Exported for ReverseCompanionPage.js's "style hexagons" block — same hex
+// drawing, real `qcRoles` data instead of a second copy of this SVG.
+export function rolesRankedSvgHtml(maxWidth = 408, roles = PLACEHOLDER_ROLES) {
   // Compact hexagons, closely packed, sized to sit inside a padded panel
   // alongside a career trajectory chart panel of the same width.
   const R = 11;
