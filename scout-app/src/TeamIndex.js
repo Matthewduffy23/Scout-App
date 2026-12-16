@@ -30,6 +30,7 @@ import PositionReview from './PositionReview';
 import TeamPerformancePage from './planpages/TeamPerformancePage';
 import PositionNeedsPage from './planpages/PositionNeedsPage';
 import TargetRolePage from './planpages/TargetRolePage';
+import KeyTargetsBoard from './KeyTargetsBoard';
 import TeamScatter from './TeamScatter';
 import { useIsMobile } from './utils';
 import { leagueLabel } from './cardAssets';
@@ -177,7 +178,12 @@ export default function TeamIndex({ players = [], physicalData = null }) {
   const [performanceTeam, setPerformanceTeam] = useState(null); // Team Performance (planpages/TeamPerformancePage.js)
   const [needsTeam, setNeedsTeam] = useState(null); // Key Position Needs (planpages/PositionNeedsPage.js)
   const [targetsTeam, setTargetsTeam] = useState(null); // Target Role (planpages/TargetRolePage.js)
+  const [keyTargetsTeam, setKeyTargetsTeam] = useState(null); // Key Targets board (KeyTargetsBoard.js)
   const [mainView, setMainView] = useState('table'); // 'table' | 'scatter' — results as table or scatter chart
+  // Every plan/export page but Report and Depth now opens from inside the team
+  // profile (TeamCard's own button row) instead of cluttering every table row —
+  // this just brings the old all-inline layout back for anyone who preferred it.
+  const [showAllPageButtons, setShowAllPageButtons] = useState(false);
 
   useEffect(() => {
     fetch('/teams_final.json').then(r => r.ok ? r.json() : []).catch(() => [])
@@ -940,6 +946,15 @@ export default function TeamIndex({ players = [], physicalData = null }) {
                 WebkitOverflowScrolling: 'touch' }
             : { marginLeft: 'auto', display: 'flex', gap: 3, flexWrap: 'wrap', alignItems: 'center' }}>
             {!isMobile && (
+              <label title="When off, each row shows only REPORT/DEPTH — Summary/Review/Performance/Needs/Targets/Key Targets open from inside the team profile instead."
+                style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', padding: '4px 8px' }}>
+                <div onClick={() => setShowAllPageButtons(p => !p)} style={{ width: 12, height: 12, borderRadius: 2, border: `1px solid ${showAllPageButtons ? '#3b7de8' : '#475569'}`, background: showAllPageButtons ? '#3b7de8' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  {showAllPageButtons && <span style={{ color: '#fff', fontSize: 8, lineHeight: 1 }}>✓</span>}
+                </div>
+                <span onClick={() => setShowAllPageButtons(p => !p)} style={{ fontSize: 10, color: '#94a3b8', fontWeight: 600, whiteSpace: 'nowrap' }}>Show all page buttons in table</span>
+              </label>
+            )}
+            {!isMobile && (
               <div style={{ position: 'relative' }}>
                 <button onClick={() => setShowColPicker(p => !p)} style={{ padding: '4px 9px', borderRadius: 4, border: '1px solid #1e2d45', background: showColPicker ? '#0e2040' : 'transparent', color: '#94a3b8', fontSize: 10, fontWeight: 600, cursor: 'pointer' }}>⊞ Columns</button>
                 {showColPicker && (
@@ -1086,6 +1101,7 @@ export default function TeamIndex({ players = [], physicalData = null }) {
                               onClick={e => { e.stopPropagation(); setDepthTeam({ ...t, crest: teamCrest(t.team) }); }}
                               style={{ marginLeft: 4, padding: '1px 6px', borderRadius: 4, border: '1px solid #1e2d45', background: 'transparent', color: '#64748b', fontSize: 9, fontWeight: 700, letterSpacing: '0.06em', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
                             >DEPTH</button>
+                            {showAllPageButtons && (<>
                             <button
                               title="Executive Summary (1920x1080 export)"
                               onClick={e => { e.stopPropagation(); setSummaryTeam({ ...t, crest: teamCrest(t.team) }); }}
@@ -1111,6 +1127,12 @@ export default function TeamIndex({ players = [], physicalData = null }) {
                               onClick={e => { e.stopPropagation(); setTargetsTeam({ ...t, crest: teamCrest(t.team) }); }}
                               style={{ marginLeft: 4, padding: '1px 6px', borderRadius: 4, border: '1px solid #1e2d45', background: 'transparent', color: '#64748b', fontSize: 9, fontWeight: 700, letterSpacing: '0.06em', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
                             >TARGETS</button>
+                            <button
+                              title="Key Targets board (1920x1080 export)"
+                              onClick={e => { e.stopPropagation(); setKeyTargetsTeam({ ...t, crest: teamCrest(t.team) }); }}
+                              style={{ marginLeft: 4, padding: '1px 6px', borderRadius: 4, border: '1px solid #1e2d45', background: 'transparent', color: '#64748b', fontSize: 9, fontWeight: 700, letterSpacing: '0.06em', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
+                            >KEY TARGETS</button>
+                            </>)}
                           </span>
                         </td>
                         <td style={T.td}>{leagueLabel(t.league)}</td>
@@ -1180,6 +1202,14 @@ export default function TeamIndex({ players = [], physicalData = null }) {
           teamPhysicalAverages={teamPhysicalAverages}
           teamPhysicalRanks={teamPhysicalPct}
           teamPhysPoolMode={physTeamPoolMode}
+          onOpenReport={t => setReportTeam({ ...t, avgXValue: getAvgXValue(t.team, t.league), totalMV: getTotalMV(t.team, t.league), mvPerf: getMVPerf(t.team, t.league) })}
+          onOpenDepth={t => setDepthTeam(t)}
+          onOpenSummary={t => setSummaryTeam(t)}
+          onOpenReview={t => setReviewTeam(t)}
+          onOpenPerformance={t => setPerformanceTeam(t)}
+          onOpenNeeds={t => setNeedsTeam(t)}
+          onOpenTargets={t => setTargetsTeam(t)}
+          onOpenKeyTargets={t => setKeyTargetsTeam(t)}
         />
       )}
       {showCoaches && (
@@ -1254,6 +1284,16 @@ export default function TeamIndex({ players = [], physicalData = null }) {
                         borderRadius: 12, overflow: 'hidden', display: 'flex', border: '1px solid #1e2d45',
                         boxShadow: '0 8px 40px rgba(0,0,0,.7)' }}>
             <TargetRolePage players={players} allTeams={all} initialTeam={targetsTeam} onClose={() => setTargetsTeam(null)} />
+          </div>
+        </div>
+      )}
+      {keyTargetsTeam && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.85)', zIndex: 9999, display: 'flex' }}
+             onClick={e => { if (e.target === e.currentTarget) setKeyTargetsTeam(null); }}>
+          <div style={{ background: '#09111e', margin: 'auto', width: '94vw', maxWidth: 1400, height: '90vh',
+                        borderRadius: 12, overflow: 'hidden', display: 'flex', border: '1px solid #1e2d45',
+                        boxShadow: '0 8px 40px rgba(0,0,0,.7)' }}>
+            <KeyTargetsBoard players={players} initialTeam={keyTargetsTeam} onBack={() => setKeyTargetsTeam(null)} />
           </div>
         </div>
       )}

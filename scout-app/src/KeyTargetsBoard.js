@@ -581,11 +581,15 @@ export function buildBoardElement(board, opts = {}) {
 }
 
 // ─── Main component ─────────────────────────────────────────────────────────
-export default function KeyTargetsBoard({ players: playersProp, onBack }) {
+export default function KeyTargetsBoard({ players: playersProp, onBack, initialTeam = null }) {
   const isMobile = useIsMobile();
   const [playerOverrides] = usePlayerOverrides();
   const players = useMemo(() => withPlayerOverrides(playersProp, playerOverrides), [playersProp, playerOverrides]);
-  const [board, setBoard] = useState(() => emptyBoard('4-2-3-1'));
+  const [board, setBoard] = useState(() => {
+    const b = emptyBoard('4-2-3-1');
+    if (initialTeam) b.club = { team: initialTeam.team, league: initialTeam.league };
+    return b;
+  });
   const [photoOverrides, setPhotoOverrides] = usePhotoOverrides();
   const [savedBoards, setSavedBoards] = useState(() => loadBoards());
   const [downloading, setDownloading] = useState(false);

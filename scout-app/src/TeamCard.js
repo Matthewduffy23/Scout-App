@@ -171,7 +171,8 @@ const CATEGORY_BARS = [
   ['completeScore', 'Overall'], ['attack', 'Attack'], ['defence', 'Defence'], ['possession', 'Possession'], ['pressing', 'Pressing'],
 ];
 
-export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onOpenTeam, onClose, teamPhysicalAverages = null, teamPhysicalRanks = null, teamPhysPoolMode = 'own' }) {
+export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onOpenTeam, onClose, teamPhysicalAverages = null, teamPhysicalRanks = null, teamPhysPoolMode = 'own',
+  onOpenReport, onOpenDepth, onOpenSummary, onOpenReview, onOpenPerformance, onOpenNeeds, onOpenTargets, onOpenKeyTargets }) {
   const isMobile = useIsMobile();
   // Season selector — defaults to whichever row was clicked, but the user can switch
   // to any season on file for this team (same pattern as PlayerCard.js's Season
@@ -339,6 +340,24 @@ export default function TeamCard({ team, allTeamSeasons = [], allTeams = [], onO
           </div>
           <button onClick={onClose} style={{ background: 'none', border: '1px solid #1e2d45', color: '#94a3b8', borderRadius: 6, width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, cursor: 'pointer', flexShrink: 0 }}>×</button>
         </div>
+
+        {/* Every other export/plan page opens from here, not as inline table
+            buttons (see Team Index's "Show all page buttons in table" toggle,
+            default off) — one place per team, matching activeTeam/season. */}
+        {(onOpenReport || onOpenDepth || onOpenSummary || onOpenReview || onOpenPerformance || onOpenNeeds || onOpenTargets || onOpenKeyTargets) && (
+          <div style={{ padding: isMobile ? '10px 12px 0' : '12px 22px 0', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {[
+              ['REPORT', onOpenReport], ['DEPTH', onOpenDepth], ['SUMMARY', onOpenSummary], ['REVIEW', onOpenReview],
+              ['PERFORMANCE', onOpenPerformance], ['NEEDS', onOpenNeeds], ['TARGETS', onOpenTargets], ['KEY TARGETS', onOpenKeyTargets],
+            ].filter(([, fn]) => fn).map(([label, fn]) => (
+              <button key={label} onClick={() => fn(activeTeam)}
+                style={{ padding: '5px 11px', borderRadius: 6, border: '1px solid #1e2d45', background: 'transparent',
+                         color: '#93c5fd', fontSize: 10.5, fontWeight: 700, letterSpacing: '0.05em', cursor: 'pointer' }}
+                onMouseEnter={e => e.currentTarget.style.background = '#0e2040'} onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+              >{label}</button>
+            ))}
+          </div>
+        )}
 
         <div style={{ padding: isMobile ? '14px 12px' : '18px 22px', display: 'flex', flexDirection: 'column', gap: isMobile ? 16 : 18 }}>
 
