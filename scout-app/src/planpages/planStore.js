@@ -3,7 +3,37 @@
 // (recruitmentShared.js's makeClubStore) — auto-filled from app data every
 // load, persisted edits are just the user's typed overrides.
 import { makeClubStore } from '../recruitmentShared';
-import { rawMetric } from '../TeamReport';
+import { rawMetric, playerKey } from '../TeamReport';
+
+// ─── Per-PLAYER localStorage (Scouting View / Reverse companion overlays) —
+// same "one saved object per key" shape as makeClubStore, keyed by
+// playerKey(player) instead of clubKey(team): these two pages are reached
+// from a player's own profile, not a club's Team Index row.
+function loadStore(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+  } catch { return {}; }
+}
+function saveStore(key, store) {
+  try { localStorage.setItem(key, JSON.stringify(store)); return true; } catch { return false; }
+}
+function makePlayerStore(storageKey) {
+  return {
+    load(player) { return loadStore(storageKey)[playerKey(player)] || null; },
+    save(player, data) {
+      const store = loadStore(storageKey);
+      store[playerKey(player)] = data;
+      const ok = saveStore(storageKey, store);
+      if (!ok) alert('Could not save — browser storage is full or blocked.');
+      return ok;
+    },
+  };
+}
+export const scoutingViewStore = makePlayerStore('scout_scouting_view_v1');
+export const reverseCompanionStore = makePlayerStore('scout_reverse_companion_v1');
 
 export const teamPerformanceStore = makeClubStore('scout_team_performance_v1');
 export const positionNeedsStore = makeClubStore('scout_position_needs_v1');
@@ -58,6 +88,24 @@ export function emptyPositionNeedsOverlay() {
 export function emptyTargetRoleOverlay() {
   return {}; // keyed by `${groupKey}:${bulletIndex}` -> per-profile fields below
 }
+// ─── Scouting View companion (follows a Quick Card) ────────────────────────
+export function emptyScoutingViewOverlay() {
+  return {
+    keyAttributes: ['', '', '', ''],
+    developmentAreas: ['', ''],
+    overview: '', currentLevel: '', potential: '',
+  };
+}
+
+// ─── Reverse companion (follows a Scouting Card) — same header, but blocks
+// the Quick Card has that the Scouting Card doesn't: style hexagons, career
+// chart, team context, GBE points, xValue. Each block individually toggled.
+export function emptyReverseOverlay() {
+  return {
+    showStyleHex: true, showCareer: true, showTeamContext: true, showGbe: true, showXValue: true,
+  };
+}
+
 export function emptyTargetRoleProfile() {
   return {
     role: '', inPossession: '', outOfPossession: '', financesAge: '',

@@ -2,30 +2,34 @@
 // (Role Requirements & Team Style section): a left half-circle of wedges and
 // a right half-circle of wedges sharing one centre, dotted percentile rings,
 // a bold vertical divider, grey "track" wedges behind the coloured value
-// wedges, same red->green value colour scale as the Performance radar
-// (radarColor, TeamReport.js). Returns a plain SVG string, same convention as
-// TeamReport.js's `radarRowsSvg`, so callers embed it the same way every
-// other export page here embeds its charts (one big innerHTML string).
+// wedges. Returns a plain SVG string, same convention as TeamReport.js's
+// `radarRowsSvg`, so callers embed it the same way every other export page
+// here embeds its charts (one big innerHTML string).
 //
 // The approved mock_target_role.png mockup mirrors the source's left/right
 // assignment — role demand on the left in pink, team style on the right in
-// blue, vs. team-left/role-right in the Streamlit source — everything else
-// (ring positions, track colours, divider, label ring, wedge colour scale,
-// percentile calc) is unchanged.
-import { radarColor } from '../TeamReport';
-
+// blue, vs. team-left/role-right in the Streamlit source. Per the mockup,
+// wedge colour is a constant per-side hue (blue for team, pink for role)
+// whose intensity rises with percentile — NOT the Performance radar's
+// red->green ramp, which would mix hues the split chart never shows.
 const TEAM_TRACK = '#2b3646';
 const ROLE_TRACK = '#362b46';
+const TEAM_HUE = [59, 130, 246]; // #3b82f6
+const ROLE_HUE = [255, 102, 196]; // #ff66c4
+function intensity([r, g, b], pct) {
+  const a = 0.32 + (Math.max(0, Math.min(100, pct)) / 100) * 0.68;
+  return `rgba(${r},${g},${b},${a.toFixed(2)})`;
+}
 
 // teamRows/roleRows: [label, pct][] — teamRows laid left->right TOP->BOTTOM
 // on the right half (team style), roleRows laid BOTTOM->TOP on the left half
 // (role demand), matching the approved mockup exactly (see planpages notes).
 export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
-  const { labelFontSize = 13 } = opts;
+  const { labelFontSize = 11 } = opts;
   const cx = w / 2, cy = h / 2;
   const R = Math.min(w, h) * 0.30;
   const innerR = R * 0.05;
-  const labelR = R * 1.22;
+  const labelR = R * 1.15;
 
   const pt = (deg, r) => {
     const rad = (deg * Math.PI) / 180;
@@ -49,11 +53,11 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
   const stepTeam = 180 / Math.max(nTeam, 1), stepRole = 180 / Math.max(nRole, 1);
   const teamWedges = teamRows.map(([label, pct], i) => {
     const centre = stepTeam / 2 + i * stepTeam;
-    return { label, pct, centre, start: centre - stepTeam / 2, end: centre + stepTeam / 2, track: TEAM_TRACK };
+    return { label, pct, centre, start: centre - stepTeam / 2, end: centre + stepTeam / 2, track: TEAM_TRACK, hue: TEAM_HUE };
   });
   const roleWedges = roleRows.map(([label, pct], i) => {
     const centre = 180 + stepRole / 2 + i * stepRole;
-    return { label, pct, centre, start: centre - stepRole / 2, end: centre + stepRole / 2, track: ROLE_TRACK };
+    return { label, pct, centre, start: centre - stepRole / 2, end: centre + stepRole / 2, track: ROLE_TRACK, hue: ROLE_HUE };
   });
   const wedges = [...teamWedges, ...roleWedges];
 
@@ -71,7 +75,7 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
   wedges.forEach(wd => {
     const val = Math.max(0, Math.min(100, wd.pct));
     const r = innerR + ((R - innerR) * val) / 100;
-    svg += `<path d="${sectorPath(wd.start, wd.end, r)}" fill="${radarColor(val)}" stroke="#ffffff" stroke-width="1.2"/>`;
+    svg += `<path d="${sectorPath(wd.start, wd.end, r)}" fill="${intensity(wd.hue, val)}" stroke="#ffffff" stroke-width="1.2"/>`;
   });
   // central divider (top/bottom axis)
   const [dx1, dy1] = pt(0, R), [dx2, dy2] = pt(180, R);
@@ -94,7 +98,7 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
   svg += `<circle cx="${cx}" cy="${cy}" r="${innerR.toFixed(1)}" fill="#000000"/>`;
 
   return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg"
-           style="position:absolute;left:0;top:0;">${svg}</svg>`;
+           style="position:absolute;left:0;top:0;overflow:visible;">${svg}</svg>`;
 }
 
 export function splitRadarLegendHtml() {

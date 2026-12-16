@@ -27,6 +27,9 @@ import TeamReport from './TeamReport';
 import SquadDepth from './SquadDepth';
 import ExecutiveSummary from './ExecutiveSummary';
 import PositionReview from './PositionReview';
+import TeamPerformancePage from './planpages/TeamPerformancePage';
+import PositionNeedsPage from './planpages/PositionNeedsPage';
+import TargetRolePage from './planpages/TargetRolePage';
 import TeamScatter from './TeamScatter';
 import { useIsMobile } from './utils';
 import { leagueLabel } from './cardAssets';
@@ -171,6 +174,9 @@ export default function TeamIndex({ players = [], physicalData = null }) {
   const [depthTeam, setDepthTeam] = useState(null); // Squad Depth / Best XI (SquadDepth.js)
   const [summaryTeam, setSummaryTeam] = useState(null); // Executive Summary (ExecutiveSummary.js)
   const [reviewTeam, setReviewTeam] = useState(null); // Position Review (PositionReview.js)
+  const [performanceTeam, setPerformanceTeam] = useState(null); // Team Performance (planpages/TeamPerformancePage.js)
+  const [needsTeam, setNeedsTeam] = useState(null); // Key Position Needs (planpages/PositionNeedsPage.js)
+  const [targetsTeam, setTargetsTeam] = useState(null); // Target Role (planpages/TargetRolePage.js)
   const [mainView, setMainView] = useState('table'); // 'table' | 'scatter' — results as table or scatter chart
 
   useEffect(() => {
@@ -1090,6 +1096,21 @@ export default function TeamIndex({ players = [], physicalData = null }) {
                               onClick={e => { e.stopPropagation(); setReviewTeam({ ...t, crest: teamCrest(t.team) }); }}
                               style={{ marginLeft: 4, padding: '1px 6px', borderRadius: 4, border: '1px solid #1e2d45', background: 'transparent', color: '#64748b', fontSize: 9, fontWeight: 700, letterSpacing: '0.06em', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
                             >REVIEW</button>
+                            <button
+                              title="Team Performance (1920x1080 export)"
+                              onClick={e => { e.stopPropagation(); setPerformanceTeam({ ...t, crest: teamCrest(t.team) }); }}
+                              style={{ marginLeft: 4, padding: '1px 6px', borderRadius: 4, border: '1px solid #1e2d45', background: 'transparent', color: '#64748b', fontSize: 9, fontWeight: 700, letterSpacing: '0.06em', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
+                            >PERFORMANCE</button>
+                            <button
+                              title="Key Position Needs (1920x1080 export)"
+                              onClick={e => { e.stopPropagation(); setNeedsTeam({ ...t, crest: teamCrest(t.team) }); }}
+                              style={{ marginLeft: 4, padding: '1px 6px', borderRadius: 4, border: '1px solid #1e2d45', background: 'transparent', color: '#64748b', fontSize: 9, fontWeight: 700, letterSpacing: '0.06em', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
+                            >NEEDS</button>
+                            <button
+                              title="Target Role (1920x1080 export)"
+                              onClick={e => { e.stopPropagation(); setTargetsTeam({ ...t, crest: teamCrest(t.team) }); }}
+                              style={{ marginLeft: 4, padding: '1px 6px', borderRadius: 4, border: '1px solid #1e2d45', background: 'transparent', color: '#64748b', fontSize: 9, fontWeight: 700, letterSpacing: '0.06em', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
+                            >TARGETS</button>
                           </span>
                         </td>
                         <td style={T.td}>{leagueLabel(t.league)}</td>
@@ -1203,6 +1224,36 @@ export default function TeamIndex({ players = [], physicalData = null }) {
                         borderRadius: 12, overflow: 'hidden', display: 'flex', border: '1px solid #1e2d45',
                         boxShadow: '0 8px 40px rgba(0,0,0,.7)' }}>
             <PositionReview players={players} allTeams={all} initialTeam={reviewTeam} onClose={() => setReviewTeam(null)} />
+          </div>
+        </div>
+      )}
+      {performanceTeam && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.85)', zIndex: 9999, display: 'flex' }}
+             onClick={e => { if (e.target === e.currentTarget) setPerformanceTeam(null); }}>
+          <div style={{ background: '#09111e', margin: 'auto', width: '94vw', maxWidth: 1400, height: '90vh',
+                        borderRadius: 12, overflow: 'hidden', display: 'flex', border: '1px solid #1e2d45',
+                        boxShadow: '0 8px 40px rgba(0,0,0,.7)' }}>
+            <TeamPerformancePage players={players} allTeams={all} initialTeam={performanceTeam} onClose={() => setPerformanceTeam(null)} />
+          </div>
+        </div>
+      )}
+      {needsTeam && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.85)', zIndex: 9999, display: 'flex' }}
+             onClick={e => { if (e.target === e.currentTarget) setNeedsTeam(null); }}>
+          <div style={{ background: '#09111e', margin: 'auto', width: '94vw', maxWidth: 1400, height: '90vh',
+                        borderRadius: 12, overflow: 'hidden', display: 'flex', border: '1px solid #1e2d45',
+                        boxShadow: '0 8px 40px rgba(0,0,0,.7)' }}>
+            <PositionNeedsPage initialTeam={needsTeam} onClose={() => setNeedsTeam(null)} />
+          </div>
+        </div>
+      )}
+      {targetsTeam && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.85)', zIndex: 9999, display: 'flex' }}
+             onClick={e => { if (e.target === e.currentTarget) setTargetsTeam(null); }}>
+          <div style={{ background: '#09111e', margin: 'auto', width: '94vw', maxWidth: 1400, height: '90vh',
+                        borderRadius: 12, overflow: 'hidden', display: 'flex', border: '1px solid #1e2d45',
+                        boxShadow: '0 8px 40px rgba(0,0,0,.7)' }}>
+            <TargetRolePage players={players} allTeams={all} initialTeam={targetsTeam} onClose={() => setTargetsTeam(null)} />
           </div>
         </div>
       )}
