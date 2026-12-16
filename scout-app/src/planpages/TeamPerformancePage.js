@@ -1,20 +1,25 @@
 // TeamPerformancePage.js — "Team Performance" plan page (mock_team_performance.png).
-// Lives in Team Index next to Summary/Review. Snapshot row (Position/xPosition/
-// W-D-L/Goals), typed Playing style + Strengths/Weaknesses chips, and the
-// Streamlit team-performance pizza radar (RADAR RULE — TeamReport.js's
-// radarRowsSvg/radarColor, extended to the full 12-metric list). Same
-// sidebar-editor + PNG-only-preview convention as ExecutiveSummary.js/
-// PositionReview.js.
+// Lives in the team profile next to Summary/Review/etc. Snapshot row (Position/
+// xPosition/W-D-L/Goals), typed Playing style + up to 5 Strengths/5 Weaknesses
+// in a two-column card, and the Streamlit team-performance pizza radar (RADAR
+// RULE — TeamReport.js's radarRowsSvg/radarColor, extended to the full
+// 12-metric list), with optional dashed reference lines for the league's
+// automatic-promotion/play-off/relegation bands. Same sidebar-editor +
+// PNG-only-preview convention as ExecutiveSummary.js/PositionReview.js.
 import React, { useState, useEffect } from 'react';
 import { MONTSERRAT_EMBED_CSS, teamCrest, leagueLogo, leagueFlag, leagueDisplayName } from '../cardAssets';
 import { useIsMobile, deliverPng } from '../utils';
 import { esc, UI, radarRowsSvg, radarColor, preloadImages, setSharedImageMap } from '../TeamReport';
 import { CANVA_W, CANVA_H } from '../Pitch';
 import { PAGE_MARGIN_X } from '../recruitmentShared';
-import { teamPerformanceStore, emptyPerformanceOverlay, performanceRadarRows } from './planStore';
+import { teamPerformanceStore, emptyPerformanceOverlay, performanceRadarRows, performanceBenchmarkRows, leagueHasPromoPlayoff } from './planStore';
 
 const W = CANVA_W, H = CANVA_H;
 const BG = '#0a0f1c', PINK = '#ff66c4';
+const BENCH_COLORS = { auto: '#fbbf24', playoff: '#38bdf8', releg: '#ef4444' };
+
+function wordsOf(text) { return String(text || '').trim().split(/\s+/).filter(Boolean); }
+function capWords(text, n) { return wordsOf(text).slice(0, n).join(' '); }
 
 function perfHeaderHtml(team) {
   const crestUrl = teamCrest(team.team);
@@ -63,21 +68,35 @@ function ordinal(n) {
   return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
 }
 
-function chipHtml(text, positive) {
-  const bg = positive ? 'rgba(34,197,94,0.14)' : 'rgba(239,68,68,0.14)';
+function swItemsHtml(items, positive) {
   const color = positive ? '#4ade80' : '#f87171';
-  const border = positive ? 'rgba(34,197,94,0.35)' : 'rgba(239,68,68,0.35)';
-  return `<span style="display:inline-block;padding:8px 16px;margin:0 10px 10px 0;border-radius:8px;
-              background:${bg};color:${color};border:1px solid ${border};font-size:17px;font-weight:700;">
-      ${positive ? '+' : '&minus;'} ${esc(text)}</span>`;
+  const bg = positive ? 'rgba(34,197,94,0.14)' : 'rgba(239,68,68,0.14)';
+  const sym = positive ? '+' : '&minus;';
+  return items.map(s => `<div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;">
+      <span style="width:30px;height:30px;border-radius:50%;background:${bg};color:${color};display:flex;align-items:center;
+          justify-content:center;font-size:16px;font-weight:800;flex-shrink:0;">${sym}</span>
+      <span style="font-size:22px;font-weight:700;color:#e4e9f4;line-height:1.2;">${esc(capWords(s, 4))}</span>
+    </div>`).join('');
 }
 
-function legendHtml() {
+function percentileLegendHtml() {
   const chip = (label, pct) => `<div style="display:flex;align-items:center;gap:7px;">
       <span style="width:12px;height:12px;border-radius:3px;background:${radarColor(pct)};display:inline-block;"></span>
       <span style="color:#9aa4bf;font-size:15px;">${label}</span></div>`;
-  return `<div style="display:flex;gap:22px;align-items:center;justify-content:flex-end;">
+  return `<div style="display:flex;gap:22px;align-items:center;">
       ${chip('Top 25%', 87.5)}${chip('Average', 50)}${chip('Bottom 25%', 12.5)}
+    </div>`;
+}
+function benchLegendHtml(overlay, hasPromoPlayoff) {
+  const items = [];
+  if (overlay.showBenchAuto && hasPromoPlayoff) items.push([BENCH_COLORS.auto, 'Auto-promotion avg (top 2)']);
+  if (overlay.showBenchPlayoff && hasPromoPlayoff) items.push([BENCH_COLORS.playoff, `Play-off avg (top ${overlay.playoffSize === 8 ? 8 : 6})`]);
+  if (overlay.showBenchReleg) items.push([BENCH_COLORS.releg, 'Relegation avg (bottom 3)']);
+  if (!items.length) return '';
+  return `<div style="display:flex;gap:20px;flex-wrap:wrap;margin-top:10px;">
+      ${items.map(([c, l]) => `<div style="display:flex;align-items:center;gap:7px;">
+          <span style="width:16px;height:0;border-top:3px dashed ${c};display:inline-block;"></span>
+          <span style="color:#9aa4bf;font-size:14px;">${l}</span></div>`).join('')}
     </div>`;
 }
 
@@ -85,6 +104,7 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   const { images = {} } = opts;
   setSharedImageMap(images);
   const bodyTop = 150 + 28;
+  const hasPromoPlayoff = leagueHasPromoPlayoff(team.league);
 
   const posRank = team.pointsRank, leagueSize = team.leagueSize;
   const xposRank = team.xPointsRank;
@@ -95,32 +115,68 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
       ${snapshotTileHtml(`${team.goalsFor ?? '—'} : ${team.goalsAgainst ?? '—'}`, '#fff', 'Goals for : against')}
     </div>`;
 
-  let y = bodyTop + 126 + 34;
-  const styleHtml = `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${y}px;width:880px;">
-      <div style="font-size:26px;font-weight:800;color:#fff;margin-bottom:10px;">Playing style</div>
-      <div style="font-size:19px;color:#c7cedd;line-height:1.4;">${overlay.playingStyle.trim() ? esc(overlay.playingStyle) : '<span style="color:#5b6478;">No playing style written yet.</span>'}</div>
+  // Left side: one tall card (Playing style + two-column Strengths/
+  // Weaknesses) so the space reads as one designed block at any content
+  // length, instead of three separately-floated sections leaving gaps.
+  const cardY = bodyTop + 126 + 34;
+  const cardW = 964;
+  const cardH = H - cardY - 40;
+  const styleText = overlay.playingStyle.trim();
+  const styleInnerHtml = `<div style="position:absolute;left:36px;top:30px;right:36px;">
+      <div style="font-size:17px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.05em;margin-bottom:12px;">Playing style</div>
+      <div style="font-size:26px;font-weight:700;color:#e4e9f4;line-height:1.4;">${styleText ? esc(capWords(styleText, 15)) : '<span style="color:#4b5468;font-size:20px;font-weight:600;">No playing style written yet.</span>'}</div>
     </div>`;
-  y += 110;
 
   const strengths = overlay.strengths.filter(s => s.trim());
   const weaknesses = overlay.weaknesses.filter(s => s.trim());
-  const strengthsHtml = `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${y}px;width:880px;">
-      <div style="font-size:26px;font-weight:800;color:#fff;margin-bottom:12px;">Strengths</div>
-      <div>${strengths.length ? strengths.map(s => chipHtml(s, true)).join('') : '<span style="color:#5b6478;font-size:16px;">None added.</span>'}</div>
+  const swInnerHtml = `<div style="position:absolute;left:36px;top:190px;right:36px;bottom:30px;display:flex;gap:40px;">
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:16px;font-weight:800;color:#4ade80;text-transform:uppercase;letter-spacing:.06em;margin-bottom:18px;">Strengths</div>
+        ${strengths.length ? swItemsHtml(strengths, true) : '<span style="color:#4b5468;font-size:16px;">None added.</span>'}
+      </div>
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:16px;font-weight:800;color:#f87171;text-transform:uppercase;letter-spacing:.06em;margin-bottom:18px;">Weaknesses</div>
+        ${weaknesses.length ? swItemsHtml(weaknesses, false) : '<span style="color:#4b5468;font-size:16px;">None added.</span>'}
+      </div>
     </div>`;
-  y += 92;
-  const weaknessesHtml = `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${y}px;width:880px;">
-      <div style="font-size:26px;font-weight:800;color:#fff;margin-bottom:12px;">Weaknesses</div>
-      <div>${weaknesses.length ? weaknesses.map(s => chipHtml(s, false)).join('') : '<span style="color:#5b6478;font-size:16px;">None added.</span>'}</div>
+  const leftCardHtml = `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${cardY}px;width:${cardW}px;height:${cardH}px;
+      box-sizing:border-box;border:1px solid rgba(255,255,255,0.13);border-radius:14px;background:#121621;overflow:hidden;">
+      ${styleInnerHtml}
+      <div style="position:absolute;left:36px;top:168px;right:36px;height:1px;background:rgba(255,255,255,0.1);"></div>
+      ${swInnerHtml}
     </div>`;
 
-  const radarSize = 760;
-  const radarRows = performanceRadarRows(team, allTeams);
-  const radarSvg = radarRowsSvg(radarSize, radarSize, radarRows, { showValues: true });
+  // Radar — bigger, labels laid out via the shared collision-avoidance
+  // engine (layoutRadarLabels) so nothing overlaps at a readable size, plus
+  // optional dashed benchmark rings for the league's promotion/play-off/
+  // relegation bands (each independently toggled in the editor).
+  const radarSize = 800;
   const radarX = W - PAGE_MARGIN_X - radarSize;
-  const radarY = bodyTop - 20;
+  const radarY = 158;
+  const radarRows = performanceRadarRows(team, allTeams);
+  const benchmarks = [];
+  if (overlay.showBenchAuto && hasPromoPlayoff) {
+    const vals = performanceBenchmarkRows(team, allTeams, 'auto2');
+    if (vals) benchmarks.push({ values: vals, color: BENCH_COLORS.auto });
+  }
+  if (overlay.showBenchPlayoff && hasPromoPlayoff) {
+    const vals = performanceBenchmarkRows(team, allTeams, overlay.playoffSize === 8 ? 'playoff8' : 'playoff6');
+    if (vals) benchmarks.push({ values: vals, color: BENCH_COLORS.playoff });
+  }
+  if (overlay.showBenchReleg) {
+    const vals = performanceBenchmarkRows(team, allTeams, 'releg3');
+    if (vals) benchmarks.push({ values: vals, color: BENCH_COLORS.releg });
+  }
+  const radarSvg = radarRowsSvg(radarSize, radarSize, radarRows, {
+    // labelGap is well past showValues' own percentile-number ring (which can
+    // sit as far out as R+9 for a wedge at 100) so a near-100 wedge's "100"
+    // never fuses into the next label's first letters.
+    showValues: true, wrapLabels: true, fontSize: 16, fontWeight: 800, wrapChars: 14, labelGap: 34, benchmarks,
+  });
   const radarHtml = `<div style="position:absolute;left:${radarX}px;top:${radarY}px;width:${radarSize}px;height:${radarSize}px;">${radarSvg}</div>
-      <div style="position:absolute;left:${radarX}px;top:${radarY + radarSize - 10}px;width:${radarSize}px;">${legendHtml()}</div>`;
+      <div style="position:absolute;left:${radarX}px;top:${radarY + radarSize + 14}px;width:${radarSize}px;">
+        ${percentileLegendHtml()}${benchLegendHtml(overlay, hasPromoPlayoff)}
+      </div>`;
 
   const container = document.createElement('div');
   container.style.position = 'fixed';
@@ -132,13 +188,16 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
       <style>${MONTSERRAT_EMBED_CSS}</style>
       ${perfHeaderHtml(team)}
       ${snapshotHtml}
-      ${styleHtml}
-      ${strengthsHtml}
-      ${weaknessesHtml}
+      ${leftCardHtml}
       ${radarHtml}
     </div>`;
   document.body.appendChild(container);
   return container;
+}
+
+function WordCounter({ count, max }) {
+  const over = count > max;
+  return <span style={{ fontSize: 10, fontWeight: 700, color: over ? '#f87171' : '#5b6478', marginLeft: 6 }}>{count}/{max} words{over ? ' — over limit, will be trimmed' : ''}</span>;
 }
 
 export default function TeamPerformancePage({ players, allTeams, initialTeam, onClose, onBack }) {
@@ -190,6 +249,8 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
   };
 
   const back = onBack || onClose;
+  const hasPromoPlayoff = team ? leagueHasPromoPlayoff(team.league) : false;
+  const styleWordCount = wordsOf(overlay.playingStyle).length;
 
   return (
     <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: isMobile ? 'column' : 'row', height: onClose ? undefined : '100%' }}>
@@ -205,25 +266,65 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
         {team && (
           <>
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Playing style</label>
+              <label style={UI.label}>Playing style (max 15 words)</label>
               <textarea style={{ ...UI.input, minHeight: 60, resize: 'vertical', fontFamily: 'inherit' }}
                 value={overlay.playingStyle} onChange={e => patch({ playingStyle: e.target.value })}
                 placeholder="e.g. Direct, vertical build-up in a medium-high defensive block." />
+              <WordCounter count={styleWordCount} max={15} />
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Strengths (up to 3)</label>
+              <label style={UI.label}>Strengths (up to 5, max 4 words each)</label>
               {overlay.strengths.map((s, i) => (
-                <input key={i} style={{ ...UI.input, marginBottom: 5 }} value={s}
-                  onChange={e => setListItem('strengths', i, e.target.value)} placeholder={`Strength ${i + 1}`} />
+                <div key={i} style={{ marginBottom: 5 }}>
+                  <input style={{ ...UI.input }} value={s}
+                    onChange={e => setListItem('strengths', i, e.target.value)} placeholder={`Strength ${i + 1}`} />
+                  {s.trim() && <WordCounter count={wordsOf(s).length} max={4} />}
+                </div>
               ))}
             </div>
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Weaknesses (up to 3)</label>
+              <label style={UI.label}>Weaknesses (up to 5, max 4 words each)</label>
               {overlay.weaknesses.map((s, i) => (
-                <input key={i} style={{ ...UI.input, marginBottom: 5 }} value={s}
-                  onChange={e => setListItem('weaknesses', i, e.target.value)} placeholder={`Weakness ${i + 1}`} />
+                <div key={i} style={{ marginBottom: 5 }}>
+                  <input style={{ ...UI.input }} value={s}
+                    onChange={e => setListItem('weaknesses', i, e.target.value)} placeholder={`Weakness ${i + 1}`} />
+                  {s.trim() && <WordCounter count={wordsOf(s).length} max={4} />}
+                </div>
               ))}
+            </div>
+
+            <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+              <label style={UI.label}>Radar reference lines</label>
+              {hasPromoPlayoff ? (
+                <>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0', color: '#c8d2e0', fontSize: 12, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={overlay.showBenchAuto} onChange={e => patch({ showBenchAuto: e.target.checked })} />
+                    Automatic promotion avg (top 2)
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0', color: '#c8d2e0', fontSize: 12, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={overlay.showBenchPlayoff} onChange={e => patch({ showBenchPlayoff: e.target.checked })} />
+                    Play-off avg
+                  </label>
+                  {overlay.showBenchPlayoff && (
+                    <div style={{ display: 'flex', gap: 6, margin: '2px 0 4px 26px' }}>
+                      {[6, 8].map(n => (
+                        <button key={n} onClick={() => patch({ playoffSize: n })}
+                          style={{ padding: '3px 10px', borderRadius: 5, cursor: 'pointer', fontSize: 10.5, fontWeight: 700,
+                                   border: `1px solid ${overlay.playoffSize === n ? '#3b7de8' : '#1e2d45'}`,
+                                   background: overlay.playoffSize === n ? '#0e2040' : 'transparent',
+                                   color: overlay.playoffSize === n ? '#93c5fd' : '#8b98ad' }}>Top {n}</button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div style={UI.note}>Automatic promotion / play-off lines are only available for England 2–5.</div>
+              )}
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0', color: '#c8d2e0', fontSize: 12, cursor: 'pointer' }}>
+                <input type="checkbox" checked={overlay.showBenchReleg} onChange={e => patch({ showBenchReleg: e.target.checked })} />
+                Relegation avg (bottom 3)
+              </label>
             </div>
 
             <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>

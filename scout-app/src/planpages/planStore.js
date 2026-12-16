@@ -69,9 +69,50 @@ export function performanceRadarRows(team, allTeams) {
   });
 }
 
+// ─── Team Performance radar reference lines — average of the automatic-
+// promotion / play-off / relegation teams in the same league+season, each
+// metric expressed as that average's own percentile within the league (same
+// pool/comparator performanceRadarRows uses), so a benchmark line sits on the
+// exact same 0-100 scale as the team's own wedges. Automatic promotion + play-
+// off bands only make sense where the English pyramid's own system applies —
+// England 2/3/4/5 (Championship/League One/League Two/National League).
+// Relegation is a feature of every league table, so it's always available.
+const ENGLAND_PROMO_PLAYOFF_TIERS = new Set(['england 2', 'england 3', 'england 4', 'england 5']);
+export function leagueHasPromoPlayoff(league) {
+  return ENGLAND_PROMO_PLAYOFF_TIERS.has(String(league || '').trim().toLowerCase().replace(/\.$/, ''));
+}
+function leagueTableBand(team, allTeams, fromRank, toRank) {
+  return (allTeams || []).filter(t => String(t.league) === String(team.league) && String(t.season) === String(team.season)
+    && t.pointsRank != null && t.pointsRank >= fromRank && t.pointsRank <= toRank);
+}
+export function performanceBenchmarkRows(team, allTeams, mode) {
+  const size = team.leagueSize || 0;
+  let bandTeams;
+  if (mode === 'auto2') bandTeams = leagueTableBand(team, allTeams, 1, 2);
+  else if (mode === 'playoff6') bandTeams = leagueTableBand(team, allTeams, 3, 6);
+  else if (mode === 'playoff8') bandTeams = leagueTableBand(team, allTeams, 3, 8);
+  else if (mode === 'releg3') bandTeams = size ? leagueTableBand(team, allTeams, size - 2, size) : [];
+  else bandTeams = [];
+  if (!bandTeams.length) return null;
+  const pool = (allTeams || []).filter(t => String(t.league) === String(team.league) && String(t.season) === String(team.season));
+  const values = PERFORMANCE_METRICS.map(([, group, name, invert]) => {
+    const vals = bandTeams.map(t => rawMetric(t, group, name)).filter(x => x != null);
+    if (!vals.length) return null;
+    const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+    const poolVals = pool.map(t => rawMetric(t, group, name)).filter(x => x != null);
+    if (poolVals.length < 2) return null;
+    const p = (invert ? poolVals.filter(x => x >= avg).length : poolVals.filter(x => x <= avg).length) / poolVals.length * 100;
+    return Math.max(0, Math.min(100, p));
+  });
+  return values.every(v => v == null) ? null : values;
+}
+
 // ─── Team Performance overlay (typed fields + strengths/weaknesses chips) ──
 export function emptyPerformanceOverlay() {
-  return { playingStyle: '', strengths: ['', '', ''], weaknesses: ['', '', ''] };
+  return {
+    playingStyle: '', strengths: ['', '', '', '', ''], weaknesses: ['', '', '', '', ''],
+    showBenchAuto: false, showBenchPlayoff: false, playoffSize: 6, showBenchReleg: false,
+  };
 }
 
 // ─── Position Needs — two columns ordered by priority, pulled from Key
