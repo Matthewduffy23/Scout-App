@@ -33,6 +33,7 @@ import {
   photoUrl, LEAGUE_DISPLAY_NAMES, TEAM_FOTMOB_MAP, leagueLabel, leagueDisplayName,
   useLeagueNameOverrides, bareLeague,
 } from './cardAssets';
+import { usePhotoOverrides, PhotoUploadButton, playerKey } from './TeamReport';
 import { quickCardSeason, POSITION_LABELS } from './QuickCard';
 import { computeClubFit, clubFitBreakdown } from './clubFit';
 import { SIM_FEATURES, SIM_WEIGHTS, METRIC_TO_LABEL } from './playerSimilarity';
@@ -516,8 +517,8 @@ function getSimilarForSheet(player, allPlayers, leagueSet, n = 5) {
 // WHOLE render on some failure modes even with imagePlaceholder set); a
 // same-origin fallback image never hits that path, and it reads better on
 // screen too (silhouette beats a blank gap).
-function Photo({ name, team, size = 40, ring }) {
-  return <img src={photoUrl(name, team)} alt="" width={size} height={size}
+function Photo({ name, team, size = 40, ring, override }) {
+  return <img src={override || photoUrl(name, team)} alt="" width={size} height={size}
     style={{ borderRadius: '50%', objectFit: 'cover', background: '#c7cad1', flexShrink: 0, boxSizing: 'border-box', ...(ring ? { border: `3px solid ${ring}` } : {}) }}
     onError={e => { if (e.currentTarget.src.indexOf('/fallback.png') === -1) e.currentTarget.src = '/fallback.png'; }} />;
 }
@@ -914,7 +915,7 @@ function SimilarTableHeader({ t }) {
 // rowH (same approach as ClubFitRow) so a 3-per-column board reads as big
 // rows and an 8-10-per-column board stays compact, with no unused gap at
 // the panel's bottom either way.
-function SimilarPlayerRow({ p, rowH = SIM_ROW_H, t }) {
+function SimilarPlayerRow({ p, rowH = SIM_ROW_H, t, photoOverrides }) {
   const photoSize = clamp(Math.round(rowH * 0.6), 20, 64);
   const crestSize = clamp(Math.round(rowH * 0.32), 14, 30);
   const nameFs = clamp(Math.round(rowH * 0.27), 13, 22);
@@ -922,7 +923,7 @@ function SimilarPlayerRow({ p, rowH = SIM_ROW_H, t }) {
   const numFs = clamp(Math.round(rowH * 0.24), 13, 19);
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: rowH, borderBottom: `1px solid ${t.panelBorder}` }}>
-      <Photo name={p.name} team={p.team} size={photoSize} />
+      <Photo name={p.name} team={p.team} size={photoSize} override={photoOverrides && photoOverrides[playerKey(p)]} />
       <Crest id={p.teamFotmobId} size={crestSize} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: nameFs, fontWeight: 600, color: t.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</div>
@@ -1006,7 +1007,7 @@ function useAnyPlayerSearchChoices(players, query, excludeIds) {
 // Per-column manual-add editor: search any player in the database, reorder
 // (↑↓) or remove the ones already added — mirrors LeagueListEditor's own
 // add/remove/reorder pattern so it looks and behaves the same way.
-function SimPlayerListEditor({ label, playerIds, players, roleKey, onAdd, onRemove, onMove, cfgText, cfgFaint, cfgBorder }) {
+function SimPlayerListEditor({ label, playerIds, players, roleKey, onAdd, onRemove, onMove, cfgText, cfgFaint, cfgBorder, photoOverrides, setPhotoOverrides }) {
   const [query, setQuery] = useState('');
   const choices = usePlayerSearchChoices(players, query, roleKey, playerIds);
   return (
@@ -1019,6 +1020,7 @@ function SimPlayerListEditor({ label, playerIds, players, roleKey, onAdd, onRemo
           return (
             <div key={id} style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
               <span style={{ flex: 1, minWidth: 0, fontSize: FS_LABEL, color: cfgText, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
+              {photoOverrides && <PhotoUploadButton playerKeyVal={playerKey(p)} photoOverrides={photoOverrides} setPhotoOverrides={setPhotoOverrides} />}
               <button type="button" disabled={i === 0} onClick={() => onMove(id, -1)} style={{ ...tinyBtn(cfgBorder, cfgFaint), opacity: i === 0 ? 0.35 : 1 }}>↑</button>
               <button type="button" disabled={i === playerIds.length - 1} onClick={() => onMove(id, 1)} style={{ ...tinyBtn(cfgBorder, cfgFaint), opacity: i === playerIds.length - 1 ? 0.35 : 1 }}>↓</button>
               <button type="button" onClick={() => onRemove(id)} style={tinyBtn(cfgBorder, '#f87171')}>✕</button>
@@ -1041,7 +1043,7 @@ function SimPlayerListEditor({ label, playerIds, players, roleKey, onAdd, onRemo
     </div>
   );
 }
-function SimilarPlayersSection({ box, player, players, stepUpDotLeagues, sameLevelDotLeagues, columns, perCol, manualByCol, t }) {
+function SimilarPlayersSection({ box, player, players, stepUpDotLeagues, sameLevelDotLeagues, columns, perCol, manualByCol, t, photoOverrides }) {
   const requested = columns.length ? columns : ['own'];
   const { w: innerW, h: innerH } = innerBox(box);
   // No upper clamp — rows fill whatever height the panel gives them (same
@@ -1091,7 +1093,7 @@ function SimilarPlayersSection({ box, player, players, stepUpDotLeagues, sameLev
             <div style={{ fontSize: FS_LIST, fontWeight: 700, color: t.text, marginBottom: col.widened ? 2 : 6 }}>{col.title}</div>
             {col.widened && <div style={{ fontSize: FS_AXIS, color: t.textFaint, fontStyle: 'italic', marginBottom: 4 }}>widened — no match in scope</div>}
             <SimilarTableHeader t={t} />
-            {col.rows.map(p => <SimilarPlayerRow key={p.id} p={p} rowH={rowH} t={t} />)}
+            {col.rows.map(p => <SimilarPlayerRow key={p.id} p={p} rowH={rowH} t={t} photoOverrides={photoOverrides} />)}
           </div>
         ))}
       </div>
@@ -1610,7 +1612,7 @@ const CORNER_TAG_H = 24;
 // "·" separator used throughout the header meta lines — a plain span so it
 // inherits whatever size/colour the surrounding flex row already set.
 function Dot({ color }) { return <span style={{ color, flexShrink: 0 }}>·</span>; }
-function SheetHeaderFull({ player, hideScore, t }) {
+function SheetHeaderFull({ player, hideScore, t, photoOverrides }) {
   const { sd, sdLeague, statsRow } = useMemo(() => quickCardSeason(player, {}), [player]);
   const teamFull = sd.team || (statsRow.team && statsRow.team !== 'nan' ? statsRow.team : '') || player.team;
   // Crest must follow the season's own club, not always the player's CURRENT
@@ -1629,7 +1631,7 @@ function SheetHeaderFull({ player, hideScore, t }) {
   const TEXT_LEFT = 164;
   return (
     <div style={{ position: 'absolute', top: 0, left: 0, width: CANVAS_W, height: HEADER_H.full, background: t.headerBg, borderBottom: `1px solid ${t.headerBorder}`, boxSizing: 'border-box' }}>
-      <img src={photoUrl(player.name, player.team)} alt="" style={{ position: 'absolute', left: -8, top: 9, width: 158, height: 158, objectFit: 'cover', objectPosition: 'center top', borderRadius: '0 12px 12px 0' }}
+      <img src={(photoOverrides && photoOverrides[playerKey(player)]) || photoUrl(player.name, player.team)} alt="" style={{ position: 'absolute', left: -8, top: 9, width: 158, height: 158, objectFit: 'cover', objectPosition: 'center top', borderRadius: '0 12px 12px 0' }}
         onError={e => { if (e.currentTarget.src.indexOf('/fallback.png') === -1) e.currentTarget.src = '/fallback.png'; }} />
       <div style={{ position: 'absolute', left: TEXT_LEFT, top: 16, fontSize: 44, fontWeight: 700, color: t.text, lineHeight: 1, letterSpacing: '-0.6px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 820 }}>{player.name}</div>
       <div style={{ position: 'absolute', left: TEXT_LEFT, top: 66, display: 'flex', alignItems: 'center', gap: 8, fontSize: 20, whiteSpace: 'nowrap' }}>
@@ -2154,6 +2156,10 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null, onN
   const t = useMemo(() => ({ ...THEMES[themeMode] }), [themeMode]);
   const [headerMode, setHeaderMode] = useState('full');
   const [hideScorePill, setHideScorePill] = useState(false);
+  // Same global, localStorage-persisted playerKey -> data URL map Position
+  // Review/Squad Depth/Key Targets/Executive Summary all share — a photo
+  // uploaded here shows up there too, and vice versa.
+  const [photoOverrides, setPhotoOverrides] = usePhotoOverrides();
 
   const [includePhysical, setIncludePhysical] = useState(false);
   const nmRows = useMemo(() => data ? computeNextMoveRows(data, pivotBare, includePhysical) : [], [data, pivotBare, includePhysical]);
@@ -2567,7 +2573,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null, onN
       case 'nextmove': return { box, data, pivotDot: player.league, rows: nmRowsFiltered, stepUp, sameLevel, t };
       case 'skill': return { box, player, players, translationLeagues: translationLeagues || [player.league, player.league, player.league], showLegend, t };
       case 'physical': return { box, player, players, physicalData, translationLeagues: translationLeagues || [], showLegend, season: physSeason, t };
-      case 'similar': return { box, player, players, stepUpDotLeagues, sameLevelDotLeagues, columns: simColumns, perCol: simPerCol, manualByCol: simManual, t };
+      case 'similar': return { box, player, players, stepUpDotLeagues, sameLevelDotLeagues, columns: simColumns, perCol: simPerCol, manualByCol: simManual, t, photoOverrides };
       case 'clubfit': return clubFitMode === 'spotlight'
         ? { box, clubsInfo: spotlightClubInfo, roleLabel: ROLE_GROUP_LABELS[player.roleKey] || player.roleKey, showMode: clubFitShowMode, t }
         : { box, clubFitAll, stepUpDotLeagues, sameLevelDotLeagues, perCol: clubFitPerCol, columns: clubFitColumns, myPicks: clubFitMyPicks, crestMap, showMode: clubFitShowMode, t };
@@ -2590,7 +2596,10 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null, onN
         {/* Config panel — screen-only controls live here, never inside #nms-card-root, so they never show up in the PNG */}
         <div style={{ width: isMobile ? '100%' : 320, flexShrink: 0, padding: 18, overflowY: 'auto', borderRight: isMobile ? 'none' : `1px solid ${cfgBorder}`, borderBottom: isMobile ? `1px solid ${cfgBorder}` : 'none', maxHeight: isMobile ? '50vh' : '94vh' }}>
           <div style={{ fontSize: 15, fontWeight: 700, color: cfgText, marginBottom: 4 }}>📈 Next Move Sheet</div>
-          <div style={{ fontSize: FS_AXIS, color: cfgFaint, marginBottom: 14 }}>{player.name} · {player.team}</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+            <span style={{ fontSize: FS_AXIS, color: cfgFaint }}>{player.name} · {player.team}</span>
+            <PhotoUploadButton playerKeyVal={playerKey(player)} photoOverrides={photoOverrides} setPhotoOverrides={setPhotoOverrides} />
+          </div>
 
           <div style={sectionLabel}>Theme</div>
           <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
@@ -2730,7 +2739,8 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null, onN
                   <SimPlayerListEditor key={key} label={key === 'own' ? `In ${pivotLabel}` : def.label()}
                     playerIds={simManual[key] || []} players={players} roleKey={player.roleKey}
                     onAdd={id => simManualAdd(key, id)} onRemove={id => simManualRemove(key, id)} onMove={(id, dir) => simManualMove(key, id, dir)}
-                    cfgText={cfgText} cfgFaint={cfgFaint} cfgBorder={cfgBorder} />
+                    cfgText={cfgText} cfgFaint={cfgFaint} cfgBorder={cfgBorder}
+                    photoOverrides={photoOverrides} setPhotoOverrides={setPhotoOverrides} />
                 );
               })}
             </div>
@@ -2927,7 +2937,7 @@ function NextMoveSheetModal({ player, players, onClose, physicalData = null, onN
           <div style={{ width: CANVAS_W * scale, height: CANVAS_H * scale, flexShrink: 0, overflow: 'hidden' }}>
             <div style={{ width: CANVAS_W, height: CANVAS_H, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
               <div ref={cardRef} id="nms-card-root" style={{ width: CANVAS_W, height: CANVAS_H, background: t.bg, fontFamily: "'Montserrat', sans-serif", color: t.text, position: 'relative', boxSizing: 'border-box', overflow: 'hidden' }}>
-                {headerMode === 'full' && <SheetHeaderFull player={player} hideScore={hideScorePill} t={t} />}
+                {headerMode === 'full' && <SheetHeaderFull player={player} hideScore={hideScorePill} t={t} photoOverrides={photoOverrides} />}
                 {headerMode === 'slim' && <SheetHeaderSlim player={player} t={t} />}
                 {headerMode === 'none' && <CornerTag player={player} t={t} />}
                 {orderedSelected.map((s, i) => {
