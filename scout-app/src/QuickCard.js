@@ -570,7 +570,7 @@ export function scoreTierColor(score) {
   if (v >= 25) return '#ff914d';
   return '#ff3131';
 }
-function pillColor(score) {
+export function pillColor(score) {
   const v = Number(score);
   if (isNaN(v)) return { bg: '#3a4458', fg: '#dbe1ee' };
   if (v >= 85) return { bg: '#fbc701', fg: '#07090f' }; // gold
@@ -581,7 +581,7 @@ function pillColor(score) {
   if (v >= 54) return { bg: '#f18c31', fg: '#07090f' };
   return { bg: '#bd6742', fg: '#ffffff' };
 }
-function cmToFeet(cm) {
+export function cmToFeet(cm) {
   if (!cm || isNaN(cm)) return null;
   const totalInches = Math.round(Number(cm) / 2.54);
   const feet = Math.floor(totalInches / 12);
@@ -739,6 +739,58 @@ export function gbeThresholdBar(label, val, max, w = 220) {
         <span style="position:absolute;left:0;top:0;height:100%;width:${p}%;background:#dbe1ee;border-radius:2px;opacity:0.7;"></span>
       </span>
       <span style="width:50px;text-align:right;flex-shrink:0;font-size:13px;font-weight:700;color:#dbe1ee;">${val}/${max}</span>
+    </div>`;
+}
+
+// The real GBE panel — same computation and markup as the Quick Card's own
+// "GBE Calculation" box (Domestic Apps/Continental/League Band/Finish+Prog
+// bars, total points, PASS/FAIL, Home Nation/Exceptions Panel/ESC notes),
+// pulled out so a read-only companion view (ReverseCompanionPage.js) can
+// show the exact same breakdown instead of a second, simplified copy of it.
+// Skips Quick Card's manual.gbeOv per-field override layer (editor-only,
+// not relevant to a read-only view) and reads straight off the player's own
+// pipeline fields, same fallback formulas as the Quick Card uses untouched.
+export function gbePanelHtml(player, w = 390, { bordered = true } = {}) {
+  const band = Number.isFinite(player.gbeBand) ? player.gbeBand : 6;
+  const domPts = player.gbeDomPts ?? 0;
+  const contPts = player.gbeContPts ?? 0;
+  const lqPts = player.gbeLqPts ?? [12, 10, 8, 6, 4, 2][Math.max(0, Math.min(5, band - 1))];
+  const finishPts = player.gbeFinishPts ?? 0;
+  const progPts = player.gbeProgPts ?? 0;
+  const gbeTotal = player.gbeTotal ?? (domPts + contPts + lqPts + finishPts + progPts);
+  const HOME_NATIONS = new Set(['england', 'scotland', 'wales', 'ireland', 'northern ireland', 'republic of ireland']);
+  const birthLower = (player.birthCountry || '').toLowerCase();
+  const passportLower = (player.passportCountries || '').toLowerCase();
+  const isHomeNation = [...HOME_NATIONS].some(n => birthLower.includes(n) || passportLower.includes(n));
+  const gbePass = isHomeNation || gbeTotal >= 15;
+  const gbeStatus = gbePass ? 'PASS' : 'FAIL';
+  const gbePanelEligible = !gbePass && gbeTotal >= 10;
+  const gbeEscEligible = !gbePass && gbeTotal < 10 && !!player.escEligible;
+  const escReasons = gbeEscEligible ? computeEscReasons(player) : [];
+  const gbeColor = gbePass ? '#3da65b' : gbePanelEligible ? '#f0a637' : '#c7363c';
+
+  const pad = bordered ? 24 : 0;
+  const innerW = w - pad * 2;
+  const outer = bordered
+    ? `width:${w}px;box-sizing:border-box;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.10);border-radius:12px;padding:20px ${pad}px;`
+    : `width:${w}px;box-sizing:border-box;`;
+  return `<div style="${outer}">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;">
+        <span style="font-size:15px;font-weight:700;color:#9aa3b8;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;">GBE Calculation</span>
+        <div style="display:flex;align-items:center;gap:10px;flex-shrink:0;">
+          <span style="font-size:19px;font-weight:800;color:#fff;white-space:nowrap;">${gbeTotal} pts</span>
+          <span style="font-size:16px;font-weight:800;color:${gbeColor};background:${gbeColor}22;border:1px solid ${gbeColor};border-radius:6px;padding:5px 14px;white-space:nowrap;">${gbeStatus}</span>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:11px;">
+        ${gbeThresholdBar('Domestic Apps', domPts, 12, innerW)}
+        ${gbeThresholdBar('Continental', contPts, 8, innerW)}
+        ${gbeThresholdBar('League Band', lqPts, 12, innerW)}
+        ${gbeThresholdBar('Finish/Prog', finishPts + progPts, 10, innerW)}
+      </div>
+      ${isHomeNation ? `<div style="margin-top:14px;font-size:12px;font-weight:600;color:#3da65b;border-top:1px solid rgba(61,166,91,0.2);padding-top:10px;">✓ Auto Pass — Home Nation</div>` : ''}
+      ${gbePanelEligible ? `<div style="margin-top:14px;font-size:12px;font-weight:600;color:#f0c56a;border-top:1px solid rgba(240,197,106,0.2);padding-top:10px;">Eligible for GBE Exceptions Panel review</div>` : ''}
+      ${gbeEscEligible ? `<div style="margin-top:14px;font-size:12px;font-weight:600;color:#f97316;border-top:1px solid rgba(249,115,22,0.2);padding-top:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">⚡ ESC Eligible${escReasons.length ? ` — ${escReasons[0]}` : ' — may qualify via exceptional talent panel'}</div>` : ''}
     </div>`;
 }
 
