@@ -150,7 +150,7 @@ export function emptyReverseOverlay() {
 export function emptyTargetRoleProfile() {
   return {
     role: '', inPossession: '', outOfPossession: '', financesAge: '',
-    mustHaves: ['', '', '', ''], niceToHaves: ['', ''],
+    mustHaves: ['', '', '', ''], niceToHaves: ['', '', '', ''],
     formation: '4-2-3-1', slotId: '',
     roleGroup: 'CB',
   };

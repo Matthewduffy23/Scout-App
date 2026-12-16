@@ -6,24 +6,18 @@
 // `radarRowsSvg`, so callers embed it the same way every other export page
 // here embeds its charts (one big innerHTML string).
 //
-// The approved mock_target_role.png mockup mirrors the source's left/right
-// assignment — role demand on the left in pink, team style on the right in
-// blue, vs. team-left/role-right in the Streamlit source. Per the mockup,
-// wedge colour is a constant per-side hue (blue for team, pink for role)
-// whose intensity rises with percentile — NOT the Performance radar's
-// red->green ramp, which would mix hues the split chart never shows.
+// Matches the Streamlit source exactly: team style on the left half, role
+// demand on the right half, and every wedge coloured by the same red->green
+// percentile ramp as every other radar in this app (TeamReport.js's
+// radarColor) — not a per-side hue. The two halves are told apart by their
+// position (left/right) and the legend, not by colour.
+import { radarColor } from '../TeamReport';
+
 const TEAM_TRACK = '#2b3646';
 const ROLE_TRACK = '#362b46';
-const TEAM_HUE = [59, 130, 246]; // #3b82f6
-const ROLE_HUE = [255, 102, 196]; // #ff66c4
-function intensity([r, g, b], pct) {
-  const a = 0.32 + (Math.max(0, Math.min(100, pct)) / 100) * 0.68;
-  return `rgba(${r},${g},${b},${a.toFixed(2)})`;
-}
 
-// teamRows/roleRows: [label, pct][] — teamRows laid left->right TOP->BOTTOM
-// on the right half (team style), roleRows laid BOTTOM->TOP on the left half
-// (role demand), matching the approved mockup exactly (see planpages notes).
+// teamRows/roleRows: [label, pct][] — teamRows laid left half TOP->BOTTOM,
+// roleRows laid right half TOP->BOTTOM (the source's own layout).
 export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
   const { labelFontSize = 11 } = opts;
   const cx = w / 2, cy = h / 2;
@@ -50,14 +44,17 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
   };
 
   const nTeam = teamRows.length, nRole = roleRows.length;
+  // Left half (180°-360°, i.e. the sweep from bottom back up to top going
+  // left) is TEAM style; right half (0°-180°, top down to bottom going
+  // right) is ROLE demand — the source's own left/right assignment.
   const stepTeam = 180 / Math.max(nTeam, 1), stepRole = 180 / Math.max(nRole, 1);
   const teamWedges = teamRows.map(([label, pct], i) => {
-    const centre = stepTeam / 2 + i * stepTeam;
-    return { label, pct, centre, start: centre - stepTeam / 2, end: centre + stepTeam / 2, track: TEAM_TRACK, hue: TEAM_HUE };
+    const centre = 180 + stepTeam / 2 + i * stepTeam;
+    return { label, pct, centre, start: centre - stepTeam / 2, end: centre + stepTeam / 2, track: TEAM_TRACK };
   });
   const roleWedges = roleRows.map(([label, pct], i) => {
-    const centre = 180 + stepRole / 2 + i * stepRole;
-    return { label, pct, centre, start: centre - stepRole / 2, end: centre + stepRole / 2, track: ROLE_TRACK, hue: ROLE_HUE };
+    const centre = stepRole / 2 + i * stepRole;
+    return { label, pct, centre, start: centre - stepRole / 2, end: centre + stepRole / 2, track: ROLE_TRACK };
   });
   const wedges = [...teamWedges, ...roleWedges];
 
@@ -75,7 +72,7 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
   wedges.forEach(wd => {
     const val = Math.max(0, Math.min(100, wd.pct));
     const r = innerR + ((R - innerR) * val) / 100;
-    svg += `<path d="${sectorPath(wd.start, wd.end, r)}" fill="${intensity(wd.hue, val)}" stroke="#ffffff" stroke-width="1.2"/>`;
+    svg += `<path d="${sectorPath(wd.start, wd.end, r)}" fill="${radarColor(val)}" stroke="#ffffff" stroke-width="1.2"/>`;
   });
   // central divider (top/bottom axis)
   const [dx1, dy1] = pt(0, R), [dx2, dy2] = pt(180, R);
@@ -102,14 +99,16 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
 }
 
 export function splitRadarLegendHtml() {
-  return `<div style="display:flex;justify-content:space-between;font-family:'Montserrat',sans-serif;font-weight:800;font-size:15px;letter-spacing:0.5px;">
-      <div style="display:flex;align-items:center;gap:8px;">
-        <span style="width:11px;height:11px;border-radius:50%;background:#3b82f6;display:inline-block;"></span>
-        <span style="color:#3b82f6;">TEAM STYLE</span>
+  const chip = (label, pct) => `<div style="display:flex;align-items:center;gap:7px;">
+      <span style="width:12px;height:12px;border-radius:3px;background:${radarColor(pct)};display:inline-block;"></span>
+      <span style="color:#9aa4bf;font-size:14px;">${label}</span></div>`;
+  return `<div style="display:flex;flex-direction:column;gap:8px;font-family:'Montserrat',sans-serif;">
+      <div style="display:flex;justify-content:space-between;font-weight:800;font-size:15px;letter-spacing:0.5px;">
+        <span style="color:#e2e8f4;">TEAM STYLE</span>
+        <span style="color:#e2e8f4;">ROLE DEMAND</span>
       </div>
-      <div style="display:flex;align-items:center;gap:8px;">
-        <span style="color:#ff66c4;">ROLE DEMAND</span>
-        <span style="width:11px;height:11px;border-radius:50%;background:#ff66c4;display:inline-block;"></span>
+      <div style="display:flex;gap:20px;align-items:center;justify-content:center;">
+        ${chip('Top 25%', 87.5)}${chip('Average', 50)}${chip('Bottom 25%', 12.5)}
       </div>
     </div>`;
 }

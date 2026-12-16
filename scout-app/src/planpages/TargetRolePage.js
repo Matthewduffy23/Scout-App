@@ -1,10 +1,11 @@
 // TargetRolePage.js — "Target Role" plan page (mock_target_role.png), one per
 // target profile (#1, #2…), linked to Position Review's own target profiles
-// (positionReviewStore's groups[group].targetBullets). 2x2 Role/In possession/
-// Out of possession/Finances&age grid, must-have/nice-to-have chips, a mini
-// pitch (Pitch.js's landscape pitch, same primitives as Squad Depth/Best XI)
-// with the position highlighted, and the Streamlit TEAM|ROLE split radar
-// (RADAR RULE — RoleSplitRadar.js, 1:1 port of CLUB-ALL-IN's _rr_split_polar_fig).
+// (positionReviewStore's groups[group].targetBullets). Field grid (only
+// non-empty sections shown), a Must-haves/Nice-to-haves list (fixed-width
+// rows, never wrapping outside their box), a mini pitch (smaller strip) with
+// the position highlighted, and the Streamlit TEAM|ROLE split radar (RADAR
+// RULE — RoleSplitRadar.js, 1:1 port of CLUB-ALL-IN's _rr_split_polar_fig:
+// red->green ramp, team-left/role-right, exactly as the source draws it).
 import React, { useState, useEffect, useMemo } from 'react';
 import { MONTSERRAT_EMBED_CSS, teamCrest, leagueLogo, leagueFlag, leagueDisplayName } from '../cardAssets';
 import { useIsMobile, deliverPng } from '../utils';
@@ -24,13 +25,15 @@ const GROUP_TO_ROLE = { GK: 'GK', CB: 'CB', FB: 'FB', CM: 'CM', 'AM/W': 'ATT', S
 const GROUP_DEFAULT_SLOT = { GK: 'GK', CB: 'CB1', FB: 'LB', CM: 'CM', 'AM/W': 'AM', ST: 'ST' };
 
 function profileKey(group, idx) { return `${group}:${idx}`; }
+function wordsOf(text) { return String(text || '').trim().split(/\s+/).filter(Boolean); }
+function capWords(text, n) { return wordsOf(text).slice(0, n).join(' '); }
 
 // Self-contained small landscape pitch (not Pitch.js's full-1920-canvas
 // landscapePitchHtml/canvaSlotPx, which are sized for a whole export page) —
 // same GK-left/ST-right transform (slot.y -> horizontal, slot.x -> vertical,
 // Pitch.js's own documented convention), just scaled to a compact bw x bh box.
 function miniPitchSvg(bw, bh, formation, highlightSlotId) {
-  const Y_MIN = 7, Y_MAX = 87, padX = bw * 0.03, padY = bh * 0.08;
+  const Y_MIN = 7, Y_MAX = 87, padX = bw * 0.03, padY = bh * 0.1;
   const toXY = (slot) => {
     const lxPct = Math.max(0, Math.min(1, 1 - (slot.y - Y_MIN) / (Y_MAX - Y_MIN)));
     const lyPct = slot.x / 100;
@@ -40,9 +43,9 @@ function miniPitchSvg(bw, bh, formation, highlightSlotId) {
   const dots = slots.map(slot => {
     const { x, y } = toXY(slot);
     const hi = slot.id === highlightSlotId;
-    const glow = hi ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="22" fill="${PINK}" opacity="0.3"/>` : '';
-    return `${glow}<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${hi ? 11 : 8}" fill="${hi ? PINK : '#3a4760'}"
-        stroke="${hi ? '#fff' : 'none'}" stroke-width="2"/>`;
+    const glow = hi ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="16" fill="${PINK}" opacity="0.3"/>` : '';
+    return `${glow}<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${hi ? 8 : 6}" fill="${hi ? PINK : '#3a4760'}"
+        stroke="${hi ? '#fff' : 'none'}" stroke-width="1.5"/>`;
   }).join('');
   return `<svg width="${bw}" height="${bh}" viewBox="0 0 ${bw} ${bh}" style="position:absolute;left:0;top:0;">
       <rect x="1" y="1" width="${bw - 2}" height="${bh - 2}" rx="8" fill="#0f1625" stroke="rgba(255,255,255,0.14)" stroke-width="1.5"/>
@@ -52,18 +55,22 @@ function miniPitchSvg(bw, bh, formation, highlightSlotId) {
     </svg>`;
 }
 
-function chipHtml(text, muted) {
-  return muted
-    ? `<span style="display:inline-block;padding:9px 16px;margin:0 10px 10px 0;border:1px dashed rgba(255,255,255,0.22);
-        border-radius:8px;color:#8b96ad;font-size:16px;font-weight:600;">Nice: ${esc(text)}</span>`
-    : `<span style="display:inline-block;padding:9px 16px;margin:0 10px 10px 0;border:1px solid rgba(255,255,255,0.3);
-        border-radius:8px;color:#fff;font-size:17px;font-weight:700;">${esc(text)}</span>`;
+// A fixed-width row, never wraps and never overflows its box — ellipsis
+// instead (real content stays short since it's word-capped in the editor;
+// this is just the safety net for a pathological phrase).
+function listRowHtml(text, accentColor) {
+  return `<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+      <span style="width:8px;height:8px;border-radius:50%;background:${accentColor};flex-shrink:0;"></span>
+      <span style="font-size:18px;font-weight:700;color:#e4e9f4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(text)}</span>
+    </div>`;
 }
 
 function fieldBlockHtml(label, text) {
-  return `<div style="width:420px;">
-      <div style="font-size:19px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.03em;margin-bottom:8px;">${label}</div>
-      <div style="font-size:19px;color:#c7cedd;line-height:1.35;">${text && text.trim() ? esc(text) : '<span style="color:#5b6478;">Not written yet.</span>'}</div>
+  const words = capWords(text, 25);
+  if (!words) return '';
+  return `<div style="width:410px;margin:0 20px 28px 0;">
+      <div style="font-size:16px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.04em;margin-bottom:8px;">${label}</div>
+      <div style="font-size:20px;color:#dde3f0;line-height:1.4;font-weight:600;">${esc(words)}</div>
     </div>`;
 }
 
@@ -93,37 +100,68 @@ export function buildTargetRoleElement({ team, allTeams, players, group, idx, bu
       <div style="position:absolute;left:${PAGE_MARGIN_X}px;right:${PAGE_MARGIN_X}px;bottom:0;height:1px;background:rgba(255,255,255,0.13);"></div>
     </div>`;
 
+  // Left card: field grid (only non-empty sections — no "Not written yet"
+  // placeholder on the export) then Must-haves/Nice-to-haves, all in normal
+  // document flow so the card's height absorbs however much content there
+  // is instead of needing per-section hand-computed y-offsets.
   const bodyTop = 150 + 36;
-  const gridHtml = `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${bodyTop}px;display:grid;grid-template-columns:420px 420px;column-gap:56px;row-gap:34px;">
-      ${fieldBlockHtml('Role', profile.role)}
-      ${fieldBlockHtml('In possession', profile.inPossession)}
-      ${fieldBlockHtml('Out of possession', profile.outOfPossession)}
-      ${fieldBlockHtml('Finances &amp; age', profile.financesAge)}
+  const cardW = 900;
+  const cardH = H - bodyTop - 40;
+  const fields = [
+    fieldBlockHtml('Role', profile.role),
+    fieldBlockHtml('In possession', profile.inPossession),
+    fieldBlockHtml('Out of possession', profile.outOfPossession),
+    fieldBlockHtml('Finances &amp; age', profile.financesAge),
+  ].filter(Boolean);
+  const fieldsHtml = fields.length
+    ? `<div style="display:flex;flex-wrap:wrap;">${fields.join('')}</div>`
+    : '';
+
+  const mustHaves = profile.mustHaves.filter(t => t && t.trim()).slice(0, 4);
+  const niceToHaves = profile.niceToHaves.filter(t => t && t.trim()).slice(0, 4);
+  const listsHtml = (mustHaves.length || niceToHaves.length) ? `<div style="display:flex;gap:40px;margin-top:${fields.length ? 6 : 0}px;">
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:15px;font-weight:800;color:#fff;text-transform:uppercase;letter-spacing:.05em;margin-bottom:14px;">Must-haves</div>
+        ${mustHaves.length ? mustHaves.map(t => listRowHtml(capWords(t, 6), '#ff66c4')).join('') : '<span style="color:#4b5468;font-size:15px;">None set.</span>'}
+      </div>
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:15px;font-weight:800;color:#8b96ad;text-transform:uppercase;letter-spacing:.05em;margin-bottom:14px;">Nice-to-haves</div>
+        ${niceToHaves.length ? niceToHaves.map(t => listRowHtml(capWords(t, 6), '#5b6478')).join('') : '<span style="color:#4b5468;font-size:15px;">None set.</span>'}
+      </div>
+    </div>` : '';
+
+  const leftCardHtml = `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${bodyTop}px;width:${cardW}px;height:${cardH}px;
+      box-sizing:border-box;border:1px solid rgba(255,255,255,0.13);border-radius:14px;background:#121621;padding:32px 36px;overflow:hidden;">
+      ${fieldsHtml}
+      ${listsHtml}
+      ${!fields.length && !listsHtml ? '<span style="color:#4b5468;font-size:16px;">Nothing written yet for this profile.</span>' : ''}
     </div>`;
 
-  const mustHaves = profile.mustHaves.filter(t => t && t.trim());
-  const niceToHaves = profile.niceToHaves.filter(t => t && t.trim());
-  const mustY = bodyTop + 340;
-  const mustHtml = `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${mustY}px;width:900px;">
-      <div style="font-size:26px;font-weight:800;color:${PINK};margin-bottom:14px;">Must-Haves</div>
-      <div>${mustHaves.map(t => chipHtml(t, false)).join('')}${niceToHaves.map(t => chipHtml(t, true)).join('')}</div>
-    </div>`;
-
-  const pitchW = 700, pitchH = 260;
-  const pitchX = W - PAGE_MARGIN_X - pitchW;
-  const pitchHtml = `<div style="position:absolute;left:${pitchX}px;top:${bodyTop - 20}px;width:${pitchW}px;height:${pitchH}px;">
+  // Right column: a smaller pitch strip above a large, centred split radar —
+  // sized to fill the column with no large empty gap below either.
+  const rightX = PAGE_MARGIN_X + cardW + 40;
+  const rightW = W - PAGE_MARGIN_X - rightX;
+  const pitchW = 640, pitchH = 150;
+  const pitchX = rightX + (rightW - pitchW) / 2;
+  const pitchY = bodyTop - 6;
+  const pitchHtml = `<div style="position:absolute;left:${pitchX}px;top:${pitchY}px;width:${pitchW}px;height:${pitchH}px;">
       ${miniPitchSvg(pitchW, pitchH, profile.formation, profile.slotId)}
     </div>`;
 
   const roleGroup = GROUP_TO_ROLE[group] || 'CM';
   const teamRows = teamStyleRadarData(team, allTeams, roleGroup).map(r => [r.label.toUpperCase(), r.pct]);
   const roleRows = roleDemandRadarData(team, allTeams, players, roleGroup).map(r => [r.label.toUpperCase(), r.pct]);
-  const radarSize = 560;
-  const radarX = W - PAGE_MARGIN_X - radarSize - 60;
-  const radarY = bodyTop + 270;
-  const radarHtml = `<div style="position:absolute;left:${radarX}px;top:${radarY - 48}px;width:${radarSize}px;">${splitRadarLegendHtml()}</div>
-      <div style="position:absolute;left:${radarX}px;top:${radarY}px;width:${radarSize}px;height:${radarSize}px;">${splitRoleRadarSvg(radarSize, radarSize, teamRows, roleRows)}</div>
-      <div style="position:absolute;left:${radarX}px;top:${radarY + radarSize + 6}px;width:${radarSize}px;text-align:center;font-size:15px;font-style:italic;color:#6b7690;">
+  // Sized so pitch + radar + legend + caption all land inside the 1080-tall
+  // canvas (which clips on overflow) with room to spare — a bigger radarSize
+  // here previously pushed the legend's second row and the caption past the
+  // bottom edge, silently clipping them.
+  const radarSize = 600;
+  const radarX = rightX + (rightW - radarSize) / 2;
+  const radarY = pitchY + pitchH + 30;
+  const legendY = radarY + radarSize + 12;
+  const radarHtml = `<div style="position:absolute;left:${radarX}px;top:${radarY}px;width:${radarSize}px;height:${radarSize}px;">${splitRoleRadarSvg(radarSize, radarSize, teamRows, roleRows, { labelFontSize: 13 })}</div>
+      <div style="position:absolute;left:${radarX - 40}px;top:${legendY}px;width:${radarSize + 80}px;">${splitRadarLegendHtml()}</div>
+      <div style="position:absolute;left:${rightX}px;top:${legendY + 58}px;width:${rightW}px;text-align:center;font-size:14px;font-style:italic;color:#6b7690;">
         Team style and role demands vs ${leagueName} ${esc(ROLE_GROUP_LABELS[roleGroup] || '')}s
       </div>`;
 
@@ -136,13 +174,17 @@ export function buildTargetRoleElement({ team, allTeams, players, group, idx, bu
                 background:${BG};font-family:'Montserrat',sans-serif;color:#fff;">
       <style>${MONTSERRAT_EMBED_CSS}</style>
       ${headerHtml}
-      ${gridHtml}
-      ${mustHtml}
+      ${leftCardHtml}
       ${pitchHtml}
       ${radarHtml}
     </div>`;
   document.body.appendChild(container);
   return container;
+}
+
+function WordCounter({ count, max }) {
+  const over = count > max;
+  return <span style={{ fontSize: 10, fontWeight: 700, color: over ? '#f87171' : '#5b6478', marginLeft: 6 }}>{count}/{max} words{over ? ' — over limit, will be trimmed' : ''}</span>;
 }
 
 export default function TargetRolePage({ players, allTeams, initialTeam, onClose, onBack }) {
@@ -240,18 +282,22 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Role</label>
-              <textarea style={{ ...UI.input, minHeight: 50, resize: 'vertical', fontFamily: 'inherit', marginBottom: 8 }}
+              <label style={UI.label}>Role (max 25 words, blank hides this section)</label>
+              <textarea style={{ ...UI.input, minHeight: 50, resize: 'vertical', fontFamily: 'inherit', marginBottom: 2 }}
                 value={profile.role} onChange={e => patchProfile({ role: e.target.value })} />
-              <label style={UI.label}>In possession</label>
-              <textarea style={{ ...UI.input, minHeight: 50, resize: 'vertical', fontFamily: 'inherit', marginBottom: 8 }}
+              <WordCounter count={wordsOf(profile.role).length} max={25} />
+              <label style={{ ...UI.label, marginTop: 8 }}>In possession</label>
+              <textarea style={{ ...UI.input, minHeight: 50, resize: 'vertical', fontFamily: 'inherit', marginBottom: 2 }}
                 value={profile.inPossession} onChange={e => patchProfile({ inPossession: e.target.value })} />
-              <label style={UI.label}>Out of possession</label>
-              <textarea style={{ ...UI.input, minHeight: 50, resize: 'vertical', fontFamily: 'inherit', marginBottom: 8 }}
+              <WordCounter count={wordsOf(profile.inPossession).length} max={25} />
+              <label style={{ ...UI.label, marginTop: 8 }}>Out of possession</label>
+              <textarea style={{ ...UI.input, minHeight: 50, resize: 'vertical', fontFamily: 'inherit', marginBottom: 2 }}
                 value={profile.outOfPossession} onChange={e => patchProfile({ outOfPossession: e.target.value })} />
-              <label style={UI.label}>Finances &amp; age</label>
-              <textarea style={{ ...UI.input, minHeight: 50, resize: 'vertical', fontFamily: 'inherit' }}
+              <WordCounter count={wordsOf(profile.outOfPossession).length} max={25} />
+              <label style={{ ...UI.label, marginTop: 8 }}>Finances &amp; age</label>
+              <textarea style={{ ...UI.input, minHeight: 50, resize: 'vertical', fontFamily: 'inherit', marginBottom: 2 }}
                 value={profile.financesAge} onChange={e => patchProfile({ financesAge: e.target.value })} />
+              <WordCounter count={wordsOf(profile.financesAge).length} max={25} />
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
@@ -260,7 +306,7 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
                 <input key={i} style={{ ...UI.input, marginBottom: 5 }} value={t}
                   onChange={e => setListItem('mustHaves', i, e.target.value)} placeholder={`Must-have ${i + 1}`} />
               ))}
-              <label style={{ ...UI.label, marginTop: 6 }}>Nice-to-haves (up to 2)</label>
+              <label style={{ ...UI.label, marginTop: 6 }}>Nice-to-haves (up to 4)</label>
               {profile.niceToHaves.map((t, i) => (
                 <input key={i} style={{ ...UI.input, marginBottom: 5 }} value={t}
                   onChange={e => setListItem('niceToHaves', i, e.target.value)} placeholder={`Nice-to-have ${i + 1}`} />
