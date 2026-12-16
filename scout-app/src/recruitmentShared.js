@@ -94,8 +94,10 @@ function saveStore(key, store) {
   try { localStorage.setItem(key, JSON.stringify(store)); return true; } catch { return false; }
 }
 // Factory for a "one saved object per club" localStorage store — same load/
-// save/clear shape for both tools' overlays.
-function makeClubStore(storageKey) {
+// save/clear shape for both tools' overlays. Exported so the Team Performance /
+// Position Needs / Target Role plan pages (planpages/planStore.js) share the
+// exact same persistence rather than a second copy of loadStore/saveStore.
+export function makeClubStore(storageKey) {
   return {
     load(team) {
       const store = loadStore(storageKey);
