@@ -145,6 +145,7 @@ export function emptyFollowUpOverlay() {
     compareKey: '',
     compareMetrics: [], // chosen metric labels for the comparison radar; [] = sensible defaults
     showGbe: false,
+    showCareerForecast: false,
     keyAttributesText: '',
     strengthsText: '',
     developmentAreasText: '',
@@ -154,6 +155,7 @@ export function emptyFollowUpOverlay() {
 export function emptyTargetRoleProfile() {
   return {
     role: '', inPossession: '', outOfPossession: '', financesAge: '',
+    inPossessionLabel: '', outOfPossessionLabel: '', financesAgeLabel: '',
     mustHaves: ['', '', '', ''], niceToHaves: ['', '', '', ''],
     formation: '4-2-3-1', slotId: '',
     roleGroup: 'CB',

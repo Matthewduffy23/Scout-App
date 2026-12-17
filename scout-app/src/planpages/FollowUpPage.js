@@ -28,11 +28,42 @@ import { followUpStore, emptyFollowUpOverlay } from './planStore';
 const W = 1920, H = 1080;
 const BG = '#0a0f1c', PINK = '#ff66c4';
 const DEFAULT_METRIC_COUNT = 8;
+const MAX_WRITTEN_LINES = 5;
 
-function freeTextLinesHtml(text) {
-  const lines = String(text || '').split('\n').map(l => l.trim()).filter(Boolean);
+// Default comparison-radar metrics per position group — the same metric sets
+// Matty's Streamlit comparison radar (Player-Comparison-App-HQ/app.py's
+// CB_METRICS/FB_METRICS/CM_METRICS/ATT_METRICS/ST_METRICS) uses, translated
+// from Wyscout's raw column names to this app's own short g-data labels
+// (same translation table as ClubTool.js's MLABEL, which maps the identical
+// Wyscout names to what's actually stored in players.json). Still just a
+// default — fully overridable per player via overlay.compareMetrics.
+const POSITION_DEFAULT_METRICS = {
+  CB: ['AERIAL DUELS', 'AERIAL DUEL %', 'DEFENSIVE DUELS', 'DEF DUEL %', 'PADJ INTERCEPTIONS', 'PASSES', 'PASS %', 'PROGRESSIVE PASSES', 'FORWARD PASSES', 'PROGRESSIVE RUNS', 'DRIBBLES'],
+  FB: ['AERIAL DUEL %', 'DEFENSIVE DUELS', 'DEF DUEL %', 'PADJ INTERCEPTIONS', 'PASSES', 'PROGRESSIVE PASSES', 'FORWARD PASSES', 'PROGRESSIVE RUNS', 'DRIBBLES', 'XA', 'PASSES TO BOX'],
+  CM: ['DEFENSIVE DUELS', 'DEF DUEL %', 'PADJ INTERCEPTIONS', 'PASSES', 'PASS %', 'PROGRESSIVE PASSES', 'GOALS: NON-PENALTY', 'PROGRESSIVE RUNS', 'DRIBBLES', 'XA', 'PASSES TO BOX'],
+  ATT: ['AERIAL DUEL %', 'DEFENSIVE DUELS', 'PASSES', 'PASS %', 'PASSES TO BOX', 'DEEP COMPLETIONS', 'GOALS: NON-PENALTY', 'XG', 'PROGRESSIVE RUNS', 'DRIBBLES', 'XA'],
+  CF: ['GOALS: NON-PENALTY', 'XG', 'SHOTS', 'DRIBBLES', 'DRIBBLE %', 'TOUCHES IN BOX', 'AERIAL DUELS', 'AERIAL DUEL %', 'PASSES', 'PASS %', 'XA'],
+};
+// Falls back to the player's own top-N by value when their position has no
+// curated default set (GK) or none of the curated labels exist in their data.
+function defaultMetricLabelsFor(player, all) {
+  const byLabel = Object.fromEntries(all);
+  const curated = (POSITION_DEFAULT_METRICS[player.roleKey] || []).filter(l => byLabel[l] != null);
+  return curated.length ? curated : all.slice(0, DEFAULT_METRIC_COUNT).map(r => r[0]);
+}
+
+function freeTextLinesOf(text) {
+  return String(text || '').split('\n').map(l => l.trim()).filter(Boolean);
+}
+// Bullet list, not a chip grid — each typed line as its own pink-dot row, up
+// to MAX_WRITTEN_LINES so a long paste doesn't blow the panel's own height budget.
+function bulletLinesHtml(text) {
+  const lines = freeTextLinesOf(text).slice(0, MAX_WRITTEN_LINES);
   if (!lines.length) return '<span style="color:#4b5468;font-size:20px;">None added.</span>';
-  return lines.map(l => `<div style="font-size:22px;font-weight:700;color:#e4e9f4;line-height:1.4;margin-bottom:10px;">${esc(l)}</div>`).join('');
+  return lines.map(l => `<div style="display:flex;gap:12px;align-items:flex-start;margin-bottom:12px;">
+      <span style="color:${PINK};font-size:20px;line-height:1.35;flex-shrink:0;">&#8226;</span>
+      <span style="font-size:22px;font-weight:700;color:#e4e9f4;line-height:1.35;">${esc(l)}</span>
+    </div>`).join('');
 }
 
 // ── Physical radar data (same pipeline as ScoutingViewPage.js's own physical
@@ -97,9 +128,8 @@ function comparisonRadarHtml(subject, comparePlayer, size, selectedLabels) {
   const all = allMetricRows(subject);
   if (!all.length) return { html: '<div style="color:#5b6478;font-size:20px;">No metric data available.</div>', hasCompare: false };
   const byLabel = Object.fromEntries(all);
-  const defaultLabels = all.slice(0, DEFAULT_METRIC_COUNT).map(r => r[0]);
   const chosen = (selectedLabels && selectedLabels.length) ? selectedLabels.filter(l => byLabel[l] != null) : [];
-  const labels = chosen.length ? chosen : defaultLabels;
+  const labels = chosen.length ? chosen : defaultMetricLabelsFor(subject, all);
   const compareValues = matchingValuesFor(labels, comparePlayer);
   const hasCompare = !!(comparePlayer && compareValues.some(v => v != null));
   const rows = labels.map((l, i) => [l, byLabel[l], compareValues[i]]);
@@ -110,21 +140,26 @@ function comparisonRadarHtml(subject, comparePlayer, size, selectedLabels) {
 }
 
 export function buildFollowUpElement({ player, comparePlayer, physicalData, overlay }) {
-  const subBits = [player.team, player.league].filter(Boolean);
-  const headerHtml = `<div style="position:absolute;right:48px;top:28px;text-align:right;">
-      <div style="font-size:24px;font-weight:800;color:#fff;">${esc(player.name)}</div>
-      <div style="margin-top:4px;font-size:16px;color:#8b96ad;">${subBits.map(esc).join(' &middot; ')}</div>
-    </div>`;
-
-  const bodyTop = 40;
   const margin = 48;
+  // Name/club gets its own quiet strip above the panels (not overlaid on top
+  // of them — at the old top:28 it sat directly over the Physical panel's
+  // own top-right corner once that panel's content area started at the same
+  // y as the page body, cramping both).
+  const subBits = [player.team, player.league].filter(Boolean);
+  const headerHtml = `<div style="position:absolute;left:${margin}px;right:${margin}px;top:22px;height:40px;display:flex;align-items:baseline;justify-content:flex-end;gap:14px;">
+      <span style="font-size:24px;font-weight:800;color:#fff;">${esc(player.name)}</span>
+      ${subBits.length ? `<span style="font-size:16px;color:#8b96ad;">${subBits.map(esc).join(' &middot; ')}</span>` : ''}
+    </div>
+    <div style="position:absolute;left:${margin}px;right:${margin}px;top:66px;height:1px;background:rgba(255,255,255,0.13);"></div>`;
+
+  const bodyTop = 88;
   const rec = physicalRecordFor(player, physicalData);
   const hasPhysical = !!rec;
   // Panel content area = panelH - 48 (24px top/bottom padding) - ~34 (title
   // line + its margin) — kept in sync with panelHtml's own padding/title
   // styling so a radar sized to fit here doesn't get clipped by its parent's
   // overflow:hidden.
-  const heroH = 600;
+  const heroH = 580;
   const heroContentH = heroH - 82;
   // Below ~500px the radar's own fixed label-margin reservation eats a
   // disproportionate share of its radius (long two-line labels need the same
@@ -142,10 +177,16 @@ export function buildFollowUpElement({ player, comparePlayer, physicalData, over
     const grade = physicalGrade(rec, 'own');
     const arch = physicalArchetype(rec, 'own');
     const physRows = physicalRadarRows(rec);
-    // Same component/style as the physical export (CustomScatter.js's
-    // exportPhysicalCard/exportRadarOnlyPng): wrapped labels, no value
-    // chips/boxes — just sized to this panel instead of the 1080px export canvas.
-    const physSvg = radarRowsSvg(radarSize, radarSize, physRows, { wrapLabels: true, fontSize: 18, fontWeight: 800, labelGap: 36 });
+    // Same component/style as the Quick Card physical tile (QuickCard.js's
+    // physicalTileHtml): wrapped labels, no value chips/boxes, and — the
+    // part that actually makes it fill the panel instead of shrinking into a
+    // small cluster — an explicit `radius` so the wrapLabels layout starts
+    // from "fill this box" rather than its own very conservative auto-fit
+    // margin (which reserves a fixed label-sized gutter regardless of how
+    // much space is actually available at this bigger panel size).
+    const physSvg = radarRowsSvg(radarSize, radarSize, physRows, {
+      wrapLabels: true, radius: radarSize / 2 - 66, labelGap: 14, fontSize: 18, fontWeight: 700, wrapChars: 13,
+    });
     const physInner = `<div style="display:flex;flex-direction:column;align-items:center;">
         <div style="font-size:20px;font-weight:700;color:#c8d2e0;margin-bottom:10px;">Grade <span style="font-weight:900;color:#4ade80;">${grade ?? '—'}</span> &middot; ${esc(arch || '')}</div>
         <div style="position:relative;width:${radarSize}px;height:${radarSize}px;">${physSvg}</div>
@@ -154,28 +195,36 @@ export function buildFollowUpElement({ player, comparePlayer, physicalData, over
   }
 
   const belowY = bodyTop + heroH + 24;
-  const belowH = H - belowY - 20;
-  const belowContentH = belowH - 82;
+  const belowMaxH = H - belowY - 20;
+  const belowContentH = belowMaxH - 82;
 
   if (overlay.variant === 'quickCard') {
-    const writtenInner = `<div style="display:flex;gap:48px;align-items:flex-start;">
+    // Panel height fits the actual content (up to MAX_WRITTEN_LINES bullets
+    // per column) instead of always stretching to fill the rest of the
+    // page — a two-bullet list no longer sits inside a half-empty box.
+    const maxLines = Math.max(1, freeTextLinesOf(overlay.keyAttributesText).length,
+      freeTextLinesOf(overlay.strengthsText).length, freeTextLinesOf(overlay.developmentAreasText).length);
+    const shownLines = Math.min(MAX_WRITTEN_LINES, maxLines);
+    const writtenH = Math.min(belowMaxH, 56 /* top/bottom padding */ + 40 /* pink label */ + shownLines * 46);
+    const writtenInner = `<div style="display:flex;gap:48px;align-items:flex-start;height:100%;">
         <div style="flex:1;min-width:0;">
           <div style="font-size:22px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.04em;margin-bottom:14px;">Key Attributes</div>
-          <div>${freeTextLinesHtml(overlay.keyAttributesText)}</div>
+          <div>${bulletLinesHtml(overlay.keyAttributesText)}</div>
         </div>
         <div style="flex:1;min-width:0;">
           <div style="font-size:22px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.04em;margin-bottom:14px;">Strengths</div>
-          <div>${freeTextLinesHtml(overlay.strengthsText)}</div>
+          <div>${bulletLinesHtml(overlay.strengthsText)}</div>
         </div>
         <div style="flex:1;min-width:0;">
           <div style="font-size:22px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.04em;margin-bottom:14px;">Development Areas</div>
-          <div>${freeTextLinesHtml(overlay.developmentAreasText)}</div>
+          <div>${bulletLinesHtml(overlay.developmentAreasText)}</div>
         </div>
       </div>`;
-    blocks.push(`<div style="position:absolute;left:${margin}px;top:${belowY}px;width:${W - margin * 2}px;height:${belowH}px;
+    blocks.push(`<div style="position:absolute;left:${margin}px;top:${belowY}px;width:${W - margin * 2}px;height:${writtenH}px;
         box-sizing:border-box;border:1px solid rgba(255,255,255,0.13);border-radius:14px;background:#121621;padding:28px 32px;overflow:hidden;">
         ${writtenInner}</div>`);
   } else {
+    const belowH = belowMaxH;
     const showGbe = overlay.showGbe;
     const n = showGbe ? 4 : 3;
     const colGap = 24;
@@ -191,7 +240,7 @@ export function buildFollowUpElement({ player, comparePlayer, physicalData, over
     const hexInner = ranked.length
       ? `<div style="transform:scale(${hexScale});transform-origin:top left;">${rolesRankedSvgHtml(colContentW / hexScale, ranked)}</div>`
       : '<div style="color:#5b6478;font-size:20px;">No style data.</div>';
-    const careerInner = careerTrajectorySvg(player, colContentW, belowContentH, false, player.roleKey || 'CM', false, false);
+    const careerInner = careerTrajectorySvg(player, colContentW, belowContentH, overlay.showCareerForecast, player.roleKey || 'CM', false, false);
     const teamCtxInner = teamRangeBarHtml(player, player.roleKey || 'CM', colContentW);
     const cols = [
       panelHtml(margin, belowY, colW, belowH, 'Style', hexInner),
@@ -246,11 +295,12 @@ export default function FollowUpModal({ player, players, physicalData, onClose }
   }, [players, compareQuery, player]);
 
   const metricCandidates = useMemo(() => allMetricRows(player), [player && playerKey(player)]);
+  const defaultMetricLabels = useMemo(() => defaultMetricLabelsFor(player, metricCandidates), [player, metricCandidates]);
 
   const patch = (p) => setOverlay(o => ({ ...o, ...p }));
   const save = () => followUpStore.save(player, overlay);
   const toggleMetric = (label) => {
-    const have = (overlay.compareMetrics || []).length ? overlay.compareMetrics : metricCandidates.slice(0, DEFAULT_METRIC_COUNT).map(r => r[0]);
+    const have = (overlay.compareMetrics || []).length ? overlay.compareMetrics : defaultMetricLabels;
     const next = have.includes(label) ? have.filter(m => m !== label) : [...have, label];
     patch({ compareMetrics: next });
   };
@@ -326,12 +376,12 @@ export default function FollowUpModal({ player, players, physicalData, onClose }
         </div>
 
         <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-          <label style={UI.label}>Comparison radar metrics ({(overlay.compareMetrics || []).length || Math.min(DEFAULT_METRIC_COUNT, metricCandidates.length)}/{metricCandidates.length} shown)</label>
+          <label style={UI.label}>Comparison radar metrics ({(overlay.compareMetrics || []).length || defaultMetricLabels.length}/{metricCandidates.length} shown — defaults to this position's usual set)</label>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 10px', maxHeight: 160, overflowY: 'auto' }}>
-            {metricCandidates.map(([label], i) => (
+            {metricCandidates.map(([label]) => (
               <label key={label} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0', color: '#c8d2e0', fontSize: 11, cursor: 'pointer', width: '47%' }}>
                 <input type="checkbox"
-                  checked={(overlay.compareMetrics || []).length ? overlay.compareMetrics.includes(label) : i < DEFAULT_METRIC_COUNT}
+                  checked={(overlay.compareMetrics || []).length ? overlay.compareMetrics.includes(label) : defaultMetricLabels.includes(label)}
                   onChange={() => toggleMetric(label)} />
                 {label}
               </label>
@@ -362,9 +412,13 @@ export default function FollowUpModal({ player, players, physicalData, onClose }
           </>
         ) : (
           <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#c8d2e0', fontSize: 12, cursor: 'pointer' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#c8d2e0', fontSize: 12, cursor: 'pointer', marginBottom: 6 }}>
               <input type="checkbox" checked={overlay.showGbe} onChange={e => patch({ showGbe: e.target.checked })} />
               Show GBE Points panel
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#c8d2e0', fontSize: 12, cursor: 'pointer' }}>
+              <input type="checkbox" checked={overlay.showCareerForecast} onChange={e => patch({ showCareerForecast: e.target.checked })} />
+              Show career potential/projection line
             </label>
           </div>
         )}

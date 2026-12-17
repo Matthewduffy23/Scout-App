@@ -19,12 +19,14 @@ const ROLE_TRACK = '#362b46';
 
 // teamRows/roleRows: [label, pct][] — teamRows laid left half TOP->BOTTOM,
 // roleRows laid right half TOP->BOTTOM (the source's own layout).
-// labelFontSize/valueFontSize floor at 18/20 per this app's slide-size
-// minimums (nothing on a 1920x1080 export reads smaller) — callers must
-// budget enough margin around the radar for labels at this size to clear
-// the canvas edge (see TargetRolePage.js's rightW/radarSize math).
+// labelFontSize floors at 18 per this app's slide-size minimum (nothing on
+// a 1920x1080 export reads smaller) — callers must budget enough margin
+// around the radar for labels at this size to clear the canvas edge (see
+// TargetRolePage.js's rightW/radarSize math). No numbers are drawn on the
+// chart itself — percentile reads purely from wedge length/colour, same as
+// every other "clean" radar in this app.
 export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
-  const { labelFontSize = 18, valueFontSize = 20 } = opts;
+  const { labelFontSize = 18 } = opts;
   const cx = w / 2, cy = h / 2;
   const R = Math.min(w, h) * 0.30;
   const innerR = R * 0.05;
@@ -79,26 +81,22 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
     const r = innerR + ((R - innerR) * val) / 100;
     svg += `<path d="${sectorPath(wd.start, wd.end, r)}" fill="${radarColor(val)}" stroke="#ffffff" stroke-width="1.2"/>`;
   });
-  // central divider (top/bottom axis) — deliberately bold/solid so the two
-  // halves (TEAM STYLE left, ROLE DEMAND right) read as clearly split, not
-  // just another percentile ring.
+  // Per-slice divider lines — every wedge boundary, drawn innerR->R so it
+  // continues through the empty/track part of the slice too, not just the
+  // filled value wedge. Separates each slice cleanly instead of relying on
+  // adjacent track wedges (which can share the same background colour) to
+  // read as distinct.
+  const boundaries = new Set();
+  wedges.forEach(wd => { boundaries.add(((wd.start % 360) + 360) % 360); boundaries.add(((wd.end % 360) + 360) % 360); });
+  boundaries.forEach(deg => {
+    const [x1, y1] = pt(deg, innerR), [x2, y2] = pt(deg, R);
+    svg += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#000000" stroke-opacity="0.32" stroke-width="1.4"/>`;
+  });
+  // central divider (top/bottom axis) — deliberately bold/solid, drawn after
+  // the per-slice dividers so it stays the dominant line between the two
+  // halves (TEAM STYLE left, ROLE DEMAND right), not just another spoke.
   const [dx1, dy1] = pt(0, R * 1.08), [dx2, dy2] = pt(180, R * 1.08);
   svg += `<line x1="${dx1.toFixed(1)}" y1="${dy1.toFixed(1)}" x2="${dx2.toFixed(1)}" y2="${dy2.toFixed(1)}" stroke="#ffffff" stroke-opacity="0.9" stroke-width="4"/>`;
-  // value labels — bold, in a small rounded "chip" at the slice tip, same
-  // idea as the Streamlit pizza chart's own value callouts (TeamPerformance
-  // uses the same device for its own radar).
-  wedges.forEach(wd => {
-    const val = Math.max(0, Math.min(100, wd.pct));
-    if (val <= 8) return;
-    const r = innerR + ((R - innerR) * Math.max(val - 10, val * 0.55)) / 100;
-    const [x, y] = pt(wd.centre, r);
-    const txt = String(Math.round(val));
-    const chipW = Math.max(24, 11 * txt.length + 12);
-    svg += `<rect x="${(x - chipW / 2).toFixed(1)}" y="${(y - 14).toFixed(1)}" width="${chipW}" height="26" rx="6"
-             fill="#07090f" fill-opacity="0.55"/>
-             <text x="${x.toFixed(1)}" y="${(y + 5).toFixed(1)}" text-anchor="middle" font-family="Montserrat,sans-serif"
-             font-size="${valueFontSize}" font-weight="800" fill="#ffffff">${txt}</text>`;
-  });
   // label ring
   wedges.forEach(wd => {
     const [x, y] = pt(wd.centre, labelR);

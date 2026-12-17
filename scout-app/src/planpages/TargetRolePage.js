@@ -48,21 +48,32 @@ function positionBadge(formation, slotId) {
 // in this column can run past one line, and a clipped ellipsis reads worse
 // than a wrap on a page whose whole point is readable, real scouting text.
 function listRowHtml(text, icon, color) {
-  return `<div style="display:flex;align-items:flex-start;gap:10px;margin-bottom:10px;">
+  return `<div style="display:flex;align-items:flex-start;gap:10px;margin-bottom:14px;">
       <span style="width:24px;height:24px;border-radius:6px;background:${color}22;border:1px solid ${color};color:${color};
           display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;flex-shrink:0;margin-top:1px;">${icon}</span>
       <span style="font-size:22px;font-weight:700;color:#e4e9f4;line-height:1.2;">${esc(text)}</span>
     </div>`;
 }
+// A few discrete tiers rather than a continuous formula — "shrink slightly"
+// per the brief, not a precise fit algorithm; the card's own overflow:hidden
+// is still the last-resort backstop for a genuinely pathological amount of text.
+function textScaleFor(totalWords) {
+  if (totalWords > 200) return 0.8;
+  if (totalWords > 140) return 0.9;
+  return 1;
+}
 
-// A label/text row (In Possession / Out of Possession / Finances & Age) —
-// pink uppercase 18px label, 24px white body — omitted entirely when blank.
-function fieldRowHtml(label, text) {
-  const words = capWords(text, 25);
+// A label/text row (In Possession / Out of Possession / Finances & Age,
+// titles themselves editable) — pink uppercase 18px label, white body —
+// omitted entirely when blank. `scale` shrinks the body text a little when
+// the card's total word count runs long, so long text never overlaps the
+// section below it instead of just overflowing the card.
+function fieldRowHtml(label, text, maxWords, scale) {
+  const words = capWords(text, maxWords);
   if (!words) return '';
-  return `<div style="margin-bottom:14px;">
-      <div style="font-size:18px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px;">${label}</div>
-      <div style="font-size:24px;color:#e4e9f4;line-height:1.24;font-weight:600;">${esc(words)}</div>
+  return `<div style="margin-bottom:24px;">
+      <div style="font-size:18px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.05em;margin-bottom:7px;">${esc(label)}</div>
+      <div style="font-size:${Math.round(24 * scale)}px;color:#e4e9f4;line-height:1.36;font-weight:600;">${esc(words)}</div>
     </div>`;
 }
 
@@ -100,33 +111,38 @@ export function buildTargetRoleElement({ team, allTeams, players, group, idx, bu
   const bodyTop = 126 + 24;
   const cardW = 820;
   const cardH = H - bodyTop - 24;
-  const roleWords = capWords(profile.role, 25);
+  // Long text shrinks a little rather than overlapping the section below it
+  // — the brief's own "if text is long, shrink slightly rather than overlap".
+  const totalWords = wordsOf(profile.role).length + wordsOf(profile.inPossession).length
+    + wordsOf(profile.outOfPossession).length + wordsOf(profile.financesAge).length;
+  const scale = textScaleFor(totalWords);
+  const roleWords = capWords(profile.role, 40);
   const roleHtml = roleWords
-    ? `<div style="font-size:32px;font-weight:800;color:#fff;line-height:1.22;margin-bottom:16px;">${esc(roleWords)}</div>
-       <div style="height:1px;background:rgba(255,255,255,0.13);margin-bottom:16px;"></div>`
+    ? `<div style="font-size:${Math.round(32 * scale)}px;font-weight:800;color:#fff;line-height:1.28;margin-bottom:24px;">${esc(roleWords)}</div>
+       <div style="height:1px;background:rgba(255,255,255,0.13);margin-bottom:24px;"></div>`
     : '';
   const rowsHtml = [
-    fieldRowHtml('In possession', profile.inPossession),
-    fieldRowHtml('Out of possession', profile.outOfPossession),
-    fieldRowHtml('Finances &amp; age', profile.financesAge),
+    fieldRowHtml((profile.inPossessionLabel || '').trim() || 'In possession', profile.inPossession, 60, scale),
+    fieldRowHtml((profile.outOfPossessionLabel || '').trim() || 'Out of possession', profile.outOfPossession, 60, scale),
+    fieldRowHtml((profile.financesAgeLabel || '').trim() || 'Finances & age', profile.financesAge, 60, scale),
   ].filter(Boolean).join('');
 
   const mustHaves = profile.mustHaves.filter(t => t && t.trim()).slice(0, 4);
   const niceToHaves = profile.niceToHaves.filter(t => t && t.trim()).slice(0, 4);
-  const listsHtml = (mustHaves.length || niceToHaves.length) ? `<div style="display:flex;gap:40px;margin-top:2px;">
+  const listsHtml = (mustHaves.length || niceToHaves.length) ? `<div style="display:flex;gap:40px;margin-top:10px;">
       <div style="flex:1;min-width:0;">
-        <div style="font-size:16px;font-weight:800;color:#fff;text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px;">Must-haves</div>
+        <div style="font-size:16px;font-weight:800;color:#fff;text-transform:uppercase;letter-spacing:.05em;margin-bottom:12px;">Must-haves</div>
         ${mustHaves.length ? mustHaves.map(t => listRowHtml(capWords(t, 6), '&#10003;', '#4ade80')).join('') : '<span style="color:#4b5468;font-size:18px;">None set.</span>'}
       </div>
       <div style="flex:1;min-width:0;">
-        <div style="font-size:16px;font-weight:800;color:#8b96ad;text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px;">Nice-to-haves</div>
+        <div style="font-size:16px;font-weight:800;color:#8b96ad;text-transform:uppercase;letter-spacing:.05em;margin-bottom:12px;">Nice-to-haves</div>
         ${niceToHaves.length ? niceToHaves.map(t => listRowHtml(capWords(t, 6), '&#43;', '#93c5fd')).join('') : '<span style="color:#4b5468;font-size:18px;">None set.</span>'}
       </div>
     </div>` : '';
 
   const hasAnyContent = roleWords || rowsHtml || listsHtml;
   const leftCardHtml = `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${bodyTop}px;width:${cardW}px;height:${cardH}px;
-      box-sizing:border-box;border:1px solid rgba(255,255,255,0.13);border-radius:14px;background:#121621;padding:34px 36px;overflow:hidden;">
+      box-sizing:border-box;border:1px solid rgba(255,255,255,0.13);border-radius:14px;background:#121621;padding:38px 40px;overflow:hidden;">
       ${roleHtml}
       ${rowsHtml}
       ${listsHtml}
@@ -144,8 +160,8 @@ export function buildTargetRoleElement({ team, allTeams, players, group, idx, bu
   const headingY = bodyTop + 10;
   const radarY = headingY + 52;
   const headingHtml = `<div style="position:absolute;left:${radarX}px;top:${headingY}px;width:${radarSize}px;display:flex;justify-content:space-between;">
-      <span style="font-size:24px;font-weight:800;color:#fff;text-transform:uppercase;letter-spacing:.04em;">Team Style</span>
-      <span style="font-size:24px;font-weight:800;color:#fff;text-transform:uppercase;letter-spacing:.04em;">Role Demand</span>
+      <span style="font-size:24px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.04em;">Team Style</span>
+      <span style="font-size:24px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.04em;">Role Demand</span>
     </div>`;
 
   const roleGroup = GROUP_TO_ROLE[group] || 'CM';
@@ -154,7 +170,7 @@ export function buildTargetRoleElement({ team, allTeams, players, group, idx, bu
   const legendY = radarY + radarSize + 20;
   const defaultCaption = `Team style and role demands vs ${leagueName} ${ROLE_GROUP_LABELS[roleGroup] || ''}s`;
   const captionText = (profile.captionText && profile.captionText.trim()) ? profile.captionText.trim() : defaultCaption;
-  const radarHtml = `<div style="position:absolute;left:${radarX}px;top:${radarY}px;width:${radarSize}px;height:${radarSize}px;">${splitRoleRadarSvg(radarSize, radarSize, teamRows, roleRows, { labelFontSize: 18, valueFontSize: 20 })}</div>
+  const radarHtml = `<div style="position:absolute;left:${radarX}px;top:${radarY}px;width:${radarSize}px;height:${radarSize}px;">${splitRoleRadarSvg(radarSize, radarSize, teamRows, roleRows, { labelFontSize: 18 })}</div>
       <div style="position:absolute;left:${radarX}px;top:${legendY}px;width:${radarSize}px;">${splitRadarLegendHtml()}</div>
       <div style="position:absolute;left:${rightX}px;top:${legendY + 40}px;width:${rightW}px;text-align:center;font-size:15px;font-style:italic;color:#6b7690;">
         ${esc(captionText)}
@@ -277,22 +293,34 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Role (max 25 words, blank hides this section)</label>
+              <label style={UI.label}>Role brief (max 40 words, blank hides this section)</label>
               <textarea style={{ ...UI.input, minHeight: 50, resize: 'vertical', fontFamily: 'inherit', marginBottom: 2 }}
                 value={profile.role} onChange={e => patchProfile({ role: e.target.value })} />
-              <WordCounter count={wordsOf(profile.role).length} max={25} />
-              <label style={{ ...UI.label, marginTop: 8 }}>In possession</label>
-              <textarea style={{ ...UI.input, minHeight: 50, resize: 'vertical', fontFamily: 'inherit', marginBottom: 2 }}
+              <WordCounter count={wordsOf(profile.role).length} max={40} />
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 10 }}>
+                <input style={{ ...UI.input, flex: 1, fontSize: 10.5 }} value={profile.inPossessionLabel}
+                  onChange={e => patchProfile({ inPossessionLabel: e.target.value })} placeholder="In possession" />
+              </div>
+              <textarea style={{ ...UI.input, minHeight: 60, resize: 'vertical', fontFamily: 'inherit', marginTop: 4, marginBottom: 2 }}
                 value={profile.inPossession} onChange={e => patchProfile({ inPossession: e.target.value })} />
-              <WordCounter count={wordsOf(profile.inPossession).length} max={25} />
-              <label style={{ ...UI.label, marginTop: 8 }}>Out of possession</label>
-              <textarea style={{ ...UI.input, minHeight: 50, resize: 'vertical', fontFamily: 'inherit', marginBottom: 2 }}
+              <WordCounter count={wordsOf(profile.inPossession).length} max={60} />
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 10 }}>
+                <input style={{ ...UI.input, flex: 1, fontSize: 10.5 }} value={profile.outOfPossessionLabel}
+                  onChange={e => patchProfile({ outOfPossessionLabel: e.target.value })} placeholder="Out of possession" />
+              </div>
+              <textarea style={{ ...UI.input, minHeight: 60, resize: 'vertical', fontFamily: 'inherit', marginTop: 4, marginBottom: 2 }}
                 value={profile.outOfPossession} onChange={e => patchProfile({ outOfPossession: e.target.value })} />
-              <WordCounter count={wordsOf(profile.outOfPossession).length} max={25} />
-              <label style={{ ...UI.label, marginTop: 8 }}>Finances &amp; age</label>
-              <textarea style={{ ...UI.input, minHeight: 50, resize: 'vertical', fontFamily: 'inherit', marginBottom: 2 }}
+              <WordCounter count={wordsOf(profile.outOfPossession).length} max={60} />
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 10 }}>
+                <input style={{ ...UI.input, flex: 1, fontSize: 10.5 }} value={profile.financesAgeLabel}
+                  onChange={e => patchProfile({ financesAgeLabel: e.target.value })} placeholder="Finances & age" />
+              </div>
+              <textarea style={{ ...UI.input, minHeight: 60, resize: 'vertical', fontFamily: 'inherit', marginTop: 4, marginBottom: 2 }}
                 value={profile.financesAge} onChange={e => patchProfile({ financesAge: e.target.value })} />
-              <WordCounter count={wordsOf(profile.financesAge).length} max={25} />
+              <WordCounter count={wordsOf(profile.financesAge).length} max={60} />
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
