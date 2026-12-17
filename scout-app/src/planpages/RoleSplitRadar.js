@@ -115,12 +115,25 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
     return idx === -1 ? [s] : [s.slice(0, idx), s.slice(idx + 1)];
   };
   wedges.forEach(wd => {
-    const [x, y] = pt(wd.centre, labelR);
+    // Wedges whose centre angle sits close to the top (0°/360°) or bottom
+    // (180°) divider boundary — where a team wedge and a role wedge from the
+    // OPPOSITE half meet nearly back-to-back — read oddly with the usual
+    // always-away-from-the-divider anchor: their slice is nearly vertical, so
+    // "away from the divider" pushes the label sideways even though the
+    // slice itself points almost straight up/down. Those get a centred
+    // anchor at the slice's own angle, pulled in a bit, instead.
+    const angNorm = ((wd.centre % 360) + 360) % 360;
+    const distTop = Math.min(angNorm, 360 - angNorm);
+    const distBottom = Math.abs(angNorm - 180);
+    const nearDivider = Math.min(distTop, distBottom) <= 25;
+    const anchor = nearDivider ? 'middle' : anchorFor(wd.side);
+    const r = nearDivider ? R * 1.08 : labelR;
+    const [x, y] = pt(wd.centre, r);
     const lines = wrapLabel(String(wd.label));
     const lineH = labelFontSize * 1.05;
     const startY = y + 5 - (lines.length > 1 ? lineH / 2 : 0);
     const tspans = lines.map((ln, li) => `<tspan x="${x.toFixed(1)}" dy="${li === 0 ? 0 : lineH}">${ln}</tspan>`).join('');
-    svg += `<text x="${x.toFixed(1)}" y="${startY.toFixed(1)}" text-anchor="${anchorFor(wd.side)}" font-family="Montserrat,sans-serif"
+    svg += `<text x="${x.toFixed(1)}" y="${startY.toFixed(1)}" text-anchor="${anchor}" font-family="Montserrat,sans-serif"
              font-size="${labelFontSize}" font-weight="700" letter-spacing="0.3" fill="#c3cadd">${tspans}</text>`;
   });
   svg += `<circle cx="${cx}" cy="${cy}" r="${innerR.toFixed(1)}" fill="#000000"/>`;

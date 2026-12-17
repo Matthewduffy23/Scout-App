@@ -123,6 +123,7 @@ export function emptyPerformanceOverlay() {
     // hand; '' with showFormations off hides the whole line.
     showFormations: false, formationsText: '',
     customRings: [], // [{ id, fromRank, toRank, color, label, hideLabel }], capped at 4
+    showMedianRing: false, // one solid, bolder ring fixed at the 50th percentile
     // Empty = the original auto 4-row set (xG/xGA/Possession/PPDA); once the
     // user adds, removes or edits any row this holds the full concrete list
     // (TeamPerformancePage.js's defaultKeyNumberRows()/KEY_NUMBER_PRESETS).
@@ -193,7 +194,7 @@ export function emptyTargetRoleProfile() {
     role: '', roleInTeam: '', inPossession: '', outOfPossession: '', financesAge: '',
     inPossessionLabel: '', outOfPossessionLabel: '', financesAgeLabel: '',
     // Profile snapshot strip — small key/value items, each hidden when blank.
-    age: '', budget: '', contract: '', foot: '', priority: '',
+    age: '', budget: '', contract: '', foot: '', priority: '', priorityColor: '',
     mustHaves: ['', '', '', ''], niceToHaves: ['', '', '', ''],
     mustHavesLabel: '', niceToHavesLabel: '',
     formation: '4-2-3-1', slotId: '', badgeOverride: '', hideBadge: false,

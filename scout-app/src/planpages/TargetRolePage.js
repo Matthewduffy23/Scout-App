@@ -105,12 +105,12 @@ function fieldRowHtml(label, text, maxWords, scale, fontSize = 24, lineHeight = 
 }
 // Profile Snapshot strip — small key/value items in one row, hidden when
 // blank, so Age/Budget/Contract/Foot/Priority only take up room when typed.
-function snapshotItemHtml(label, value) {
+function snapshotItemHtml(label, value, valueColor) {
   const v = String(value || '').trim();
   if (!v) return '';
   return `<div style="min-width:0;">
       <div style="font-size:12.5px;font-weight:800;color:#5b6478;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px;">${esc(label)}</div>
-      <div style="font-size:19px;font-weight:700;color:#e4e9f4;white-space:nowrap;">${esc(v)}</div>
+      <div style="font-size:19px;font-weight:700;color:${esc(valueColor || '#e4e9f4')};white-space:nowrap;">${esc(v)}</div>
     </div>`;
 }
 
@@ -178,7 +178,7 @@ export function buildTargetRoleElement({ team, allTeams, players, displayTitle, 
     snapshotItemHtml('Budget', profile.budget),
     snapshotItemHtml('Contract', profile.contract),
     snapshotItemHtml('Foot', profile.foot),
-    snapshotItemHtml('Priority', profile.priority),
+    snapshotItemHtml('Priority', profile.priority, profile.priorityColor),
   ].filter(Boolean);
   const snapshotHtml = snapshotItems.length
     ? `<div style="display:flex;gap:34px;flex-wrap:wrap;margin-bottom:${Math.round(26 * scale)}px;padding-bottom:${Math.round(22 * scale)}px;border-bottom:1px solid rgba(255,255,255,0.1);">${snapshotItems.join('')}</div>`
@@ -510,6 +510,20 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
                   <input key={f} style={{ ...UI.input, flex: '1 1 45%' }} value={profile[f]}
                     onChange={e => patchProfile({ [f]: e.target.value })} placeholder={ph} />
                 ))}
+              </div>
+              <label style={{ ...UI.label, marginTop: 8 }}>Priority colour (e.g. "Crucial" in red)</label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {['#e4e9f4', '#f87171', '#fb923c', '#facc15', '#4ade80'].map(c => (
+                  <button key={c} onClick={() => patchProfile({ priorityColor: c === '#e4e9f4' ? '' : c })}
+                    title={c}
+                    style={{
+                      width: 22, height: 22, borderRadius: '50%', background: c, cursor: 'pointer',
+                      border: (profile.priorityColor || '#e4e9f4') === c ? '2px solid #fff' : '1px solid #1e2d45',
+                    }} />
+                ))}
+                <input type="color" value={profile.priorityColor || '#e4e9f4'}
+                  onChange={e => patchProfile({ priorityColor: e.target.value })}
+                  style={{ width: 26, height: 22, padding: 0, border: 'none', background: 'none', cursor: 'pointer' }} />
               </div>
             </div>
 

@@ -1696,32 +1696,6 @@ export function radarRowsSvg(w, h, rows, opts = {}) {
   let svg = '';
   rot.forEach(a => { svg += wedge(a, R, '#3a4152', null, 0); });
   rows.forEach(([, p], i) => { svg += wedge(rot[i], rScale(p), radarColor(p), '#ffffff', 1.3); });
-  // Benchmark overlay (physical graph's "league average" lines) — a short
-  // dashed arc per benchmark league, per metric slice, at that league's
-  // average's percentile radius within the CURRENT comparison pool (the
-  // values are pre-computed by the caller, same shape as `rows`: one entry
-  // per spoke, null where that benchmark has no reading). Drawn on top of
-  // the wedges so it reads as a reference mark, not another data layer.
-  benchmarks.forEach(bm => {
-    // A flat reference line, constant across every slice (Team Performance's
-    // "team at league position N" ring: one percentile, not a per-metric
-    // average) — a single dotted circle at that radius, not an arc per slice.
-    if (bm.pct != null) {
-      const r = rScale(bm.pct);
-      svg += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}"
-               fill="none" stroke="${bm.color}" stroke-width="2.6" stroke-dasharray="1 6" stroke-linecap="round"/>`;
-      return;
-    }
-    rows.forEach((_, i) => {
-      const val = bm.values[i];
-      if (val == null) return;
-      const r = rScale(val);
-      const a0 = rot[i] - barW / 2, a1 = rot[i] + barW / 2;
-      const [bx0, by0] = pt(a0, r), [bx1, by1] = pt(a1, r);
-      svg += `<path d="M ${bx0.toFixed(1)} ${by0.toFixed(1)} A ${r.toFixed(1)} ${r.toFixed(1)} 0 0 0 ${bx1.toFixed(1)} ${by1.toFixed(1)}"
-               fill="none" stroke="${bm.color}" stroke-width="2.6" stroke-dasharray="4 3" stroke-linecap="round"/>`;
-    });
-  });
   [25, 50, 75, 90].forEach(rp => {
     svg += `<circle cx="${cx}" cy="${cy}" r="${rScale(rp).toFixed(1)}" fill="none"
              stroke="#c9d2e0" stroke-opacity="${wrapLabels ? 0.22 : 0.4}" stroke-width="0.9" stroke-dasharray="2 3"/>`;
@@ -1733,6 +1707,38 @@ export function radarRowsSvg(w, h, rows, opts = {}) {
     const [x1, y1] = pt(sep, 0), [x2, y2] = pt(sep, R);
     svg += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"
              stroke="#fff" stroke-opacity="${cross ? 1 : 0.25}" stroke-width="${cross ? 1.4 : 0.8}"/>`;
+  });
+  // Benchmark overlay (physical graph's "league average" lines, Team
+  // Performance's reference rings) — drawn AFTER the wedges, percentile grid
+  // and spokes (not right after the wedges) so a ring at a radius smaller
+  // than a data wedge's own fill still reads as a clear line on top of
+  // everything else, not a mark buried under the grid/spokes.
+  benchmarks.forEach(bm => {
+    // A flat reference line, constant across every slice (Team Performance's
+    // "team at league position N" ring: one percentile, not a per-metric
+    // average) — a single circle at that radius, not an arc per slice.
+    // `solid` (the optional "Median" ring) draws bolder and unbroken instead
+    // of the dotted style every other reference ring uses.
+    if (bm.pct != null) {
+      const r = rScale(bm.pct);
+      if (bm.solid) {
+        svg += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}"
+                 fill="none" stroke="${bm.color}" stroke-width="3.2"/>`;
+      } else {
+        svg += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}"
+                 fill="none" stroke="${bm.color}" stroke-width="2" stroke-dasharray="2.5 4.5" stroke-linecap="round"/>`;
+      }
+      return;
+    }
+    rows.forEach((_, i) => {
+      const val = bm.values[i];
+      if (val == null) return;
+      const r = rScale(val);
+      const a0 = rot[i] - barW / 2, a1 = rot[i] + barW / 2;
+      const [bx0, by0] = pt(a0, r), [bx1, by1] = pt(a1, r);
+      svg += `<path d="M ${bx0.toFixed(1)} ${by0.toFixed(1)} A ${r.toFixed(1)} ${r.toFixed(1)} 0 0 0 ${bx1.toFixed(1)} ${by1.toFixed(1)}"
+               fill="none" stroke="${bm.color}" stroke-width="2.6" stroke-dasharray="4 3" stroke-linecap="round"/>`;
+    });
   });
   if (wrapLabels) {
     const attrs = `font-family="Montserrat,sans-serif" font-size="${fontSize}" font-weight="${fontWeight}" fill="#c8d2e0" letter-spacing="0.02em"`;

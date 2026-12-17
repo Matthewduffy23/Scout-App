@@ -197,6 +197,13 @@ function customRingLegendHtml(rings) {
           <span style="color:#9aa4bf;font-size:18px;">${esc((r.label && r.label.trim()) || ringDefaultLabel(r))}</span></div>`).join('')}
     </div>`;
 }
+const MEDIAN_RING_COLOR = '#f1f5f9';
+function medianRingLegendHtml(show) {
+  if (!show) return '';
+  return `<div style="display:flex;align-items:center;gap:7px;margin-top:10px;">
+      <span style="width:16px;height:0;border-top:3px solid ${MEDIAN_RING_COLOR};display:inline-block;"></span>
+      <span style="color:#9aa4bf;font-size:18px;">Median (50th)</span></div>`;
+}
 
 export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = {}) {
   const { images = {} } = opts;
@@ -204,6 +211,16 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   const bodyTop = 150 + 28;
   const cardW = 900;
   const marginBottom = 40;
+  // Radar geometry, fixed up front: the left column's card height is capped
+  // against the legend's top (legendY), and the radar itself sits ~30px
+  // lower than a flush top so it reads as vertically centred in the gap
+  // between the header rule and the legend — legendY is computed off the
+  // UN-shifted radar top, so the legend itself never moves.
+  const radarSize = 840;
+  const radarX = W - PAGE_MARGIN_X - radarSize;
+  const radarYBase = 118;
+  const radarY = radarYBase + 30;
+  const legendY = radarYBase + radarSize + 16;
 
   const styleText = overlay.playingStyle.trim();
   const strengths = overlay.strengths.filter(s => s.trim());
@@ -252,11 +269,12 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
 
   // If the natural (unscaled) total would run past 1080px, shrink spacing
   // and text together (same lever as Target Role's own shrink-to-fit) so it
-  // fits instead of quietly clipping inside the card's overflow:hidden.
-  const requiredH = aboveSum + gapSlots * 28 + cardNaturalH;
+  // fits instead of quietly clipping inside the card's overflow:hidden. The
+  // gap between stacked blocks is a fixed, consistent rhythm (~32px) rather
+  // than stretching to soak up whatever slack is left over.
+  const requiredH = aboveSum + gapSlots * 32 + cardNaturalH;
   const scale = requiredH > availH ? Math.max(0.72, availH / requiredH) : 1;
-  const slack = Math.max(0, availH - aboveSum - cardNaturalH * scale);
-  const gap = gapSlots > 0 ? (scale < 1 ? Math.max(20, 28 * scale) : Math.max(28, Math.min(56, slack / gapSlots))) : 28;
+  const gap = gapSlots > 0 ? Math.max(20, 32 * scale) : 32;
 
   // Left column stacks whichever of snapshot / key-numbers is switched on,
   // each one shifting the next block up to close the gap instead of leaving
@@ -305,9 +323,13 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   // hideable. Laid out in normal document flow (not hand-computed y-offsets)
   // so whichever subset is on screen always sits flush with no gap or
   // overlap, the same device TargetRolePage.js uses for its own card.
+  // Consistent 36px inner padding on every edge of the panel (left/right
+  // already were 36; top/bottom now match instead of the smaller 34/26/30
+  // values this used to use).
+  const padY = Math.round(36 * scale);
   let cardInner = '';
   if (overlay.showPlayingStyle) {
-    cardInner += `<div style="padding:${Math.round(34 * scale)}px 36px 0 36px;">
+    cardInner += `<div style="padding:${padY}px 36px 0 36px;">
         <div style="font-size:18px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.05em;margin-bottom:${Math.round(14 * scale)}px;">Playing style</div>
         <div style="font-size:${Math.round(29 * scale)}px;font-weight:700;color:#e4e9f4;line-height:1.46;">${styleText ? esc(capWords(styleText, 30)) : '<span style="color:#4b5468;font-size:20px;font-weight:600;">No playing style written yet.</span>'}</div>
       </div>`;
@@ -325,9 +347,12 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
         <div style="font-size:18px;font-weight:800;color:#f87171;text-transform:uppercase;letter-spacing:.06em;margin-bottom:${Math.round(18 * scale)}px;">Weaknesses</div>
         ${weaknesses.length ? swItemsHtml(weaknesses, false, scale) : '<span style="color:#4b5468;font-size:18px;">None added.</span>'}
       </div>`);
-    cardInner += `<div style="padding:${Math.round(26 * scale)}px 36px ${Math.round(30 * scale)}px 36px;display:flex;gap:40px;">${cols.join('')}</div>`;
+    cardInner += `<div style="padding:${Math.round(26 * scale)}px 36px ${padY}px 36px;display:flex;gap:40px;">${cols.join('')}</div>`;
   }
-  const leftCardHtml = showCard ? `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${cardY}px;width:${cardW}px;max-height:${H - cardY - 24}px;
+  // Bottom of the panel is capped at the legend's own top (legendY) instead
+  // of the page edge, so the left card and the radar's legend end on the
+  // same baseline rather than the card trailing on toward the bottom margin.
+  const leftCardHtml = showCard ? `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${cardY}px;width:${cardW}px;max-height:${Math.max(100, legendY - cardY)}px;
       box-sizing:border-box;border:1px solid rgba(255,255,255,0.13);border-radius:14px;background:#121621;overflow:hidden;">
       ${cardInner}
     </div>` : '';
@@ -338,13 +363,8 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   // set fits neatly around it without touching the wedges or each other
   // (layoutRadarLabels' own collision-avoidance still backstops this).
   // Selectable metric subset + up to 4 user-defined dashed reference rings
-  // ("team in position N" or "average of positions X-Y"). radarSize/radarY
-  // leave a fixed ~100px legend budget below the radar (percentile row +
-  // up to 4 ring chips wrapped to 2 lines) so the legend is never the thing
-  // that runs past the bottom of the canvas.
-  const radarSize = 840;
-  const radarX = W - PAGE_MARGIN_X - radarSize;
-  const radarY = 118;
+  // ("team in position N" or "average of positions X-Y"), plus one optional
+  // solid median ring. radarSize/radarX/radarY/legendY are fixed up top.
   const metricLabels = (overlay.radarMetrics && overlay.radarMetrics.length) ? overlay.radarMetrics : null;
   const radarRows = performanceRadarRows(team, allTeams, metricLabels);
   const rings = (overlay.customRings || []).slice(0, 4);
@@ -356,12 +376,13 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
     const pct = performanceRankPercentile(team, allTeams, from, to);
     return pct != null ? { pct, color: r.color || RING_COLOR_DEFAULT } : null;
   }).filter(Boolean);
+  if (overlay.showMedianRing) benchmarks.push({ pct: 50, color: MEDIAN_RING_COLOR, solid: true });
   const radarSvg = radarRowsSvg(radarSize, radarSize, radarRows, {
     wrapLabels: true, fontSize: 15, fontWeight: 800, wrapChars: 16, labelGap: 30, benchmarks,
   });
   const radarHtml = `<div style="position:absolute;left:${radarX}px;top:${radarY}px;width:${radarSize}px;height:${radarSize}px;">${radarSvg}</div>
-      <div style="position:absolute;left:${radarX}px;top:${radarY + radarSize + 16}px;width:${radarSize}px;">
-        ${percentileLegendHtml()}${customRingLegendHtml(rings)}
+      <div style="position:absolute;left:${radarX}px;top:${legendY}px;width:${radarSize}px;">
+        ${percentileLegendHtml()}${customRingLegendHtml(rings)}${medianRingLegendHtml(overlay.showMedianRing)}
       </div>
       ${showFormationsBlock ? `<div style="position:absolute;right:${PAGE_MARGIN_X}px;bottom:16px;text-align:right;">${formationsLineHtml(formationsText, true)}</div>` : ''}`;
 
@@ -629,6 +650,10 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
               {(overlay.customRings || []).length < 4
                 ? <button onClick={addRing} style={{ width: '100%', padding: '7px 0', borderRadius: 6, border: '1px dashed #2c3850', background: 'transparent', color: '#93c5fd', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>+ Add reference ring</button>
                 : <div style={UI.note}>4 of 4 rings used — remove one to add another.</div>}
+              <label style={{ ...checkRow, marginTop: 8 }}>
+                <input type="checkbox" checked={!!overlay.showMedianRing} onChange={e => patch({ showMedianRing: e.target.checked })} />
+                Median ring — solid, bolder line at the 50th percentile
+              </label>
             </div>
 
             <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
