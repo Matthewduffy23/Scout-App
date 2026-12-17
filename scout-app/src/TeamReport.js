@@ -1511,7 +1511,12 @@ function radarPanelHtml(w, h, team, allTeams) {
 // generous (vs. real glyph metrics) so collision avoidance stays conservative:
 // if our own overestimate says two labels clear each other, real (narrower)
 // text clears by more, not less.
-const RADAR_CHAR_W = 0.62;
+// Measured against actual Montserrat 800 canvas text (ctx.measureText) across
+// several radar labels: true per-char width runs ~0.66-0.68em, plus the SVG's
+// own 0.02em letter-spacing on top — 0.62 under-measured just enough that two
+// adjacent labels' computed rects could clear each other on paper while the
+// real glyphs still touched (seen as "GOALS AGAINSTXG AGAINST" with no gap).
+const RADAR_CHAR_W = 0.72;
 function radarLineWidth(line, fontSize) { return line.length * fontSize * RADAR_CHAR_W; }
 
 // Same "balance the two halves" split as before, just pulled out so both the
@@ -1535,6 +1540,17 @@ function radarCircleHitsRect(cx, cy, radius, rect) {
 }
 function radarRectsOverlap(a, b) {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+// The push-apart loop below stops the instant two blocks no longer strictly
+// overlap, which can leave them touching edge-to-edge with a 0px gap — two
+// adjacent labels then read as one run-on word (seen on a 12-wedge radar's
+// two bottom-most labels, which can get pushed to literally the same point).
+// A small required margin fixes that without changing the stopping behaviour
+// for every other pair, which was already clearing by more than this anyway.
+const RADAR_LABEL_MIN_GAP = 8;
+function radarRectsTooClose(a, b) {
+  return a.left - RADAR_LABEL_MIN_GAP < b.right && a.right + RADAR_LABEL_MIN_GAP > b.left
+    && a.top - RADAR_LABEL_MIN_GAP < b.bottom && a.bottom + RADAR_LABEL_MIN_GAP > b.top;
 }
 
 // labels/rot are parallel arrays (rot[i] = the CENTRE angle radarRowsSvg already
@@ -1572,16 +1588,34 @@ export function layoutRadarLabels({ w, h, cx, cy, rot, labels, initialR, labelGa
       return { lines, rect, r, theta, hAlign, vAlign, cosT };
     });
     // Two labels that still overlap each other (not the dial, just each other):
-    // push both further out along their own angle until clear.
-    for (let pass = 0; pass < 60; pass++) {
+    // push both further out along their own angle until clear. Two adjacent
+    // wedges that straddle the top/bottom/side axis both land on the same
+    // 'middle'-aligned ray (near-identical cosT) — pushing along that shared
+    // ray alone never separates them, so for that case also nudge them apart
+    // sideways, a little further each pass, same as an even-wedge radar
+    // (e.g. Team Performance's 12 metrics) can otherwise produce two run-on
+    // labels superimposed at the bottom.
+    for (let pass = 0; pass < 250; pass++) {
       let moved = false;
       for (let i = 0; i < blocks.length; i++) {
         for (let j = i + 1; j < blocks.length; j++) {
-          if (!radarRectsOverlap(blocks[i].rect, blocks[j].rect)) continue;
+          if (!radarRectsTooClose(blocks[i].rect, blocks[j].rect)) continue;
           moved = true;
-          [blocks[i], blocks[j]].forEach(b => {
-            b.r += 2;
-            const ax = cx + b.r * b.cosT, ay = cy - b.r * Math.sin(b.theta);
+          // Both blocks sit on the same side of the dial (both 'middle'-aligned,
+          // both above or both below centre) — pushing either one further out
+          // along its own (near-vertical here) radius barely changes their
+          // horizontal gap, and can walk the pair off the canvas edge long before
+          // they clear each other, which then shrinks R and restarts the whole
+          // layout from scratch with the same geometry (an effective deadlock).
+          // Nudge sideways instead, away from the dial's centre line, and leave
+          // r/vertical position alone.
+          const sameRay = blocks[i].hAlign === 'middle' && blocks[j].hAlign === 'middle'
+            && blocks[i].vAlign === blocks[j].vAlign;
+          const leftBlock = blocks[i].cosT <= blocks[j].cosT ? blocks[i] : blocks[j];
+          [blocks[i], blocks[j]].forEach((b) => {
+            if (!sameRay) b.r += 4;
+            if (sameRay) b.xNudge = (b.xNudge || 0) + (b === leftBlock ? -6 : 6);
+            const ax = cx + b.r * b.cosT + (b.xNudge || 0), ay = cy - b.r * Math.sin(b.theta);
             const w2 = b.rect.right - b.rect.left, h2 = b.rect.bottom - b.rect.top;
             const left = b.hAlign === 'start' ? ax : b.hAlign === 'end' ? ax - w2 : ax - w2 / 2;
             const top = b.vAlign === 'down' ? ay : b.vAlign === 'up' ? ay - h2 : ay - h2 / 2;
@@ -1620,7 +1654,7 @@ export function layoutRadarLabels({ w, h, cx, cy, rot, labels, initialR, labelGa
 //                 every existing caller keeps its current look unless it opts in).
 //   labelGap    - only read when wrapLabels is on: fixed px gap past R (default 14).
 export function radarRowsSvg(w, h, rows, opts = {}) {
-  const { showValues = false, wrapLabels = false, wrapChars = 12, radius = null, fontSize = 8.5, fontWeight = 800, labelGap = 14, benchmarks = [] } = opts;
+  const { showValues = false, valueChip = false, valueFontSize = 10, wrapLabels = false, wrapChars = 12, radius = null, fontSize = 8.5, fontWeight = 800, labelGap = 14, benchmarks = [] } = opts;
   const N = rows.length;
 
   // Nine metrics in a taller tile means the labels go back on the ring like the
@@ -1714,11 +1748,25 @@ export function radarRowsSvg(w, h, rows, opts = {}) {
   // edge) so it reads as "this wedge is 86", not another ring label.
   if (showValues) {
     rows.forEach(([, p], i) => {
-      const vr = Math.min(rScale(p) + 13, R + 9);
+      const vr = valueChip ? Math.min(rScale(p) + valueFontSize + 4, R + valueFontSize * 0.8) : Math.min(rScale(p) + 13, R + 9);
       const [vx, vy] = pt(rot[i], vr);
-      svg += `<text x="${vx.toFixed(1)}" y="${(vy + 3).toFixed(1)}" text-anchor="middle"
-               font-family="Montserrat,sans-serif" font-size="10" font-weight="800"
-               fill="${radarColor(p)}">${Math.round(p)}</text>`;
+      const txt = String(Math.round(p));
+      if (valueChip) {
+        // A small coloured value box at the slice tip (Streamlit pizza chart's
+        // own device) — the box is the wedge's own percentile colour so the
+        // number reads as "this slice" at a glance, not just another label.
+        const chipW = Math.max(valueFontSize * 1.4, valueFontSize * 0.62 * txt.length + valueFontSize * 0.8);
+        const chipH = valueFontSize * 1.5;
+        svg += `<rect x="${(vx - chipW / 2).toFixed(1)}" y="${(vy - chipH / 2 - 1).toFixed(1)}" width="${chipW.toFixed(1)}" height="${chipH.toFixed(1)}"
+                 rx="${(chipH * 0.3).toFixed(1)}" fill="${radarColor(p)}" stroke="#07090f" stroke-width="1.2"/>
+                 <text x="${vx.toFixed(1)}" y="${(vy + valueFontSize * 0.36).toFixed(1)}" text-anchor="middle"
+                 font-family="Montserrat,sans-serif" font-size="${valueFontSize}" font-weight="800"
+                 fill="#07090f">${txt}</text>`;
+      } else {
+        svg += `<text x="${vx.toFixed(1)}" y="${(vy + 3).toFixed(1)}" text-anchor="middle"
+                 font-family="Montserrat,sans-serif" font-size="${valueFontSize}" font-weight="800"
+                 fill="${radarColor(p)}">${txt}</text>`;
+      }
     });
   }
 
