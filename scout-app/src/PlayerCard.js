@@ -1084,6 +1084,11 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   const rawCareer = rawMode ? (player.careerRaw??player.careerScore) : player.careerScore;
   const rawPeak   = rawMode ? (player.peakRaw??player.peakScore) : player.peakScore;
   const rawPot    = rawMode ? Math.min((player.careerRaw??player.careerScore)*1.05+2,94) : (player.potentialScore||player.careerScore);
+  // Which season the Peak Score card's number actually came from — same
+  // highest-`.score` lookup PlayerPager.js's own peakSeasonRow() does.
+  const peakSeasonEntry = (player.seasonsDetailAll||[]).filter(s=>s&&s.score!=null)
+    .reduce((a,b)=>(!a||b.score>a.score?b:a), null);
+  const peakSeasonLabel = peakSeasonEntry && peakSeasonEntry.season;
   // In raw mode, league strength for star calculation = 100 (don't apply league context to stars)
   // In normal mode, stars use absolute scale as always
   const seasonRoles=sd.roles||{};
@@ -1427,7 +1432,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
             {/* Score cards with stars */}
             <div style={{display:'grid',gridTemplateColumns:isMobile?'repeat(2,1fr)':'repeat(4,1fr)',gap:8}}>
               <ScoreCard label={rawMode?'Career (Unweighted)':'Career Score'} score={rawMode?rawCareer:player.careerScore} league={rawMode?null:player.league} showStars/>
-              <ScoreCard label={rawMode?'Peak (Unweighted)':'Peak Score'} score={rawMode?rawPeak:player.peakScore} league={rawMode?null:player.league} showStars/>
+              <ScoreCard label={rawMode?'Peak (Unweighted)':'Peak Score'} score={rawMode?rawPeak:player.peakScore} league={rawMode?null:player.league} showStars sub={peakSeasonLabel?`Peak: ${peakSeasonLabel}`:undefined}/>
               <ScoreCard label="Potential" score={player.potentialScore} league={player.league} showStars sub={`ceil: ${(player.potentialCeiling||0).toFixed(1)}`}/>
               <div style={{background:'#0d1624',border:'1px solid #1e2d45',borderRadius:9,padding:'12px',textAlign:'center'}}>
                 <div style={{fontSize:8,fontWeight:700,color:'#475569',letterSpacing:'0.1em',textTransform:'uppercase',marginBottom:5}}>League Strength</div>
@@ -1453,8 +1458,11 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                     {label:'xValue',val:player.xValue!=null?formatMV(player.xValue):'—',color:'#93c5fd',sub:player.xValueMvSource==='model'?'Model estimate':player.xValueMvSource==='wyscout'?'Wyscout':'no MV or model value'},
                     // marketValueSource is 'cies' when there's no real Wyscout MV and
                     // build_players.py fell back to train_xvalue.py's CIES-matched
-                    // estimate (see the NOTE above xvalue_source in build_players.py).
-                    {label:'Actual MV',val:player.marketValue>0?formatMV(player.marketValue):'No MV data',color:'#94a3b8',sub:player.marketValue>0?(player.marketValueSource==='cies'?'CIES estimate':'Wyscout'):''},
+                    // estimate (see the NOTE above xvalue_source in build_players.py) —
+                    // that fallback figure is never shown here any more: this box is
+                    // the real Wyscout/Transfermarkt-listed MV only, "—" when there
+                    // isn't one, same as every player with no listed value at all.
+                    {label:'Wyscout/TM MV',val:(player.marketValue>0&&player.marketValueSource!=='cies')?formatMV(player.marketValue):'—',color:'#94a3b8',sub:''},
                     {label:'Value Gap',val:gapPct!=null?(gapPct>0?'+':'')+gapPct.toFixed(0)+'%':'—',color:gapPct>20?'#22c55e':gapPct<-20?'#ef4444':'#94a3b8',sub:gapPct==null?'':gapPct>20?'Undervalued':gapPct<-20?'Overvalued':'Fair value'},
                   ].map(({label,val,color,sub})=>(
                     <div key={label} style={{background:'#07090f',border:'1px solid #131c2e',borderRadius:7,padding:'10px',textAlign:'center'}}>
@@ -1476,7 +1484,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                   <span>Contract: <strong style={{color:'#c8d4e8'}}>{player.xValueContractYrs ?? '—'}{player.xValueContractYrs!=null?' yrs':''}</strong>{player.isEnglish&&<span style={{marginLeft:6}}>🏴󠁧󠁢󠁥󠁮󠁧󠁿 English +20%</span>}</span>
                 </div>
                 <div style={{marginTop:6,fontSize:9,color:'#334155'}}>
-                  xValue = base MV adjusted by raw league percentile, then × (performance +50%/+30%) × age × nationality × contract. Gap vs {player.marketValueSource==='cies'?'CIES estimate':'Transfermarkt'} listing.
+                  xValue = base MV adjusted by raw league percentile, then × (performance +50%/+30%) × age × nationality × contract. Gap vs Transfermarkt listing.
                 </div>
               </div>
               );

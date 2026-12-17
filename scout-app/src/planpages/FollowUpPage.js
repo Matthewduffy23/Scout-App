@@ -135,8 +135,24 @@ function comparisonRadarHtml(subject, comparePlayer, size, selectedLabels) {
   const rows = labels.map((l, i) => [l, byLabel[l], compareValues[i]]);
   const subA = [subject.team, subject.league].filter(Boolean).join(' · ');
   const subB = comparePlayer ? [comparePlayer.team, comparePlayer.league].filter(Boolean).join(' · ') : '';
-  const svg = dualRadarSvg(rows, subject.name, comparePlayer ? comparePlayer.name : 'No comparison selected', subA, subB);
-  return { html: `<div style="position:relative;width:${size}px;height:${size}px;">${svg}</div>`, hasCompare };
+  // Legend is its own HTML row above the chart, not dualRadarSvg's built-in
+  // in-SVG corner text — that corner text sits right where the topmost
+  // metric's own spoke label lands at this panel's size, and with no
+  // comparison picked its right side used to show the dead "No comparison
+  // selected" filler. Passing '' for all four name/sub args suppresses that
+  // in-SVG text entirely.
+  const legendH = 46;
+  const svg = dualRadarSvg(rows, '', '', '', '');
+  const nameCol = (name, sub, color) => `<div style="min-width:0;max-width:${(size - 24) / 2}px;">
+      <div style="font-size:18px;font-weight:800;color:${color};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(name)}</div>
+      ${sub ? `<div style="font-size:12px;font-weight:600;color:${color};opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(sub)}</div>` : ''}
+    </div>`;
+  const legendHtml = `<div style="display:flex;justify-content:space-between;align-items:flex-start;width:${size}px;height:${legendH}px;gap:16px;">
+      ${nameCol(subject.name, subA, '#C81E1E')}
+      ${comparePlayer ? nameCol(comparePlayer.name, subB, '#1D4ED8') : ''}
+    </div>`;
+  const html = `<div>${legendHtml}<div style="position:relative;width:${size}px;height:${size - legendH}px;">${svg}</div></div>`;
+  return { html, hasCompare };
 }
 
 export function buildFollowUpElement({ player, comparePlayer, physicalData, overlay }) {
@@ -146,11 +162,16 @@ export function buildFollowUpElement({ player, comparePlayer, physicalData, over
   // own top-right corner once that panel's content area started at the same
   // y as the page body, cramping both).
   const subBits = [player.team, player.league].filter(Boolean);
-  const headerHtml = `<div style="position:absolute;left:${margin}px;right:${margin}px;top:22px;height:40px;display:flex;align-items:baseline;justify-content:flex-end;gap:14px;">
-      <span style="font-size:24px;font-weight:800;color:#fff;">${esc(player.name)}</span>
-      ${subBits.length ? `<span style="font-size:16px;color:#8b96ad;">${subBits.map(esc).join(' &middot; ')}</span>` : ''}
+  // Name itself is never allowed to shrink/truncate (flex-shrink:0, nowrap);
+  // the team/league bit ellipsizes instead if the two together ever run past
+  // this strip's width (min-width:0 is what actually lets a flex child
+  // shrink below its own text's natural width — without it text-overflow
+  // never engages at all).
+  const headerHtml = `<div style="position:absolute;left:${margin}px;right:${margin}px;top:18px;min-height:32px;display:flex;align-items:baseline;justify-content:flex-end;gap:14px;flex-wrap:nowrap;overflow:hidden;">
+      <span style="font-size:24px;font-weight:800;color:#fff;white-space:nowrap;flex-shrink:0;">${esc(player.name)}</span>
+      ${subBits.length ? `<span style="font-size:16px;color:#8b96ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;">${subBits.map(esc).join(' &middot; ')}</span>` : ''}
     </div>
-    <div style="position:absolute;left:${margin}px;right:${margin}px;top:66px;height:1px;background:rgba(255,255,255,0.13);"></div>`;
+    <div style="position:absolute;left:${margin}px;right:${margin}px;top:62px;height:1px;background:rgba(255,255,255,0.13);"></div>`;
 
   const bodyTop = 88;
   const rec = physicalRecordFor(player, physicalData);
@@ -226,17 +247,29 @@ export function buildFollowUpElement({ player, comparePlayer, physicalData, over
   } else {
     const belowH = belowMaxH;
     const showGbe = overlay.showGbe;
-    const n = showGbe ? 4 : 3;
     const colGap = 24;
-    const colW = (W - margin * 2 - colGap * (n - 1)) / n;
+    // GBE gets its own wider column — its threshold-bar rows (fixed-width
+    // label + value text either side of the bar) were clipping at their
+    // right edge when squeezed into an equal 1/4 share; giving it more room
+    // than Style/Career/Team Context need is cheaper than trimming its rows.
+    const totalColsW = W - margin * 2 - colGap * (showGbe ? 3 : 2);
+    const gbeColW = showGbe ? 480 : 0;
+    const colW = showGbe ? (totalColsW - gbeColW) / 3 : totalColsW / 3;
     // Content width/height kept inside panelHtml's own 28px/24px padding so
     // nothing placed at these exact dimensions gets clipped by its
     // overflow:hidden — each column previously assumed less padding than the
     // panel actually reserves, overflowing the right/bottom edge.
     const colContentW = colW - 56;
+    const gbeColContentW = gbeColW - 56;
+    // Same role count as the Quick Card Style section (QuickCard.js's own
+    // realRoles: top 6, not an independently-chosen smaller number).
     const roles = player.qcRoleCareerScores || player.qcLatestRoles || {};
-    const ranked = Object.entries(roles).sort((a, b) => b[1] - a[1]).slice(0, 4);
-    const hexScale = 1.15;
+    const ranked = Object.entries(roles).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    // rolesRankedSvgHtml's own height is role-count * a fixed row height, so
+    // at 6 rows (up from 4) a flat 1.15x upscale could run past this panel's
+    // real content-height budget — shrink the scale instead of overflowing.
+    const hexNaturalH = ranked.length * 46 + 8;
+    const hexScale = ranked.length ? Math.min(1.15, belowContentH / hexNaturalH) : 1.15;
     const hexInner = ranked.length
       ? `<div style="transform:scale(${hexScale});transform-origin:top left;">${rolesRankedSvgHtml(colContentW / hexScale, ranked)}</div>`
       : '<div style="color:#5b6478;font-size:20px;">No style data.</div>';
@@ -248,7 +281,7 @@ export function buildFollowUpElement({ player, comparePlayer, physicalData, over
       panelHtml(margin + (colW + colGap) * 2, belowY, colW, belowH, 'Team Context', teamCtxInner),
     ];
     if (showGbe) {
-      cols.push(panelHtml(margin + (colW + colGap) * 3, belowY, colW, belowH, 'GBE Points', gbePanelHtml(player, colContentW, { bordered: false })));
+      cols.push(panelHtml(margin + (colW + colGap) * 3, belowY, gbeColW, belowH, 'GBE Points', gbePanelHtml(player, gbeColContentW, { bordered: false })));
     }
     blocks.push(...cols);
   }

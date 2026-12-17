@@ -1,6 +1,8 @@
-// TargetRolePage.js — "Target Role" plan page, one per target profile
-// (#1, #2…), linked to Position Review's own target profiles
-// (positionReviewStore's groups[group].targetBullets). Quality bar matches
+// TargetRolePage.js — "Target Role" plan page, one per target profile.
+// Two sources: 'review' profiles (#1, #2…) linked to Position Review's own
+// target profiles (positionReviewStore's groups[group].targetBullets), or a
+// free-standing 'custom' profile with its own typed title and position
+// badge, not tied to any Position Review group. Quality bar matches
 // Position Review / Quick Card: #0a0f1c, Montserrat, pink #ff66c4 section
 // accents, nothing smaller than this app's slide-size floor (body 22px,
 // labels 18px, chart labels 18px, chart values 20px bold).
@@ -47,19 +49,43 @@ function positionBadge(formation, slotId) {
 // Wraps onto a second line rather than truncating — a 6-word phrase at 22px
 // in this column can run past one line, and a clipped ellipsis reads worse
 // than a wrap on a page whose whole point is readable, real scouting text.
-function listRowHtml(text, icon, color) {
-  return `<div style="display:flex;align-items:flex-start;gap:10px;margin-bottom:14px;">
-      <span style="width:24px;height:24px;border-radius:6px;background:${color}22;border:1px solid ${color};color:${color};
-          display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;flex-shrink:0;margin-top:1px;">${icon}</span>
-      <span style="font-size:22px;font-weight:700;color:#e4e9f4;line-height:1.2;">${esc(text)}</span>
+// `scale` shrinks the row's text/icon/spacing together, same lever the body
+// text uses, so a long must-have/nice-to-have list shrinks in step with the
+// rest of the card instead of being the one thing left to overflow it.
+function listRowHtml(text, icon, color, scale) {
+  const fs = Math.round(22 * scale), iconSize = Math.round(24 * scale), mb = Math.round(14 * scale);
+  return `<div style="display:flex;align-items:flex-start;gap:10px;margin-bottom:${mb}px;">
+      <span style="width:${iconSize}px;height:${iconSize}px;border-radius:6px;background:${color}22;border:1px solid ${color};color:${color};
+          display:flex;align-items:center;justify-content:center;font-size:${Math.round(13 * scale)}px;font-weight:800;flex-shrink:0;margin-top:1px;">${icon}</span>
+      <span style="font-size:${fs}px;font-weight:700;color:#e4e9f4;line-height:1.2;">${esc(text)}</span>
     </div>`;
 }
+// Word count across every field on the card, weighting each must/nice-to-have
+// row by a flat overhead (icon + padding take vertical space regardless of
+// how short the text is) — the single number both buildTargetRoleElement's
+// own scale-down and the editor's "still too long" warning are driven from,
+// so the two never disagree about what counts as long.
+export function targetRoleTotalWords(profile) {
+  const mustHaves = (profile.mustHaves || []).filter(t => t && t.trim());
+  const niceToHaves = (profile.niceToHaves || []).filter(t => t && t.trim());
+  const listWords = [...mustHaves, ...niceToHaves].reduce((s, t) => s + wordsOf(t).length, 0);
+  const listOverhead = (mustHaves.length + niceToHaves.length) * 3;
+  return wordsOf(profile.role).length + wordsOf(profile.roleInTeam).length
+    + wordsOf(profile.inPossession).length + wordsOf(profile.outOfPossession).length + wordsOf(profile.financesAge).length
+    + listWords + listOverhead;
+}
+// Past this point even the smallest tier below is unlikely to keep everything
+// inside the card without the overflow:hidden backstop quietly dropping the
+// tail — the editor surfaces this as a warning rather than letting it clip silently.
+export const TARGET_ROLE_OVERFLOW_WARN_WORDS = 300;
 // A few discrete tiers rather than a continuous formula — "shrink slightly"
 // per the brief, not a precise fit algorithm; the card's own overflow:hidden
 // is still the last-resort backstop for a genuinely pathological amount of text.
 function textScaleFor(totalWords) {
-  if (totalWords > 200) return 0.8;
-  if (totalWords > 140) return 0.9;
+  if (totalWords > 260) return 0.68;
+  if (totalWords > 220) return 0.76;
+  if (totalWords > 180) return 0.84;
+  if (totalWords > 140) return 0.92;
   return 1;
 }
 
@@ -71,16 +97,19 @@ function textScaleFor(totalWords) {
 function fieldRowHtml(label, text, maxWords, scale) {
   const words = capWords(text, maxWords);
   if (!words) return '';
-  return `<div style="margin-bottom:24px;">
+  return `<div style="margin-bottom:${Math.round(24 * scale)}px;">
       <div style="font-size:18px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.05em;margin-bottom:7px;">${esc(label)}</div>
       <div style="font-size:${Math.round(24 * scale)}px;color:#e4e9f4;line-height:1.36;font-weight:600;">${esc(words)}</div>
     </div>`;
 }
 
-export function buildTargetRoleElement({ team, allTeams, players, group, idx, bullet, profile }) {
-  const title = `#${idx + 1} ${GROUP_LABELS[group] || group}`;
+export function buildTargetRoleElement({ team, allTeams, players, displayTitle, roleGroup, bullet, profile }) {
+  const title = displayTitle;
   const pr = PRIORITY.find(p => p.key === bullet.importance);
-  const badge = positionBadge(profile.formation, profile.slotId);
+  // Badge is either typed free text (custom profiles, or anyone who just
+  // wants to override it) or chosen via the formation/slot pickers — typed
+  // wins when both are set, since it's the more deliberate of the two.
+  const badge = (profile.badgeOverride || '').trim() || positionBadge(profile.formation, profile.slotId);
   const crestUrl = teamCrest(team.team);
   const logoUrl = leagueLogo(team.league), flagUrl = leagueFlag(team.league);
   const leagueName = esc(leagueDisplayName ? leagueDisplayName(team.league) : team.league);
@@ -111,15 +140,20 @@ export function buildTargetRoleElement({ team, allTeams, players, group, idx, bu
   const bodyTop = 126 + 24;
   const cardW = 820;
   const cardH = H - bodyTop - 24;
+  const mustHaves = profile.mustHaves.filter(t => t && t.trim()).slice(0, 4);
+  const niceToHaves = profile.niceToHaves.filter(t => t && t.trim()).slice(0, 4);
   // Long text shrinks a little rather than overlapping the section below it
-  // — the brief's own "if text is long, shrink slightly rather than overlap".
-  const totalWords = wordsOf(profile.role).length + wordsOf(profile.inPossession).length
-    + wordsOf(profile.outOfPossession).length + wordsOf(profile.financesAge).length;
+  // — the brief's own "if text is long, shrink slightly rather than overlap"
+  // — and the lists are weighed in too now, since a full 4+4 list of
+  // must/nice-to-haves was the actual case that used to run off the bottom.
+  const totalWords = targetRoleTotalWords(profile);
   const scale = textScaleFor(totalWords);
   const roleWords = capWords(profile.role, 40);
+  const roleInTeamWords = capWords(profile.roleInTeam, 14);
   const roleHtml = roleWords
-    ? `<div style="font-size:${Math.round(32 * scale)}px;font-weight:800;color:#fff;line-height:1.28;margin-bottom:24px;">${esc(roleWords)}</div>
-       <div style="height:1px;background:rgba(255,255,255,0.13);margin-bottom:24px;"></div>`
+    ? `<div style="font-size:${Math.round(32 * scale)}px;font-weight:800;color:#fff;line-height:1.28;${roleInTeamWords ? 'margin-bottom:6px;' : `margin-bottom:${Math.round(24 * scale)}px;`}">${esc(roleWords)}</div>
+       ${roleInTeamWords ? `<div style="font-size:${Math.round(19 * scale)}px;font-weight:600;color:#9aa3b8;margin-bottom:${Math.round(24 * scale)}px;">${esc(roleInTeamWords)}</div>` : ''}
+       <div style="height:1px;background:rgba(255,255,255,0.13);margin-bottom:${Math.round(24 * scale)}px;"></div>`
     : '';
   const rowsHtml = [
     fieldRowHtml((profile.inPossessionLabel || '').trim() || 'In possession', profile.inPossession, 60, scale),
@@ -127,16 +161,14 @@ export function buildTargetRoleElement({ team, allTeams, players, group, idx, bu
     fieldRowHtml((profile.financesAgeLabel || '').trim() || 'Finances & age', profile.financesAge, 60, scale),
   ].filter(Boolean).join('');
 
-  const mustHaves = profile.mustHaves.filter(t => t && t.trim()).slice(0, 4);
-  const niceToHaves = profile.niceToHaves.filter(t => t && t.trim()).slice(0, 4);
-  const listsHtml = (mustHaves.length || niceToHaves.length) ? `<div style="display:flex;gap:40px;margin-top:10px;">
+  const listsHtml = (mustHaves.length || niceToHaves.length) ? `<div style="display:flex;gap:40px;margin-top:${Math.round(10 * scale)}px;">
       <div style="flex:1;min-width:0;">
         <div style="font-size:16px;font-weight:800;color:#fff;text-transform:uppercase;letter-spacing:.05em;margin-bottom:12px;">Must-haves</div>
-        ${mustHaves.length ? mustHaves.map(t => listRowHtml(capWords(t, 6), '&#10003;', '#4ade80')).join('') : '<span style="color:#4b5468;font-size:18px;">None set.</span>'}
+        ${mustHaves.length ? mustHaves.map(t => listRowHtml(capWords(t, 6), '&#10003;', '#4ade80', scale)).join('') : '<span style="color:#4b5468;font-size:18px;">None set.</span>'}
       </div>
       <div style="flex:1;min-width:0;">
         <div style="font-size:16px;font-weight:800;color:#8b96ad;text-transform:uppercase;letter-spacing:.05em;margin-bottom:12px;">Nice-to-haves</div>
-        ${niceToHaves.length ? niceToHaves.map(t => listRowHtml(capWords(t, 6), '&#43;', '#93c5fd')).join('') : '<span style="color:#4b5468;font-size:18px;">None set.</span>'}
+        ${niceToHaves.length ? niceToHaves.map(t => listRowHtml(capWords(t, 6), '&#43;', '#93c5fd', scale)).join('') : '<span style="color:#4b5468;font-size:18px;">None set.</span>'}
       </div>
     </div>` : '';
 
@@ -164,11 +196,11 @@ export function buildTargetRoleElement({ team, allTeams, players, group, idx, bu
       <span style="font-size:24px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.04em;">Role Demand</span>
     </div>`;
 
-  const roleGroup = GROUP_TO_ROLE[group] || 'CM';
-  const teamRows = teamStyleRadarData(team, allTeams, roleGroup).map(r => [r.label.toUpperCase(), r.pct]);
-  const roleRows = roleDemandRadarData(team, allTeams, players, roleGroup).map(r => [r.label.toUpperCase(), r.pct]);
+  const rGroup = roleGroup || 'CM';
+  const teamRows = teamStyleRadarData(team, allTeams, rGroup).map(r => [r.label.toUpperCase(), r.pct]);
+  const roleRows = roleDemandRadarData(team, allTeams, players, rGroup).map(r => [r.label.toUpperCase(), r.pct]);
   const legendY = radarY + radarSize + 20;
-  const defaultCaption = `Team style and role demands vs ${leagueName} ${ROLE_GROUP_LABELS[roleGroup] || ''}s`;
+  const defaultCaption = `Team style and role demands vs ${leagueName} ${ROLE_GROUP_LABELS[rGroup] || ''}s`;
   const captionText = (profile.captionText && profile.captionText.trim()) ? profile.captionText.trim() : defaultCaption;
   const radarHtml = `<div style="position:absolute;left:${radarX}px;top:${radarY}px;width:${radarSize}px;height:${radarSize}px;">${splitRoleRadarSvg(radarSize, radarSize, teamRows, roleRows, { labelFontSize: 18 })}</div>
       <div style="position:absolute;left:${radarX}px;top:${legendY}px;width:${radarSize}px;">${splitRadarLegendHtml()}</div>
@@ -201,25 +233,44 @@ function WordCounter({ count, max }) {
 export default function TargetRolePage({ players, allTeams, initialTeam, onClose, onBack }) {
   const isMobile = useIsMobile();
   const team = initialTeam;
+  // 'review' = the existing 3-slot-per-group flow, linked to Position
+  // Review's own target bullets. 'custom' = a free-standing profile with its
+  // own typed title and position badge, not tied to any Position Review group
+  // — stored under its own generated id instead of a group:idx slot.
+  const [mode, setMode] = useState('review');
   const [group, setGroup] = useState('CB');
   const [idx, setIdx] = useState(0);
+  const [customId, setCustomId] = useState(null);
+  const [newCustomTitle, setNewCustomTitle] = useState('');
   const [store, setStore] = useState({});
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
 
   const reviewOverlay = useMemo(() => (team ? positionReviewStore.load(team) : null), [team && team.team, team && team.league]);
   const bullets = (reviewOverlay && reviewOverlay.groups && reviewOverlay.groups[group] && reviewOverlay.groups[group].targetBullets) || [];
-  const bullet = bullets[idx] || { name: '', importance: null };
+  const bullet = mode === 'review' ? (bullets[idx] || { name: '', importance: null }) : { name: '', importance: null };
 
   useEffect(() => {
     if (!team) return;
     setStore(targetRoleStore.load(team) || {});
   }, [team && team.team, team && team.league, team && team.season]);
 
-  const key = profileKey(group, idx);
-  const profile = { ...emptyTargetRoleProfile(), formation: '4-2-3-1', slotId: GROUP_DEFAULT_SLOT[group], ...(store[key] || {}) };
+  const customList = store.__customList || [];
+  useEffect(() => {
+    if (mode === 'custom' && !customId && customList.length) setCustomId(customList[0].id);
+  }, [mode, customId, customList]);
 
-  const patchProfile = (p) => setStore(s => ({ ...s, [key]: { ...profile, ...p } }));
+  const key = mode === 'custom' ? (customId ? `custom:${customId}` : null) : profileKey(group, idx);
+  const baseDefaults = mode === 'custom'
+    ? { formation: '4-2-3-1', slotId: (FORMATIONS['4-2-3-1'] || [])[0]?.id || '', roleGroup: 'CB' }
+    : { formation: '4-2-3-1', slotId: GROUP_DEFAULT_SLOT[group], roleGroup: GROUP_TO_ROLE[group] || 'CB' };
+  const profile = { ...emptyTargetRoleProfile(), ...baseDefaults, ...((key && store[key]) || {}) };
+  const customEntry = mode === 'custom' ? customList.find(c => c.id === customId) : null;
+  const displayTitle = mode === 'custom'
+    ? (customEntry ? customEntry.title : 'New Target Profile')
+    : `#${idx + 1} ${GROUP_LABELS[group] || group}`;
+
+  const patchProfile = (p) => { if (key) setStore(s => ({ ...s, [key]: { ...profile, ...p } })); };
   const setListItem = (field, i, value) => {
     const next = profile[field].slice();
     next[i] = value;
@@ -227,8 +278,31 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
   };
   const save = () => { if (team) targetRoleStore.save(team, store); };
 
+  const addCustomProfile = () => {
+    const title = newCustomTitle.trim();
+    if (!title) return;
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setStore(s => ({ ...s, __customList: [...(s.__customList || []), { id, title }] }));
+    setCustomId(id);
+    setNewCustomTitle('');
+  };
+  const renameCustomProfile = (id, title) => {
+    setStore(s => ({ ...s, __customList: (s.__customList || []).map(c => (c.id === id ? { ...c, title } : c)) }));
+  };
+  const deleteCustomProfile = (id) => {
+    setStore(s => {
+      const next = { ...s, __customList: (s.__customList || []).filter(c => c.id !== id) };
+      delete next[`custom:${id}`];
+      return next;
+    });
+    if (customId === id) setCustomId(null);
+  };
+
+  const totalWords = targetRoleTotalWords(profile);
+  const overflowWarning = totalWords > TARGET_ROLE_OVERFLOW_WARN_WORDS;
+
   const handleDownload = async () => {
-    if (!team) return;
+    if (!team || !key) return;
     setDownloading(true); setError('');
     let el = null;
     try {
@@ -236,7 +310,7 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
       const urls = [teamCrest(team.team), leagueLogo(team.league), leagueFlag(team.league)];
       const images = await preloadImages(urls.filter(Boolean));
       setSharedImageMap(images);
-      el = buildTargetRoleElement({ team, allTeams, players, group, idx, bullet, profile });
+      el = buildTargetRoleElement({ team, allTeams, players, displayTitle, roleGroup: profile.roleGroup, bullet, profile });
       const cardNode = el.querySelector('#tr-root') || el;
       const opts = {
         width: W, height: H, pixelRatio: 1, backgroundColor: BG,
@@ -245,7 +319,8 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
       };
       await toPng(cardNode, opts);
       const dataUrl = await toPng(cardNode, opts);
-      await deliverPng(dataUrl, `${String(team.team).replace(/\s+/g, '_')}_target_role_${group}_${idx + 1}.png`);
+      const fileTag = mode === 'custom' ? displayTitle.replace(/\s+/g, '_') : `${group}_${idx + 1}`;
+      await deliverPng(dataUrl, `${String(team.team).replace(/\s+/g, '_')}_target_role_${fileTag}.png`);
     } catch (e) {
       console.error('[TargetRolePage] download failed:', e);
       setError(String((e && e.message) || e));
@@ -272,31 +347,99 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
         {team && (
           <>
             <div style={UI.block}>
-              <label style={UI.label}>Position group (linked to Position Review's target profiles)</label>
-              <select style={UI.select} value={group} onChange={e => { setGroup(e.target.value); setIdx(0); }}>
-                {GROUP_ORDER.map(g => <option key={g} value={g}>{GROUP_LABELS[g]}</option>)}
-              </select>
-            </div>
-            <div style={UI.block}>
-              <label style={UI.label}>Target profile slot</label>
+              <label style={UI.label}>Source</label>
               <div style={{ display: 'flex', gap: 6 }}>
-                {[0, 1, 2].map(i => (
-                  <button key={i} onClick={() => setIdx(i)}
-                    style={{ flex: 1, padding: '6px 0', borderRadius: 5, cursor: 'pointer', fontSize: 11, fontWeight: 700,
-                             border: `1px solid ${idx === i ? '#3b7de8' : '#1e2d45'}`,
-                             background: idx === i ? '#0e2040' : 'transparent',
-                             color: idx === i ? '#93c5fd' : '#8b98ad' }}>#{i + 1}{bullets[i] && bullets[i].name ? '' : ' (empty)'}</button>
+                {[['review', 'Position Review'], ['custom', 'Custom']].map(([m, label]) => (
+                  <button key={m} onClick={() => setMode(m)}
+                    style={{ flex: 1, padding: '7px 0', borderRadius: 6, cursor: 'pointer', fontSize: 11.5, fontWeight: 700,
+                             border: `1px solid ${mode === m ? '#3b7de8' : '#1e2d45'}`,
+                             background: mode === m ? '#0e2040' : 'transparent',
+                             color: mode === m ? '#93c5fd' : '#8b98ad' }}>{label}</button>
                 ))}
               </div>
-              {bullet.name && <div style={UI.note}>From Position Review: "{bullet.name}"{bullet.importance ? ` · ${bullet.importance}` : ''}</div>}
-              {!bullet.name && <div style={UI.note}>No matching Position Review target profile — set one there to seed the importance chip, or fill this in standalone.</div>}
             </div>
 
+            {mode === 'review' ? (
+              <>
+                <div style={UI.block}>
+                  <label style={UI.label}>Position group (linked to Position Review's target profiles)</label>
+                  <select style={UI.select} value={group} onChange={e => { setGroup(e.target.value); setIdx(0); }}>
+                    {GROUP_ORDER.map(g => <option key={g} value={g}>{GROUP_LABELS[g]}</option>)}
+                  </select>
+                </div>
+                <div style={UI.block}>
+                  <label style={UI.label}>Target profile slot</label>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {[0, 1, 2].map(i => (
+                      <button key={i} onClick={() => setIdx(i)}
+                        style={{ flex: 1, padding: '6px 0', borderRadius: 5, cursor: 'pointer', fontSize: 11, fontWeight: 700,
+                                 border: `1px solid ${idx === i ? '#3b7de8' : '#1e2d45'}`,
+                                 background: idx === i ? '#0e2040' : 'transparent',
+                                 color: idx === i ? '#93c5fd' : '#8b98ad' }}>#{i + 1}{bullets[i] && bullets[i].name ? '' : ' (empty)'}</button>
+                    ))}
+                  </div>
+                  {bullet.name && <div style={UI.note}>From Position Review: "{bullet.name}"{bullet.importance ? ` · ${bullet.importance}` : ''}</div>}
+                  {!bullet.name && <div style={UI.note}>No matching Position Review target profile — set one there to seed the importance chip, or fill this in standalone.</div>}
+                </div>
+              </>
+            ) : (
+              <div style={UI.block}>
+                <label style={UI.label}>Custom target profiles</label>
+                {customList.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 8 }}>
+                    {customList.map(c => (
+                      <div key={c.id} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                        <button onClick={() => setCustomId(c.id)}
+                          style={{ flex: 1, textAlign: 'left', padding: '6px 8px', borderRadius: 5, cursor: 'pointer', fontSize: 11, fontWeight: 700,
+                                   border: `1px solid ${customId === c.id ? '#3b7de8' : '#1e2d45'}`,
+                                   background: customId === c.id ? '#0e2040' : 'transparent',
+                                   color: customId === c.id ? '#93c5fd' : '#c8d2e0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.title}</button>
+                        <button onClick={() => deleteCustomProfile(c.id)} title="Delete"
+                          style={{ background: 'none', border: '1px solid #1e2d45', borderRadius: 5, color: '#f87171', fontSize: 10, padding: '5px 8px', cursor: 'pointer' }}>✕</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <input style={{ ...UI.input, flex: 1 }} value={newCustomTitle} onChange={e => setNewCustomTitle(e.target.value)}
+                    placeholder="e.g. Emmanuel Fernandez Replacement" onKeyDown={e => { if (e.key === 'Enter') addCustomProfile(); }} />
+                  <button onClick={addCustomProfile} disabled={!newCustomTitle.trim()}
+                    style={{ padding: '0 12px', borderRadius: 6, border: '1px solid #1e2d45', cursor: newCustomTitle.trim() ? 'pointer' : 'default',
+                             background: newCustomTitle.trim() ? '#3b7de8' : 'transparent', color: newCustomTitle.trim() ? '#fff' : '#5b6478', fontSize: 11, fontWeight: 700 }}>+ New</button>
+                </div>
+                {customId && (
+                  <>
+                    <label style={{ ...UI.label, marginTop: 8 }}>Title</label>
+                    <input style={{ ...UI.input }} value={customEntry ? customEntry.title : ''}
+                      onChange={e => renameCustomProfile(customId, e.target.value)} />
+                    <label style={{ ...UI.label, marginTop: 8 }}>Role group (drives the Team Style/Role Demand radar)</label>
+                    <select style={UI.select} value={profile.roleGroup} onChange={e => patchProfile({ roleGroup: e.target.value })}>
+                      {Object.keys(ROLE_GROUP_LABELS).map(k => <option key={k} value={k}>{ROLE_GROUP_LABELS[k]}</option>)}
+                    </select>
+                  </>
+                )}
+                {!customList.length && <div style={UI.note}>No custom profiles yet — type a title above and click + New.</div>}
+              </div>
+            )}
+
+            {overflowWarning && (
+              <div style={{ ...UI.note, color: '#fbbf24', background: '#2d1a00', border: '1px solid #92400e', borderRadius: 6, padding: '6px 8px' }}>
+                ⚠ This profile has a lot of text ({totalWords} words) — even shrunk down it may run tight on the card. Consider trimming a section.
+              </div>
+            )}
+
+            {!key && <div style={UI.note}>Pick or add a custom profile above to start editing it.</div>}
+
+            {key && <>
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
               <label style={UI.label}>Role brief (max 40 words, blank hides this section)</label>
               <textarea style={{ ...UI.input, minHeight: 50, resize: 'vertical', fontFamily: 'inherit', marginBottom: 2 }}
                 value={profile.role} onChange={e => patchProfile({ role: e.target.value })} />
               <WordCounter count={wordsOf(profile.role).length} max={40} />
+
+              <label style={{ ...UI.label, marginTop: 8 }}>Role in team (optional, e.g. "Starting LCB beside Taylor")</label>
+              <input style={{ ...UI.input }} value={profile.roleInTeam} onChange={e => patchProfile({ roleInTeam: e.target.value })} />
+              <WordCounter count={wordsOf(profile.roleInTeam).length} max={14} />
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 10 }}>
                 <input style={{ ...UI.input, flex: 1, fontSize: 10.5 }} value={profile.inPossessionLabel}
@@ -337,13 +480,15 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Position badge</label>
+              <label style={UI.label}>Position badge — choose from a formation, or type your own (typed wins)</label>
               <select style={{ ...UI.select, marginBottom: 6 }} value={profile.formation} onChange={e => patchProfile({ formation: e.target.value, slotId: (FORMATIONS[e.target.value] || [])[0]?.id || '' })}>
                 {Object.keys(FORMATIONS).map(f => <option key={f} value={f}>{f}</option>)}
               </select>
-              <select style={UI.select} value={profile.slotId} onChange={e => patchProfile({ slotId: e.target.value })}>
+              <select style={{ ...UI.select, marginBottom: 6 }} value={profile.slotId} onChange={e => patchProfile({ slotId: e.target.value })}>
                 {slots.map(s => <option key={s.id} value={s.id}>{s.label} ({s.id})</option>)}
               </select>
+              <input style={{ ...UI.input }} value={profile.badgeOverride} onChange={e => patchProfile({ badgeOverride: e.target.value })}
+                placeholder="Type to override, e.g. LCB" />
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
@@ -352,6 +497,7 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
                 value={profile.captionText} onChange={e => patchProfile({ captionText: e.target.value })}
                 placeholder={`Team style and role demands vs ${team.league || 'the league'}...`} />
             </div>
+            </>}
 
             <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
               <button onClick={save} style={{ flex: 1, padding: '8px 0', borderRadius: 6, border: '1px solid #1e2d45', background: 'transparent', color: '#93c5fd', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>💾 Save for this club</button>
@@ -359,10 +505,10 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
 
             {error && <div style={{ ...UI.note, color: '#f87171' }}>{error}</div>}
 
-            <button onClick={handleDownload} disabled={downloading}
-              style={{ width: '100%', padding: '10px 0', borderRadius: 8, border: 'none', cursor: downloading ? 'default' : 'pointer',
-                       background: downloading ? '#1e2d45' : '#3b7de8', color: '#fff', fontWeight: 800, fontSize: 12.5 }}>
-              {downloading ? 'Working…' : 'Download Target Role (1920×1080)'}
+            <button onClick={handleDownload} disabled={downloading || !key}
+              style={{ width: '100%', padding: '10px 0', borderRadius: 8, border: 'none', cursor: (downloading || !key) ? 'default' : 'pointer',
+                       background: (downloading || !key) ? '#1e2d45' : '#3b7de8', color: '#fff', fontWeight: 800, fontSize: 12.5 }}>
+              {downloading ? 'Working…' : !key ? 'Pick or add a profile first' : 'Download Target Role (1920×1080)'}
             </button>
           </>
         )}

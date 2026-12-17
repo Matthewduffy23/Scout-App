@@ -82,14 +82,48 @@ function leagueRank(team, allTeams, group, name, invert) {
 
 // A tidy metric | value | league-rank table row — thin hairline under each
 // row, no boxed card, reads like a clean stats sheet rather than a tile grid.
-function keyNumberRowHtml(label, decimals, r, isLast) {
-  const valText = r.value != null ? r.value.toFixed(decimals) : '—';
-  const rankText = r.rank != null ? `${ordinal(r.rank)} / ${r.size}` : '—';
-  return `<div style="display:flex;align-items:center;padding:12px 0;${isLast ? '' : 'border-bottom:1px solid rgba(255,255,255,0.07);'}">
+// Takes already-formatted display strings (not a raw value+decimals) so the
+// same row renderer covers both the auto-computed presets and fully custom,
+// freely-typed rows.
+function keyNumberRowHtml(label, valText, rankText, rankCol, isLast) {
+  return `<div style="display:flex;align-items:center;padding:14px 0;${isLast ? '' : 'border-bottom:1px solid rgba(255,255,255,0.07);'}">
       <div style="flex:1;font-size:19px;font-weight:700;color:#c8d2e0;">${esc(label)}</div>
       <div style="width:110px;text-align:right;font-size:22px;font-weight:800;color:#fff;">${esc(valText)}</div>
-      <div style="width:150px;text-align:right;font-size:18px;font-weight:700;color:${rankColor(r.rank, r.size)};">${esc(rankText)}</div>
+      <div style="width:150px;text-align:right;font-size:18px;font-weight:700;color:${rankCol};">${esc(rankText)}</div>
     </div>`;
+}
+// The 4 auto-computed metrics this table has always shown — still the
+// default row set when the user hasn't touched keyNumberRows at all.
+// Exported so the editor sidebar can show the same placeholders/labels.
+export const KEY_NUMBER_PRESETS = {
+  xg: { label: 'xG per 90', decimals: 2, compute: (team, allTeams) => leagueRank(team, allTeams, 'Attack', 'xG', false) },
+  xga: { label: 'xGA per 90', decimals: 2, compute: (team, allTeams) => leagueRank(team, allTeams, 'Defence', 'xG Against', true) },
+  poss: { label: 'Possession %', decimals: 1, compute: (team, allTeams) => leagueRank(team, allTeams, 'Possession', 'Possession', false) },
+  ppda: { label: 'PPDA', decimals: 1, compute: (team, allTeams) => leagueRank(team, allTeams, 'Pressing', 'PPDA', true) },
+};
+export function defaultKeyNumberRows() {
+  return Object.keys(KEY_NUMBER_PRESETS).map(source => ({ id: source, source, label: '', valueText: '', rankText: '' }));
+}
+// Resolves one row to its final label/value/rank/colour — a preset row's own
+// typed overrides win field-by-field over its auto-computed default; a
+// custom row (no matching preset) is manual end to end, "—" until typed.
+function resolveKeyNumberRow(row, team, allTeams) {
+  const preset = KEY_NUMBER_PRESETS[row.source];
+  if (preset) {
+    const r = preset.compute(team, allTeams);
+    return {
+      label: (row.label && row.label.trim()) || preset.label,
+      valueText: (row.valueText && row.valueText.trim()) || (r.value != null ? r.value.toFixed(preset.decimals) : '—'),
+      rankText: (row.rankText && row.rankText.trim()) || (r.rank != null ? `${ordinal(r.rank)} / ${r.size}` : '—'),
+      rankCol: (row.rankText && row.rankText.trim()) ? '#fff' : rankColor(r.rank, r.size),
+    };
+  }
+  return {
+    label: (row.label && row.label.trim()) || 'Metric',
+    valueText: (row.valueText && row.valueText.trim()) || '—',
+    rankText: (row.rankText && row.rankText.trim()) || '—',
+    rankCol: '#fff',
+  };
 }
 
 function swItemsHtml(items, positive) {
@@ -119,7 +153,11 @@ function ringDefaultLabel(r) {
   return from === to ? `${ordinal(from)} place` : `Avg ${ordinal(from)}-${ordinal(to)}`;
 }
 function customRingLegendHtml(rings) {
-  const items = (rings || []).filter(r => r && r.color);
+  // hideLabel keeps the dashed line itself on the radar (that's driven by
+  // `benchmarks`, computed separately) but drops just this chip from the
+  // legend — for when the colour alone is enough and 4 lines' worth of text
+  // would be more clutter than help.
+  const items = (rings || []).filter(r => r && r.color && !r.hideLabel);
   if (!items.length) return '';
   return `<div style="display:flex;gap:20px;flex-wrap:wrap;margin-top:10px;">
       ${items.map(r => `<div style="display:flex;align-items:center;gap:7px;">
@@ -144,34 +182,41 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   if (overlay.showSnapshot) {
     const posRank = team.pointsRank, leagueSize = team.leagueSize;
     const xposRank = team.xPointsRank;
+    const ov = overlay.snapshotOverrides || {};
+    const posText = (ov.position && ov.position.trim()) || (posRank != null ? ordinal(posRank) : '—');
+    const xposText = (ov.xPosition && ov.xPosition.trim()) || (xposRank != null ? ordinal(xposRank) : '—');
+    const wdlText = (ov.wdl && ov.wdl.trim()) || `${team.wins ?? '—'}-${team.draws ?? '—'}-${team.losses ?? '—'}`;
+    const gfgaText = (ov.gfga && ov.gfga.trim()) || `${team.goalsFor ?? '—'}:${team.goalsAgainst ?? '—'}`;
     snapshotHtml = `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${y}px;width:${cardW}px;display:flex;gap:54px;">
-        ${statStripItemHtml(posRank != null ? ordinal(posRank) : '—', rankColor(posRank, leagueSize), `Position / ${leagueSize || '—'}`)}
-        ${statStripItemHtml(xposRank != null ? ordinal(xposRank) : '—', rankColor(xposRank, leagueSize), `xPosition / ${leagueSize || '—'}`)}
-        ${statStripItemHtml(`${team.wins ?? '—'}-${team.draws ?? '—'}-${team.losses ?? '—'}`, '#fff', 'W-D-L')}
-        ${statStripItemHtml(`${team.goalsFor ?? '—'}:${team.goalsAgainst ?? '—'}`, '#fff', 'GF:GA')}
+        ${statStripItemHtml(posText, (ov.position && ov.position.trim()) ? '#fff' : rankColor(posRank, leagueSize), `Position / ${leagueSize || '—'}`)}
+        ${statStripItemHtml(xposText, (ov.xPosition && ov.xPosition.trim()) ? '#fff' : rankColor(xposRank, leagueSize), `xPosition / ${leagueSize || '—'}`)}
+        ${statStripItemHtml(wdlText, '#fff', 'W-D-L')}
+        ${statStripItemHtml(gfgaText, '#fff', 'GF:GA')}
       </div>`;
-    y += 96;
+    y += 104;
   }
 
   let keyNumbersHtml = '';
   if (overlay.showKeyNumbers) {
-    const xg = leagueRank(team, allTeams, 'Attack', 'xG', false);
-    const xga = leagueRank(team, allTeams, 'Defence', 'xG Against', true);
-    const poss = leagueRank(team, allTeams, 'Possession', 'Possession', false);
-    const ppda = leagueRank(team, allTeams, 'Pressing', 'PPDA', true);
-    const tableHeadH = 38, rowH = 46, tableH = tableHeadH + rowH * 4;
+    const keyRows = (overlay.keyNumberRows && overlay.keyNumberRows.length) ? overlay.keyNumberRows : defaultKeyNumberRows();
+    // Generous per-row/head height — the actual rendered row is ~50px once
+    // its own padding + line-height are counted, and a too-tight estimate
+    // here is exactly what let the next block start before this table had
+    // really finished, overlapping it.
+    const tableHeadH = 44, rowH = 52, tableH = tableHeadH + rowH * keyRows.length;
+    const rowsHtml = keyRows.map((row, i) => {
+      const r = resolveKeyNumberRow(row, team, allTeams);
+      return keyNumberRowHtml(r.label, r.valueText, r.rankText, r.rankCol, i === keyRows.length - 1);
+    }).join('');
     keyNumbersHtml = `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${y}px;width:${cardW}px;">
-        <div style="display:flex;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.18);">
+        <div style="display:flex;padding-bottom:12px;border-bottom:1px solid rgba(255,255,255,0.18);">
           <div style="flex:1;font-size:14px;font-weight:800;color:#5b6478;text-transform:uppercase;letter-spacing:.06em;">Key numbers</div>
           <div style="width:110px;text-align:right;font-size:14px;font-weight:800;color:#5b6478;text-transform:uppercase;letter-spacing:.06em;">Value</div>
           <div style="width:150px;text-align:right;font-size:14px;font-weight:800;color:#5b6478;text-transform:uppercase;letter-spacing:.06em;">League rank</div>
         </div>
-        ${keyNumberRowHtml('xG per 90', 2, xg)}
-        ${keyNumberRowHtml('xGA per 90', 2, xga)}
-        ${keyNumberRowHtml('Possession %', 1, poss)}
-        ${keyNumberRowHtml('PPDA', 1, ppda, true)}
+        ${rowsHtml}
       </div>`;
-    y += tableH + 28;
+    y += tableH + 36;
   }
   const cardY = y;
 
@@ -217,14 +262,17 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   // Bigger, filling the right side; smaller label text so the full 12-metric
   // set fits neatly around it without touching the wedges or each other
   // (layoutRadarLabels' own collision-avoidance still backstops this).
-  // Selectable metric subset + any number of user-defined dashed reference
-  // rings ("team in position N" or "average of positions X-Y").
-  const radarSize = 880;
+  // Selectable metric subset + up to 4 user-defined dashed reference rings
+  // ("team in position N" or "average of positions X-Y"). radarSize/radarY
+  // leave a fixed ~100px legend budget below the radar (percentile row +
+  // up to 4 ring chips wrapped to 2 lines) so the legend is never the thing
+  // that runs past the bottom of the canvas.
+  const radarSize = 840;
   const radarX = W - PAGE_MARGIN_X - radarSize;
-  const radarY = 140;
+  const radarY = 118;
   const metricLabels = (overlay.radarMetrics && overlay.radarMetrics.length) ? overlay.radarMetrics : null;
   const radarRows = performanceRadarRows(team, allTeams, metricLabels);
-  const rings = overlay.customRings || [];
+  const rings = (overlay.customRings || []).slice(0, 4);
   const benchmarks = rings.map(r => {
     const from = Number(r.fromRank) || 1, to = Number(r.toRank) || from;
     const vals = performanceCustomRingRows(team, allTeams, from, to, metricLabels);
@@ -234,7 +282,7 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
     wrapLabels: true, fontSize: 15, fontWeight: 800, wrapChars: 16, labelGap: 30, benchmarks,
   });
   const radarHtml = `<div style="position:absolute;left:${radarX}px;top:${radarY}px;width:${radarSize}px;height:${radarSize}px;">${radarSvg}</div>
-      <div style="position:absolute;left:${radarX}px;top:${radarY + radarSize + 14}px;width:${radarSize}px;">
+      <div style="position:absolute;left:${radarX}px;top:${radarY + radarSize + 16}px;width:${radarSize}px;">
         ${percentileLegendHtml()}${customRingLegendHtml(rings)}
       </div>`;
 
@@ -287,7 +335,8 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
     patch({ radarMetrics: next });
   };
   const addRing = () => {
-    const ring = { id: `r${Date.now()}`, fromRank: 1, toRank: 1, color: RING_COLOR_DEFAULT, label: '' };
+    if ((overlay.customRings || []).length >= 4) return;
+    const ring = { id: `r${Date.now()}`, fromRank: 1, toRank: 1, color: RING_COLOR_DEFAULT, label: '', hideLabel: false };
     patch({ customRings: [...(overlay.customRings || []), ring] });
   };
   const patchRing = (id, p) => {
@@ -296,6 +345,16 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
   const removeRing = (id) => {
     patch({ customRings: (overlay.customRings || []).filter(r => r.id !== id) });
   };
+
+  // Key numbers: starts as the virtual 4-preset default (xG/xGA/Possession/
+  // PPDA, auto-computed); the first add/remove/edit materialises the full
+  // concrete list into overlay.keyNumberRows so later edits build on it
+  // instead of silently reverting to the defaults.
+  const keyRows = (overlay.keyNumberRows && overlay.keyNumberRows.length) ? overlay.keyNumberRows : defaultKeyNumberRows();
+  const patchKeyRow = (id, p) => patch({ keyNumberRows: keyRows.map(r => (r.id === id ? { ...r, ...p } : r)) });
+  const removeKeyRow = (id) => patch({ keyNumberRows: keyRows.filter(r => r.id !== id) });
+  const addKeyRow = () => patch({ keyNumberRows: [...keyRows, { id: `k${Date.now()}`, source: 'custom', label: '', valueText: '', rankText: '' }] });
+  const patchSnapshot = (p) => patch({ snapshotOverrides: { ...(overlay.snapshotOverrides || {}), ...p } });
 
   const handleDownload = async () => {
     if (!team) return;
@@ -395,6 +454,47 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
               </label>
             </div>
 
+            {overlay.showSnapshot && (
+              <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+                <label style={UI.label}>Snapshot stats (blank = auto-filled from the team's own data)</label>
+                {[['position', `Position (auto: ${team.pointsRank != null ? ordinal(team.pointsRank) : '—'})`],
+                  ['xPosition', `xPosition (auto: ${team.xPointsRank != null ? ordinal(team.xPointsRank) : '—'})`],
+                  ['wdl', `W-D-L (auto: ${team.wins ?? '—'}-${team.draws ?? '—'}-${team.losses ?? '—'})`],
+                  ['gfga', `GF:GA (auto: ${team.goalsFor ?? '—'}:${team.goalsAgainst ?? '—'})`]].map(([f, ph]) => (
+                  <input key={f} style={{ ...UI.input, marginBottom: 5 }} value={(overlay.snapshotOverrides || {})[f] || ''}
+                    onChange={e => patchSnapshot({ [f]: e.target.value })} placeholder={ph} />
+                ))}
+              </div>
+            )}
+
+            {overlay.showKeyNumbers && (
+              <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+                <label style={UI.label}>Key numbers rows — add/remove, or type over any field (blank = auto)</label>
+                {keyRows.map(row => {
+                  const preset = KEY_NUMBER_PRESETS[row.source];
+                  const r = resolveKeyNumberRow(row, team, allTeams);
+                  return (
+                    <div key={row.id} style={{ border: '1px solid #1e2d45', borderRadius: 6, padding: 8, marginBottom: 6 }}>
+                      <div style={{ display: 'flex', gap: 4, marginBottom: 4 }}>
+                        <input style={{ ...UI.input, flex: 1, fontSize: 11 }} value={row.label}
+                          onChange={e => patchKeyRow(row.id, { label: e.target.value })}
+                          placeholder={preset ? preset.label : 'Metric name'} />
+                        <button onClick={() => removeKeyRow(row.id)}
+                          style={{ background: 'transparent', border: '1px solid #3a1e2d', borderRadius: 5, color: '#f87171', fontSize: 10, padding: '3px 8px', cursor: 'pointer' }}>✕</button>
+                      </div>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <input style={{ ...UI.input, flex: 1, fontSize: 11 }} value={row.valueText}
+                          onChange={e => patchKeyRow(row.id, { valueText: e.target.value })} placeholder={`Value (auto: ${r.valueText})`} />
+                        <input style={{ ...UI.input, flex: 1, fontSize: 11 }} value={row.rankText}
+                          onChange={e => patchKeyRow(row.id, { rankText: e.target.value })} placeholder={`Rank (auto: ${r.rankText})`} />
+                      </div>
+                    </div>
+                  );
+                })}
+                <button onClick={addKeyRow} style={{ width: '100%', padding: '7px 0', borderRadius: 6, border: '1px dashed #2c3850', background: 'transparent', color: '#93c5fd', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>+ Add row</button>
+              </div>
+            )}
+
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
               <label style={UI.label}>Radar metrics ({(overlay.radarMetrics || []).length || PERFORMANCE_METRIC_LABELS.length}/{PERFORMANCE_METRIC_LABELS.length} shown)</label>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 10px' }}>
@@ -410,27 +510,33 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Reference rings (dashed lines on the radar)</label>
+              <label style={UI.label}>Reference rings (dashed lines on the radar, up to 4) — this league has {team.leagueSize ?? '—'} teams</label>
               {(overlay.customRings || []).map(r => (
                 <div key={r.id} style={{ border: '1px solid #1e2d45', borderRadius: 6, padding: 8, marginBottom: 6 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
                     <span style={{ fontSize: 10.5, color: '#8b98ad' }}>Position</span>
-                    <input type="number" min={1} style={ringInput} value={r.fromRank}
+                    <input type="number" min={1} max={team.leagueSize || undefined} style={ringInput} value={r.fromRank}
                       onChange={e => patchRing(r.id, { fromRank: e.target.value })} />
                     <span style={{ fontSize: 10.5, color: '#8b98ad' }}>to</span>
-                    <input type="number" min={1} style={ringInput} value={r.toRank}
+                    <input type="number" min={1} max={team.leagueSize || undefined} style={ringInput} value={r.toRank}
                       onChange={e => patchRing(r.id, { toRank: e.target.value })} />
                     <input type="color" value={r.color} onChange={e => patchRing(r.id, { color: e.target.value })}
                       style={{ width: 28, height: 24, padding: 0, border: 'none', background: 'none', cursor: 'pointer' }} />
                     <button onClick={() => removeRing(r.id)}
                       style={{ marginLeft: 'auto', background: 'transparent', border: '1px solid #3a1e2d', borderRadius: 5, color: '#f87171', fontSize: 10, padding: '3px 8px', cursor: 'pointer' }}>Remove</button>
                   </div>
-                  <input style={{ ...UI.input, fontSize: 11 }} value={r.label}
+                  <input style={{ ...UI.input, fontSize: 11, marginBottom: 6 }} value={r.label}
                     onChange={e => patchRing(r.id, { label: e.target.value })}
                     placeholder={`Label (default: "${ringDefaultLabel(r)}")`} />
+                  <label style={{ ...checkRow, fontSize: 10.5 }}>
+                    <input type="checkbox" checked={!!r.hideLabel} onChange={e => patchRing(r.id, { hideLabel: e.target.checked })} />
+                    Hide this label in the legend (line still shows on the radar)
+                  </label>
                 </div>
               ))}
-              <button onClick={addRing} style={{ width: '100%', padding: '7px 0', borderRadius: 6, border: '1px dashed #2c3850', background: 'transparent', color: '#93c5fd', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>+ Add reference ring</button>
+              {(overlay.customRings || []).length < 4
+                ? <button onClick={addRing} style={{ width: '100%', padding: '7px 0', borderRadius: 6, border: '1px dashed #2c3850', background: 'transparent', color: '#93c5fd', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>+ Add reference ring</button>
+                : <div style={UI.note}>4 of 4 rings used — remove one to add another.</div>}
             </div>
 
             <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>

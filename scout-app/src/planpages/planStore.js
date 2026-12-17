@@ -105,7 +105,14 @@ export function emptyPerformanceOverlay() {
     playingStyle: '', strengths: ['', '', '', '', ''], weaknesses: ['', '', '', '', ''],
     radarMetrics: PERFORMANCE_METRICS.map(m => m[0]),
     showSnapshot: true, showKeyNumbers: true, showPlayingStyle: true, showStrengths: true, showWeaknesses: true,
-    customRings: [], // [{ id, fromRank, toRank, color, label }]
+    customRings: [], // [{ id, fromRank, toRank, color, label, hideLabel }], capped at 4
+    // Empty = the original auto 4-row set (xG/xGA/Possession/PPDA); once the
+    // user adds, removes or edits any row this holds the full concrete list
+    // (TeamPerformancePage.js's defaultKeyNumberRows()/KEY_NUMBER_PRESETS).
+    keyNumberRows: [],
+    // Plain display-string overrides for the 4 snapshot stats — blank means
+    // "use the auto-computed value" (team.pointsRank/xPointsRank/wins etc.).
+    snapshotOverrides: { position: '', xPosition: '', wdl: '', gfga: '' },
   };
 }
 
@@ -154,10 +161,10 @@ export function emptyFollowUpOverlay() {
 
 export function emptyTargetRoleProfile() {
   return {
-    role: '', inPossession: '', outOfPossession: '', financesAge: '',
+    role: '', roleInTeam: '', inPossession: '', outOfPossession: '', financesAge: '',
     inPossessionLabel: '', outOfPossessionLabel: '', financesAgeLabel: '',
     mustHaves: ['', '', '', ''], niceToHaves: ['', '', '', ''],
-    formation: '4-2-3-1', slotId: '',
+    formation: '4-2-3-1', slotId: '', badgeOverride: '',
     roleGroup: 'CB',
     captionText: '',
   };
