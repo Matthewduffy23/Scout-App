@@ -46,6 +46,21 @@ function positionBadge(formation, slotId) {
   return slot.label;
 }
 
+// Real canvas text measurement for the header's title-vs-team-name fit
+// (below) — a character-count estimate was tried first and was off by
+// enough (~13%) to still let a long title's badge chip run under the team
+// name block it's meant to clear. `letterSpacingPx` adds CSS letter-spacing's
+// effect, which measureText alone doesn't account for.
+let _measureCanvas = null;
+function measureTextWidth(text, font, letterSpacingPx = 0) {
+  const s = String(text || '');
+  if (!s) return 0;
+  if (!_measureCanvas) _measureCanvas = document.createElement('canvas');
+  const ctx = _measureCanvas.getContext('2d');
+  ctx.font = font;
+  return ctx.measureText(s).width + letterSpacingPx * Math.max(0, s.length - 1);
+}
+
 // Wraps onto a second line rather than truncating — a 6-word phrase at 22px
 // in this column can run past one line, and a clipped ellipsis reads worse
 // than a wrap on a page whose whole point is readable, real scouting text.
@@ -79,16 +94,6 @@ export function targetRoleTotalWords(profile) {
 // inside the card without the overflow:hidden backstop quietly dropping the
 // tail — the editor surfaces this as a warning rather than letting it clip silently.
 export const TARGET_ROLE_OVERFLOW_WARN_WORDS = 300;
-// A few discrete tiers rather than a continuous formula — "shrink slightly"
-// per the brief, not a precise fit algorithm; the card's own overflow:hidden
-// is still the last-resort backstop for a genuinely pathological amount of text.
-function textScaleFor(totalWords) {
-  if (totalWords > 260) return 0.68;
-  if (totalWords > 220) return 0.76;
-  if (totalWords > 180) return 0.84;
-  if (totalWords > 140) return 0.92;
-  return 1;
-}
 
 // A label/text row (In Possession / Out of Possession / Finances & Age,
 // titles themselves editable) — pink uppercase 18px label, white body —
@@ -103,18 +108,27 @@ function fieldRowHtml(label, text, maxWords, scale, fontSize = 24, lineHeight = 
       <div style="font-size:${Math.round(fontSize * scale)}px;color:#e4e9f4;line-height:${lineHeight};font-weight:600;">${esc(words)}</div>
     </div>`;
 }
-// Profile Snapshot strip — small key/value items in one row, hidden when
-// blank, so Age/Budget/Contract/Foot/Priority only take up room when typed.
+// Profile Snapshot strip — small key/value items in a fixed 3-column grid,
+// hidden when blank, so Age/Budget/Contract/Foot/Priority only take up room
+// when typed. A 3-column grid (not the old nowrap flex-wrap row) keeps its
+// own height predictable — exactly ceil(itemCount/3) rows — regardless of
+// how long a value's text runs, which is what lets buildTargetRoleElement's
+// own height budget estimate this block's size correctly instead of
+// guessing at unpredictable flex-wrap behaviour with long values.
 function snapshotItemHtml(label, value, valueColor) {
   const v = String(value || '').trim();
   if (!v) return '';
   return `<div style="min-width:0;">
       <div style="font-size:12.5px;font-weight:800;color:#5b6478;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px;">${esc(label)}</div>
-      <div style="font-size:19px;font-weight:700;color:${esc(valueColor || '#e4e9f4')};white-space:nowrap;">${esc(v)}</div>
+      <div style="font-size:19px;font-weight:700;color:${esc(valueColor || '#e4e9f4')};line-height:1.25;overflow-wrap:break-word;">${esc(v)}</div>
     </div>`;
 }
 
-export function buildTargetRoleElement({ team, allTeams, players, displayTitle, roleGroup, bullet, profile }) {
+export async function buildTargetRoleElement({ team, allTeams, players, displayTitle, roleGroup, bullet, profile }) {
+  // Montserrat is registered via a global @font-face (public/index.html) but
+  // may not have finished loading yet — measuring text against a fallback
+  // font here would size the title-fit math against the wrong metrics.
+  if (document.fonts && document.fonts.ready) { try { await document.fonts.ready; } catch (e) { /* measure with best-effort metrics */ } }
   const title = displayTitle;
   const pr = PRIORITY.find(p => p.key === bullet.importance);
   // Badge is either typed free text (custom profiles, or anyone who just
@@ -123,7 +137,8 @@ export function buildTargetRoleElement({ team, allTeams, players, displayTitle, 
   const badge = profile.hideBadge ? '' : ((profile.badgeOverride || '').trim() || positionBadge(profile.formation, profile.slotId));
   const crestUrl = teamCrest(team.team);
   const logoUrl = leagueLogo(team.league), flagUrl = leagueFlag(team.league);
-  const leagueName = esc(leagueDisplayName ? leagueDisplayName(team.league) : team.league);
+  const leagueNameRaw = String(leagueDisplayName ? leagueDisplayName(team.league) : (team.league || ''));
+  const leagueName = esc(leagueNameRaw);
   const badgeHtml = logoUrl
     ? `<img src="${esc(logoUrl)}" style="width:20px;height:20px;object-fit:contain;" />`
     : (flagUrl ? `<img src="${esc(flagUrl)}" style="width:20px;height:14px;object-fit:cover;border-radius:2px;" />` : '');
@@ -132,9 +147,27 @@ export function buildTargetRoleElement({ team, allTeams, players, displayTitle, 
   // line (24px, white) under the title row, not the old tiny grey line that
   // used to live inside the card itself.
   const headerH = 150;
+  // A long typed title (overriding the usual short "#1 Centre Back" default)
+  // can otherwise run under the team name/crest block pinned to the right —
+  // shrink it to fit the row instead, same shrink-before-clip lever used
+  // everywhere else on this card. Every width here is real canvas text
+  // measurement (see measureTextWidth above), including the team name/league
+  // column's own width, which a fixed reserve estimate previously got wrong
+  // and could leave the badge chip running under "Barcelona".
+  const leagueRowExtraW = (logoUrl || flagUrl) ? 20 + 7 : 0;
+  const teamNameW = measureTextWidth(team.team, '800 28px Montserrat, sans-serif');
+  const leagueRowW = measureTextWidth(leagueNameRaw + (team.season ? ` · ${team.season}` : ''), '600 18px Montserrat, sans-serif') + leagueRowExtraW;
+  const rightColW = Math.max(teamNameW, leagueRowW);
+  const rightBlockReserve = rightColW + (crestUrl ? 14 + 52 : 0) + 12; // +12px safety margin
+  const titleRowMaxW = W - PAGE_MARGIN_X * 2 - rightBlockReserve;
+  const badgeW = badge ? (measureTextWidth(badge, '800 20px Montserrat, sans-serif', 0.6) + 32 + 2 + 18) : 0;
+  const prW = pr ? (measureTextWidth(pr.label.toUpperCase(), '800 19px Montserrat, sans-serif') + 36 + 2 + 18) : 0;
+  const titleMaxW = Math.max(200, titleRowMaxW - badgeW - prW);
+  const titleRawW = measureTextWidth(title.toUpperCase(), '800 52px Montserrat, sans-serif', -0.5);
+  const titleScale = titleRawW > titleMaxW ? Math.max(0.45, titleMaxW / titleRawW) : 1;
   const headerHtml = `<div style="position:absolute;left:0;top:0;width:${W}px;height:${headerH}px;">
       <div style="position:absolute;left:${PAGE_MARGIN_X}px;top:20px;display:flex;align-items:center;gap:18px;">
-        <span style="font-size:52px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:-.5px;line-height:1;">${esc(title)}</span>
+        <span style="font-size:${Math.round(52 * titleScale)}px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:-.5px;line-height:1;white-space:nowrap;">${esc(title)}</span>
         ${badge ? `<span style="padding:9px 16px;border-radius:9px;background:#1b2436;border:1px solid #2c3850;color:#dde3f0;font-size:20px;font-weight:800;letter-spacing:.03em;">${esc(badge)}</span>` : ''}
         ${pr ? `<span style="padding:7px 18px;border-radius:8px;background:${pr.color};color:#1f2937;font-size:19px;font-weight:800;text-transform:uppercase;">${pr.label}</span>` : ''}
       </div>
@@ -160,13 +193,52 @@ export function buildTargetRoleElement({ team, allTeams, players, displayTitle, 
   const cardH = H - bodyTop - 24;
   const mustHaves = profile.mustHaves.filter(t => t && t.trim()).slice(0, 4);
   const niceToHaves = profile.niceToHaves.filter(t => t && t.trim()).slice(0, 4);
-  // Long text shrinks a little rather than overlapping the section below it
-  // — the brief's own "if text is long, shrink slightly rather than overlap"
-  // — and the lists are weighed in too now, since a full 4+4 list of
-  // must/nice-to-haves was the actual case that used to run off the bottom.
-  const totalWords = targetRoleTotalWords(profile);
-  const scale = textScaleFor(totalWords);
   const roleWords = capWords(profile.role, 40);
+
+  // Real line-count-estimated height budget (same device as Team
+  // Performance's own shrink-to-fit) instead of a coarse word-count tier —
+  // a tier good enough for most profiles still let a full 4+4 must/nice-to-
+  // have list (the longest real case) run past the card's bottom edge.
+  // Conservative (undercount-per-line) wordsPerLine figures so the estimate
+  // errs toward MORE required height / more shrink, never less.
+  const linesFor = (words, wordsPerLine) => (words ? Math.max(1, Math.ceil(words / wordsPerLine)) : 0);
+  const roleLines = linesFor(Math.min(wordsOf(profile.role).length, 40), 7);
+  const roleNaturalH = roleWords ? (roleLines * 28 * 1.32 + 28) : 0;
+  // Snapshot's own item font sizes are hardcoded (not multiplied by `scale`
+  // below), so — like Team Performance's key-numbers table — this block's
+  // height is FIXED overhead, not something the shrink-to-fit lever shrinks.
+  // Its 3-column grid (see snapshotItemHtml/snapshotHtml) makes its row
+  // count exactly ceil(itemCount/3) regardless of value text length, so this
+  // can be computed exactly rather than guessed at — assuming up to 2 lines
+  // per value (generous for a 1/3-card-width column) keeps it safe even when
+  // every value is a long phrase rather than a short number.
+  const snapshotItemsCount = ['age', 'budget', 'contract', 'foot', 'priority'].filter(f => String(profile[f] || '').trim()).length;
+  const snapshotRows = Math.ceil(snapshotItemsCount / 3);
+  const snapshotRowH = 12.5 + 4 + 19 * 1.25 * 2;
+  const snapshotFixedH = snapshotItemsCount ? (snapshotRows * snapshotRowH + (snapshotRows - 1) * 16 + 26 + 22) : 0;
+  const fieldNaturalH = (text, maxWords, fontSize, lineHeight, wordsPerLine) => {
+    const words = Math.min(wordsOf(text).length, maxWords);
+    if (!words) return 0;
+    return 18 + 7 + linesFor(words, wordsPerLine) * fontSize * lineHeight + 24;
+  };
+  const rowsNaturalH = fieldNaturalH(profile.inPossession, 60, 21, 1.5, 10)
+    + fieldNaturalH(profile.outOfPossession, 60, 21, 1.5, 10)
+    + fieldNaturalH(profile.financesAge, 60, 24, 1.36, 9);
+  const listItemNaturalH = (text) => linesFor(Math.min(wordsOf(text).length, 6), 4) * 22 * 1.2 + 14;
+  const listColNaturalH = (items) => 28 + (items.length ? items.reduce((s, t) => s + listItemNaturalH(t), 0) : 22);
+  const listsNaturalH = (mustHaves.length || niceToHaves.length)
+    ? (10 + Math.max(listColNaturalH(mustHaves), listColNaturalH(niceToHaves)))
+    : 0;
+  // snapshotFixedH is NOT part of the scalable total (see comment above) —
+  // dividing it into `scale` the way the other three blocks' heights are
+  // undercounted how little a long Age/Budget/Contract/Foot set actually
+  // shrinks, which is what let a full must-haves/nice-to-haves list run off
+  // the bottom of the card even though the simple total-vs-budget check said
+  // there was room.
+  const availH = cardH - 76; // card's own 38px top+bottom padding
+  const availForScalable = availH - snapshotFixedH;
+  const requiredScalable = roleNaturalH + rowsNaturalH + listsNaturalH;
+  const scale = requiredScalable > availForScalable ? Math.max(0.5, availForScalable / requiredScalable) : 1;
   const roleHtml = roleWords
     ? `<div style="border-left:4px solid ${PINK};padding-left:22px;margin-bottom:${Math.round(28 * scale)}px;">
          <div style="font-size:${Math.round(28 * scale)}px;font-weight:800;color:#fff;line-height:1.32;">${esc(roleWords)}</div>
@@ -181,7 +253,7 @@ export function buildTargetRoleElement({ team, allTeams, players, displayTitle, 
     snapshotItemHtml('Priority', profile.priority, profile.priorityColor),
   ].filter(Boolean);
   const snapshotHtml = snapshotItems.length
-    ? `<div style="display:flex;gap:34px;flex-wrap:wrap;margin-bottom:${Math.round(26 * scale)}px;padding-bottom:${Math.round(22 * scale)}px;border-bottom:1px solid rgba(255,255,255,0.1);">${snapshotItems.join('')}</div>`
+    ? `<div style="display:grid;grid-template-columns:repeat(3,1fr);column-gap:24px;row-gap:16px;margin-bottom:${Math.round(26 * scale)}px;padding-bottom:${Math.round(22 * scale)}px;border-bottom:1px solid rgba(255,255,255,0.1);">${snapshotItems.join('')}</div>`
     : '';
 
   const rowsHtml = [
@@ -255,7 +327,7 @@ export function buildTargetRoleElement({ team, allTeams, players, displayTitle, 
         <span style="font-size:14px;font-weight:700;color:#9aa3b8;">Team style: ${esc(styleTeam.team)} ${esc(styleTeam.season || '')}</span>
       </div>`
     : '';
-  const radarHtml = `<div style="position:absolute;left:${radarX}px;top:${radarY}px;width:${radarSize}px;height:${radarSize}px;">${splitRoleRadarSvg(radarSize, radarSize, teamRows, roleRows, { labelFontSize: 18 })}</div>
+  const radarHtml = `<div style="position:absolute;left:${radarX}px;top:${radarY}px;width:${radarSize}px;height:${radarSize}px;">${splitRoleRadarSvg(radarSize, radarSize, teamRows, roleRows, { labelFontSize: 18, sizeScale: 1.15 })}</div>
       <div style="position:absolute;left:${radarX}px;top:${legendY}px;width:${radarSize}px;">${splitRadarLegendHtml()}</div>
       <div style="position:absolute;left:${rightX}px;top:${legendY + 40}px;width:${rightW}px;text-align:center;font-size:15px;font-style:italic;color:#6b7690;">
         ${esc(captionText)}
@@ -368,7 +440,7 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
       const urls = [teamCrest(team.team), leagueLogo(team.league), leagueFlag(team.league)];
       const images = await preloadImages(urls.filter(Boolean));
       setSharedImageMap(images);
-      el = buildTargetRoleElement({ team, allTeams, players, displayTitle, roleGroup: profile.roleGroup, bullet, profile });
+      el = await buildTargetRoleElement({ team, allTeams, players, displayTitle, roleGroup: profile.roleGroup, bullet, profile });
       const cardNode = el.querySelector('#tr-root') || el;
       const opts = {
         width: W, height: H, pixelRatio: 1, backgroundColor: BG,

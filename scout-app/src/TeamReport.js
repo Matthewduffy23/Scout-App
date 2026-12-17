@@ -1717,13 +1717,16 @@ export function radarRowsSvg(w, h, rows, opts = {}) {
     // A flat reference line, constant across every slice (Team Performance's
     // "team at league position N" ring: one percentile, not a per-metric
     // average) — a single circle at that radius, not an arc per slice.
-    // `solid` (the optional "Median" ring) draws bolder and unbroken instead
-    // of the dotted style every other reference ring uses.
+    // `median` (the optional 50th-percentile ring) is always fixed white at
+    // low opacity instead of the user's own ring colour.
     if (bm.pct != null) {
       const r = rScale(bm.pct);
-      if (bm.solid) {
+      if (bm.median) {
+        // The "Median" ring is a fixed, always-white reference distinct from
+        // any ring colour the user picks — thin and faint so it reads as a
+        // backdrop line, not another coloured ring competing for attention.
         svg += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}"
-                 fill="none" stroke="${bm.color}" stroke-width="3.2"/>`;
+                 fill="none" stroke="#ffffff" stroke-opacity="0.7" stroke-width="1.5" stroke-dasharray="2 4" stroke-linecap="round"/>`;
       } else {
         svg += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}"
                  fill="none" stroke="${bm.color}" stroke-width="2" stroke-dasharray="2.5 4.5" stroke-linecap="round"/>`;

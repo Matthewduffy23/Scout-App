@@ -197,11 +197,10 @@ function customRingLegendHtml(rings) {
           <span style="color:#9aa4bf;font-size:18px;">${esc((r.label && r.label.trim()) || ringDefaultLabel(r))}</span></div>`).join('')}
     </div>`;
 }
-const MEDIAN_RING_COLOR = '#f1f5f9';
 function medianRingLegendHtml(show) {
   if (!show) return '';
   return `<div style="display:flex;align-items:center;gap:7px;margin-top:10px;">
-      <span style="width:16px;height:0;border-top:3px solid ${MEDIAN_RING_COLOR};display:inline-block;"></span>
+      <span style="width:16px;height:0;border-top:1.5px dotted rgba(255,255,255,0.7);display:inline-block;"></span>
       <span style="color:#9aa4bf;font-size:18px;">Median (50th)</span></div>`;
 }
 
@@ -210,7 +209,6 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   setSharedImageMap(images);
   const bodyTop = 150 + 28;
   const cardW = 900;
-  const marginBottom = 40;
   // Radar geometry, fixed up front: the left column's card height is capped
   // against the legend's top (legendY), and the radar itself sits ~30px
   // lower than a flush top so it reads as vertically centred in the gap
@@ -246,25 +244,30 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   const aboveBlocks = [overlay.showSnapshot && snapshotH, overlay.showKeyNumbers && tableH].filter(v => v);
   const aboveSum = aboveBlocks.reduce((a, b) => a + b, 0);
   const gapSlots = aboveBlocks.length + (showCard ? 1 : 0);
-  const availH = H - bodyTop - marginBottom;
+  // The card's hard floor is the legend's own top (legendY), not the page's
+  // bottom margin — using the page bottom here under-shrank the card on a
+  // full 5+5 strengths/weaknesses list, since legendY sits above it.
+  const availH = legendY - bodyTop;
 
   // Lines-of-text estimate (word count / words-per-line) — rough, but good
   // enough to size the box correctly rather than discovering a clip after
-  // the fact. wordsPerLine values are tuned to this card's actual column
-  // widths/font sizes (828px wide at 29px for Playing style; ~394px columns
-  // at 22px for each Strengths/Weaknesses item).
+  // the fact. wordsPerLine values are tuned to this section's actual column
+  // widths/font sizes now that it's unboxed and flush with the stat strip's
+  // own left edge (900px wide at 24px for Playing style; ~430px columns at
+  // 22px for each Strengths/Weaknesses item) — wider than when a 36px inner
+  // panel padding on every edge ate into both.
   const linesFor = (words, wordsPerLine) => (words ? Math.max(1, Math.ceil(words / wordsPerLine)) : 0);
-  const psWords = overlay.showPlayingStyle ? Math.min(wordsOf(styleText).length, 30) : 0;
-  const psLines = linesFor(psWords, 8);
-  const psNaturalH = overlay.showPlayingStyle ? (34 + 32 + psLines * 29 * 1.46) : 0;
+  const psWords = overlay.showPlayingStyle ? Math.min(wordsOf(styleText).length, 40) : 0;
+  const psLines = linesFor(psWords, 9);
+  const psNaturalH = overlay.showPlayingStyle ? (32 + psLines * 24 * 1.46) : 0;
   const itemH = (text) => 14 + linesFor(Math.min(wordsOf(text).length, 8), 5) * 22 * 1.2;
   const colNaturalH = (items) => 36 + (items.length ? items.reduce((s, t) => s + itemH(t), 0) : 22);
   const swColH = showSW ? Math.max(
     overlay.showStrengths ? colNaturalH(strengths) : 0,
     overlay.showWeaknesses ? colNaturalH(weaknesses) : 0,
   ) : 0;
-  const swBlockNaturalH = showSW ? (26 + swColH + 30) : 0;
-  const dividerNaturalH = (overlay.showPlayingStyle && showSW) ? 27 : 0;
+  const swBlockNaturalH = showSW ? (18 + swColH + 8) : 0;
+  const dividerNaturalH = (overlay.showPlayingStyle && showSW) ? 21 : 0;
   const cardNaturalH = showCard ? (psNaturalH + dividerNaturalH + swBlockNaturalH) : 0;
 
   // If the natural (unscaled) total would run past 1080px, shrink spacing
@@ -272,8 +275,18 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   // fits instead of quietly clipping inside the card's overflow:hidden. The
   // gap between stacked blocks is a fixed, consistent rhythm (~32px) rather
   // than stretching to soak up whatever slack is left over.
-  const requiredH = aboveSum + gapSlots * 32 + cardNaturalH;
-  const scale = requiredH > availH ? Math.max(0.72, availH / requiredH) : 1;
+  // aboveSum (snapshot tiles + key-numbers table) renders at a FIXED size —
+  // it ignores `scale` entirely — so only the gaps and the card itself are
+  // actually shrinkable; solving for scale against the FULL requiredH
+  // (including aboveSum, as if it shrank too) used to under-shrink the card
+  // by exactly aboveSum's own share of the budget, which is what let a full
+  // 5+5 strengths/weaknesses list run past the card's bottom edge.
+  const availForScalable = availH - aboveSum;
+  const requiredScalable = gapSlots * 32 + cardNaturalH;
+  // Floor is low enough to actually prevent a clip on the worst real case
+  // (5 strengths + 5 weaknesses + a full 40-word playing style, all long) —
+  // a 0.72 floor still let that case run past the card's bottom edge.
+  const scale = requiredScalable > availForScalable ? Math.max(0.5, availForScalable / requiredScalable) : 1;
   const gap = gapSlots > 0 ? Math.max(20, 32 * scale) : 32;
 
   // Left column stacks whichever of snapshot / key-numbers is switched on,
@@ -322,20 +335,20 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   // Left card: Playing style / Strengths / Weaknesses, each independently
   // hideable. Laid out in normal document flow (not hand-computed y-offsets)
   // so whichever subset is on screen always sits flush with no gap or
-  // overlap, the same device TargetRolePage.js uses for its own card.
-  // Consistent 36px inner padding on every edge of the panel (left/right
-  // already were 36; top/bottom now match instead of the smaller 34/26/30
-  // values this used to use).
-  const padY = Math.round(36 * scale);
+  // overlap. No boxed panel any more — flush with the stat strip/key
+  // numbers table's own left edge (PAGE_MARGIN_X), not inset inside a
+  // bordered card, so the whole left column reads as one column. The gap
+  // above this section is the stacking `gap` itself (~32px, same as every
+  // other section gap) — no extra top padding stacked on top of it.
   let cardInner = '';
   if (overlay.showPlayingStyle) {
-    cardInner += `<div style="padding:${padY}px 36px 0 36px;">
-        <div style="font-size:18px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.05em;margin-bottom:${Math.round(14 * scale)}px;">Playing style</div>
-        <div style="font-size:${Math.round(29 * scale)}px;font-weight:700;color:#e4e9f4;line-height:1.46;">${styleText ? esc(capWords(styleText, 30)) : '<span style="color:#4b5468;font-size:20px;font-weight:600;">No playing style written yet.</span>'}</div>
+    cardInner += `<div>
+        <div style="font-size:20px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.06em;margin-bottom:${Math.round(12 * scale)}px;">Playing style</div>
+        <div style="font-size:${Math.round(24 * scale)}px;font-weight:700;color:#e4e9f4;line-height:1.46;">${styleText ? esc(capWords(styleText, 40)) : '<span style="color:#4b5468;font-size:20px;font-weight:600;">No playing style written yet.</span>'}</div>
       </div>`;
   }
   if (overlay.showPlayingStyle && showSW) {
-    cardInner += `<div style="margin:${Math.round(26 * scale)}px 36px 0 36px;height:1px;background:rgba(255,255,255,0.1);"></div>`;
+    cardInner += `<div style="margin:${Math.round(21 * scale)}px 0 0 0;height:1px;background:rgba(255,255,255,0.1);"></div>`;
   }
   if (showSW) {
     const cols = [];
@@ -347,13 +360,14 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
         <div style="font-size:18px;font-weight:800;color:#f87171;text-transform:uppercase;letter-spacing:.06em;margin-bottom:${Math.round(18 * scale)}px;">Weaknesses</div>
         ${weaknesses.length ? swItemsHtml(weaknesses, false, scale) : '<span style="color:#4b5468;font-size:18px;">None added.</span>'}
       </div>`);
-    cardInner += `<div style="padding:${Math.round(26 * scale)}px 36px ${padY}px 36px;display:flex;gap:40px;">${cols.join('')}</div>`;
+    cardInner += `<div style="padding:${Math.round(18 * scale)}px 0 ${Math.round(8 * scale)}px 0;display:flex;gap:40px;">${cols.join('')}</div>`;
   }
-  // Bottom of the panel is capped at the legend's own top (legendY) instead
-  // of the page edge, so the left card and the radar's legend end on the
-  // same baseline rather than the card trailing on toward the bottom margin.
-  const leftCardHtml = showCard ? `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${cardY}px;width:${cardW}px;max-height:${Math.max(100, legendY - cardY)}px;
-      box-sizing:border-box;border:1px solid rgba(255,255,255,0.13);border-radius:14px;background:#121621;overflow:hidden;">
+  // Bottom is capped at the legend's own top (legendY) instead of the page
+  // edge, so this section and the radar's legend end on the same baseline
+  // rather than trailing on toward the bottom margin — this max-height is
+  // now a purely invisible safety backstop (no border/background left to
+  // clip against), not a drawn panel edge.
+  const leftCardHtml = showCard ? `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${cardY}px;width:${cardW}px;max-height:${Math.max(100, legendY - cardY)}px;overflow:hidden;">
       ${cardInner}
     </div>` : '';
 
@@ -376,7 +390,7 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
     const pct = performanceRankPercentile(team, allTeams, from, to);
     return pct != null ? { pct, color: r.color || RING_COLOR_DEFAULT } : null;
   }).filter(Boolean);
-  if (overlay.showMedianRing) benchmarks.push({ pct: 50, color: MEDIAN_RING_COLOR, solid: true });
+  if (overlay.showMedianRing) benchmarks.push({ pct: 50, median: true });
   const radarSvg = radarRowsSvg(radarSize, radarSize, radarRows, {
     wrapLabels: true, fontSize: 15, fontWeight: 800, wrapChars: 16, labelGap: 30, benchmarks,
   });
@@ -502,11 +516,11 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
         {team && (
           <>
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Playing style (max 30 words)</label>
+              <label style={UI.label}>Playing style (max 40 words)</label>
               <textarea style={{ ...UI.input, minHeight: 60, resize: 'vertical', fontFamily: 'inherit' }}
                 value={overlay.playingStyle} onChange={e => patch({ playingStyle: e.target.value })}
                 placeholder="e.g. Direct, vertical build-up in a medium-high defensive block." />
-              <WordCounter count={styleWordCount} max={30} />
+              <WordCounter count={styleWordCount} max={40} />
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
@@ -652,7 +666,7 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
                 : <div style={UI.note}>4 of 4 rings used — remove one to add another.</div>}
               <label style={{ ...checkRow, marginTop: 8 }}>
                 <input type="checkbox" checked={!!overlay.showMedianRing} onChange={e => patch({ showMedianRing: e.target.checked })} />
-                Median ring — solid, bolder line at the 50th percentile
+                Median ring — dotted, thinner line at the 50th percentile
               </label>
             </div>
 

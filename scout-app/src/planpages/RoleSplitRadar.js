@@ -26,9 +26,14 @@ const ROLE_TRACK = '#362b46';
 // chart itself — percentile reads purely from wedge length/colour, same as
 // every other "clean" radar in this app.
 export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
-  const { labelFontSize = 18 } = opts;
+  // sizeScale grows just the dial (R, and labelR/innerR with it) without
+  // touching w/h — the outer box a caller positions on the page (and so the
+  // legend/caption placed under it) stays exactly where it was; only the
+  // dial itself reads bigger. w/h already carry generous slack beyond
+  // labelR for the wrapped label text, so this has room to grow into.
+  const { labelFontSize = 18, sizeScale = 1 } = opts;
   const cx = w / 2, cy = h / 2;
-  const R = Math.min(w, h) * 0.30;
+  const R = Math.min(w, h) * 0.30 * sizeScale;
   const innerR = R * 0.05;
   const labelR = R * 1.2;
 
@@ -115,20 +120,26 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
     return idx === -1 ? [s] : [s.slice(0, idx), s.slice(idx + 1)];
   };
   wedges.forEach(wd => {
-    // Wedges whose centre angle sits close to the top (0°/360°) or bottom
-    // (180°) divider boundary — where a team wedge and a role wedge from the
-    // OPPOSITE half meet nearly back-to-back — read oddly with the usual
-    // always-away-from-the-divider anchor: their slice is nearly vertical, so
-    // "away from the divider" pushes the label sideways even though the
-    // slice itself points almost straight up/down. Those get a centred
-    // anchor at the slice's own angle, pulled in a bit, instead.
+    // Every label sits on its own slice's centre angle, just outside the
+    // dial — always anchored by which half it's on (team reads leftward,
+    // role rightward), so it never drifts toward its neighbour's slice.
+    // Wedges whose centre angle is within 30° of straight up/down (0°/360°
+    // or 180°) sit almost directly above/below the centre, where the usual
+    // labelR point can land close enough to the vertical divider that two
+    // opposite-half labels' text boxes reach toward each other — those get
+    // pushed further out radially AND clamped to at least 12px clear of the
+    // divider line (x = cx) on their own side, instead of just anchored.
     const angNorm = ((wd.centre % 360) + 360) % 360;
     const distTop = Math.min(angNorm, 360 - angNorm);
     const distBottom = Math.abs(angNorm - 180);
-    const nearDivider = Math.min(distTop, distBottom) <= 25;
-    const anchor = nearDivider ? 'middle' : anchorFor(wd.side);
-    const r = nearDivider ? R * 1.08 : labelR;
-    const [x, y] = pt(wd.centre, r);
+    const nearVertical = Math.min(distTop, distBottom) <= 30;
+    const anchor = anchorFor(wd.side);
+    const r = nearVertical ? labelR * 1.15 : labelR;
+    let [x, y] = pt(wd.centre, r);
+    if (nearVertical) {
+      const MIN_CLEARANCE = 12;
+      x = wd.side === 'team' ? Math.min(x, cx - MIN_CLEARANCE) : Math.max(x, cx + MIN_CLEARANCE);
+    }
     const lines = wrapLabel(String(wd.label));
     const lineH = labelFontSize * 1.05;
     const startY = y + 5 - (lines.length > 1 ? lineH / 2 : 0);
