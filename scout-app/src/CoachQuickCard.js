@@ -508,18 +508,13 @@ function _decile(pool, spec) {
   return ticks;
 }
 
-export function impactRadarSvg(rowA, rowB, pool, labelA, labelB, subA, subB) {
-  if (!rowA || !rowB) return `<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#6b7a9f;font-size:14px;">Pick two seasons to compare</div>`;
-  const leagues = new Set([String(rowA.league||''), String(rowB.league||'')]);
-  const base = (Array.isArray(pool) && pool.length) ? pool : [rowA, rowB];
-  const cp = base.filter(r => leagues.has(String(r.league||'')));
-  const usePool = cp.length ? cp : base;
-
-  const N = _RADAR.length;
-  const A = _RADAR.map(s => _pct(usePool, s, _raw(rowA, s)));
-  const B = _RADAR.map(s => _pct(usePool, s, _raw(rowB, s)));
-  const seasonA = rowA && rowA.season ? String(rowA.season).replace(/^20/, '') : '';
-  const seasonB = rowB && rowB.season ? String(rowB.season).replace(/^20/, '') : '';
+// Shared drawing core — same geometry/colours/bands for every two-dataset
+// overlay radar in the app, whatever the data source. `labels` is an array of
+// strings, `A`/`B` arrays of 0-100 values on the same axes. Pulled out of
+// impactRadarSvg (below) so a non-team caller (FollowUpPage.js's player
+// comparison radar) gets the literal same component, not a redrawn copy.
+function _dualRadarCore(labels, A, B, labelA, labelB, seasonA, seasonB, subA, subB) {
+  const N = labels.length;
 
   // square canvas so it scales to the tile — bigger radius, tighter margins
   const VB = 560, VH = 420, cx = 280, cy = 230, INNER = 10, OUTER = 100, R = 170, LABEL_R = 184;
@@ -544,22 +539,22 @@ export function impactRadarSvg(rowA, rowB, pool, labelA, labelB, subA, subB) {
     const outer = j === edges.length - 1;
     rings += `<circle cx="${cx}" cy="${cy}" r="${rpx(r).toFixed(1)}" fill="none" stroke="${outer ? '#8b97ab' : RING}" stroke-width="${outer ? 1.2 : 1}" opacity="${outer ? 0.9 : 0.85}"/>`;
   });
-  let spokes = '', labels = '';
-  _RADAR.forEach((sp, i) => {
+  let spokes = '', svgLabels = '';
+  labels.forEach((label, i) => {
     const [ex, ey] = pt(i, OUTER);
     spokes += `<line x1="${cx}" y1="${cy}" x2="${ex.toFixed(1)}" y2="${ey.toFixed(1)}" stroke="${RING}" stroke-width="1" opacity="0.85"/>`;
     // Labels upright/horizontal, anchored outward so they clear the ring.
-    const dx = Math.cos(ang(i)), dy = Math.sin(ang(i));
+    const dx = Math.cos(ang(i));
     const [lx, ly] = pt(i, LABEL_R / R * 100);
     const anchor = dx > 0.2 ? 'start' : dx < -0.2 ? 'end' : 'middle';
-    labels += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${anchor}" dominant-baseline="middle" font-family="Montserrat,sans-serif" font-size="14" font-weight="700" fill="${LBL}">${sp[0]}</text>`;
+    svgLabels += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${anchor}" dominant-baseline="middle" font-family="Montserrat,sans-serif" font-size="14" font-weight="700" fill="${LBL}">${label}</text>`;
   });
   const hole = `<circle cx="${cx}" cy="${cy}" r="${rpx(INNER-0.6).toFixed(1)}" fill="${HOLE}"/>`;
   const poly = (arr) => arr.map((p,i) => pt(i, p).map(v=>v.toFixed(1)).join(',')).join(' ');
   const dots = (arr, col) => arr.map((p,i) => { const [x,y]=pt(i,p); return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3" fill="${col}"/>`; }).join('');
 
   return `<svg viewBox="0 0 ${VB} ${VH}" xmlns="http://www.w3.org/2000/svg" style="height:100%;width:auto;display:block;margin:0 auto;">
-    ${bands}${rings}${spokes}${labels}${hole}
+    ${bands}${rings}${spokes}${svgLabels}${hole}
     <polygon points="${poly(A)}" fill="${FILL_A}" stroke="${COL_A}" stroke-width="2.2"/>
     <polygon points="${poly(B)}" fill="${FILL_B}" stroke="${COL_B}" stroke-width="2.2"/>
     ${dots(A, COL_A)}${dots(B, COL_B)}
@@ -570,6 +565,33 @@ export function impactRadarSvg(rowA, rowB, pool, labelA, labelB, subA, subB) {
       <text x="${VB-4}" y="40" font-size="13" font-weight="600" fill="${COL_B}" text-anchor="end">${(subB||'')}</text>
     </g>
   </svg>`;
+}
+
+export function impactRadarSvg(rowA, rowB, pool, labelA, labelB, subA, subB) {
+  if (!rowA || !rowB) return `<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#6b7a9f;font-size:14px;">Pick two seasons to compare</div>`;
+  const leagues = new Set([String(rowA.league||''), String(rowB.league||'')]);
+  const base = (Array.isArray(pool) && pool.length) ? pool : [rowA, rowB];
+  const cp = base.filter(r => leagues.has(String(r.league||'')));
+  const usePool = cp.length ? cp : base;
+
+  const A = _RADAR.map(s => _pct(usePool, s, _raw(rowA, s)));
+  const B = _RADAR.map(s => _pct(usePool, s, _raw(rowB, s)));
+  const seasonA = rowA && rowA.season ? String(rowA.season).replace(/^20/, '') : '';
+  const seasonB = rowB && rowB.season ? String(rowB.season).replace(/^20/, '') : '';
+  return _dualRadarCore(_RADAR.map(s => s[0]), A, B, labelA, labelB, seasonA, seasonB, subA, subB);
+}
+
+// Same exact two-dataset overlay radar, for any two already-computed 0-100
+// percentile sets rather than team-season rows — used by FollowUpPage.js's
+// player comparison radar. `rows` is [[label, pctA, pctB], ...]; a missing
+// side's value defaults to 50 (neutral) rather than 0, so an absent metric
+// reads as "no signal" instead of "this player is bad at it".
+export function dualRadarSvg(rows, labelA, labelB, subA = '', subB = '') {
+  if (!rows || !rows.length) return `<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#6b7a9f;font-size:14px;">No metrics selected</div>`;
+  const labels = rows.map(r => r[0]);
+  const A = rows.map(r => (r[1] == null ? 50 : r[1]));
+  const B = rows.map(r => (r[2] == null ? 50 : r[2]));
+  return _dualRadarCore(labels, A, B, labelA, labelB, '', '', subA, subB);
 }
 
 // ── scoring helpers ──

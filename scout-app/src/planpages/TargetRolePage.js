@@ -152,10 +152,12 @@ export function buildTargetRoleElement({ team, allTeams, players, group, idx, bu
   const teamRows = teamStyleRadarData(team, allTeams, roleGroup).map(r => [r.label.toUpperCase(), r.pct]);
   const roleRows = roleDemandRadarData(team, allTeams, players, roleGroup).map(r => [r.label.toUpperCase(), r.pct]);
   const legendY = radarY + radarSize + 20;
+  const defaultCaption = `Team style and role demands vs ${leagueName} ${ROLE_GROUP_LABELS[roleGroup] || ''}s`;
+  const captionText = (profile.captionText && profile.captionText.trim()) ? profile.captionText.trim() : defaultCaption;
   const radarHtml = `<div style="position:absolute;left:${radarX}px;top:${radarY}px;width:${radarSize}px;height:${radarSize}px;">${splitRoleRadarSvg(radarSize, radarSize, teamRows, roleRows, { labelFontSize: 18, valueFontSize: 20 })}</div>
       <div style="position:absolute;left:${radarX}px;top:${legendY}px;width:${radarSize}px;">${splitRadarLegendHtml()}</div>
       <div style="position:absolute;left:${rightX}px;top:${legendY + 40}px;width:${rightW}px;text-align:center;font-size:15px;font-style:italic;color:#6b7690;">
-        Team style and role demands vs ${leagueName} ${esc(ROLE_GROUP_LABELS[roleGroup] || '')}s
+        ${esc(captionText)}
       </div>`;
 
   const container = document.createElement('div');
@@ -314,6 +316,13 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
               <select style={UI.select} value={profile.slotId} onChange={e => patchProfile({ slotId: e.target.value })}>
                 {slots.map(s => <option key={s.id} value={s.id}>{s.label} ({s.id})</option>)}
               </select>
+            </div>
+
+            <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+              <label style={UI.label}>Caption under the chart (blank uses the default)</label>
+              <textarea style={{ ...UI.input, minHeight: 44, resize: 'vertical', fontFamily: 'inherit' }}
+                value={profile.captionText} onChange={e => patchProfile({ captionText: e.target.value })}
+                placeholder={`Team style and role demands vs ${team.league || 'the league'}...`} />
             </div>
 
             <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>

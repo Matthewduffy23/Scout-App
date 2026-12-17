@@ -9,15 +9,16 @@
 //   'scoutingCard' — comparison radar + physical radar (if data exists) +
 //                     style hexagons + career chart + team context bars,
 //                     with an optional GBE panel (off by default).
-// The comparison "radar" reuses TeamReport.js's own radarRowsSvg exactly as
-// Team Performance's promotion/relegation reference lines do: the compare
-// player's values are drawn as a second-colour dashed benchmark ring on the
-// SAME chart as the subject, rather than a bespoke second chart component —
-// same renderer, same visual language, no second radar implementation.
+// The comparison radar is the exact same two-dataset overlay component as
+// the Coach Card "Impact" chart (CoachQuickCard.js's dualRadarSvg — the red
+// vs blue overlaid-polygon radar with its own legend, extracted into a
+// data-source-agnostic core so a player's percentiles can drive it the same
+// way a team-season's metrics drive Impact).
 import React, { useState, useEffect, useMemo } from 'react';
 import { MONTSERRAT_EMBED_CSS } from '../cardAssets';
 import { useIsMobile, deliverPng, preloadCardImages } from '../utils';
 import { esc, UI, radarRowsSvg, playerKey } from '../TeamReport';
+import { dualRadarSvg } from '../CoachQuickCard';
 import { ALL_SEASONS, latestSeasonDetail } from '../constants';
 import { physicalFor, physicalValue, physicalGrade, physicalArchetype, PHYSICAL_METRICS } from '../physicalConfig';
 import { PHYSICAL_METRIC_LABEL } from '../CustomScatter';
@@ -26,10 +27,13 @@ import { followUpStore, emptyFollowUpOverlay } from './planStore';
 
 const W = 1920, H = 1080;
 const BG = '#0a0f1c', PINK = '#ff66c4';
-const COMPARE_COLOR = '#38bdf8';
+const DEFAULT_METRIC_COUNT = 8;
 
-function wordsOf(text) { return String(text || '').trim().split(/\s+/).filter(Boolean); }
-function capWords(text, n) { return wordsOf(text).slice(0, n).join(' '); }
+function freeTextLinesHtml(text) {
+  const lines = String(text || '').split('\n').map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return '<span style="color:#4b5468;font-size:20px;">None added.</span>';
+  return lines.map(l => `<div style="font-size:22px;font-weight:700;color:#e4e9f4;line-height:1.4;margin-bottom:10px;">${esc(l)}</div>`).join('');
+}
 
 // ── Physical radar data (same pipeline as ScoutingViewPage.js's own physical
 // block — PlayerCard.js's "⬇ PNG" physical export) — duplicated here as the
@@ -50,27 +54,29 @@ function physicalRadarRows(rec) {
   }
   return rows;
 }
-// Player's own best season metrics (sd.g.A/D/P, already 0-100 percentiles) —
-// doubles as the comparison radar's data AND the physical radar's fallback
-// when there's no physical.json coverage, same as ScoutingViewPage.js.
-function topRoleScoreRows(player) {
+// Player's own metric percentiles (sd.g.A/D/P, position-specific, already
+// 0-100), de-duped by label and ranked highest-first so a sensible default
+// selection (top 8) is available before the user picks their own subset —
+// also the physical radar's own data source's sibling for score lookups.
+export function allMetricRows(player) {
   const sd = latestSeasonDetail(player);
   if (!sd || !sd.g) return [];
   const all = [...(sd.g.A || []), ...(sd.g.D || []), ...(sd.g.P || [])]
     .filter(r => Array.isArray(r) && r.length >= 2 && isFinite(Number(r[1])));
-  return all.sort((a, b) => Number(b[1]) - Number(a[1])).slice(0, 9).map(r => [String(r[0]).toUpperCase(), Number(r[1])]);
+  const seen = new Set(), out = [];
+  all.forEach(r => {
+    const label = String(r[0]).toUpperCase();
+    if (!seen.has(label)) { seen.add(label); out.push([label, Number(r[1])]); }
+  });
+  return out.sort((a, b) => b[1] - a[1]);
 }
 // Looks up the SAME metric labels (by name, not by rank) on a second player,
 // so the comparison radar reads as "these two players, same axes" rather
 // than each player's own independently-ranked top metrics.
-function matchingRowsFor(labels, comparePlayer) {
-  const sd = latestSeasonDetail(comparePlayer);
-  if (!sd || !sd.g) return labels.map(() => null);
-  const map = {};
-  [...(sd.g.A || []), ...(sd.g.D || []), ...(sd.g.P || [])].forEach(r => {
-    if (Array.isArray(r) && r.length >= 2 && isFinite(Number(r[1]))) map[String(r[0]).toUpperCase()] = Number(r[1]);
-  });
-  return labels.map(l => (map[l] != null ? map[l] : null));
+function matchingValuesFor(labels, comparePlayer) {
+  if (!comparePlayer) return labels.map(() => null);
+  const byLabel = Object.fromEntries(allMetricRows(comparePlayer));
+  return labels.map(l => (byLabel[l] != null ? byLabel[l] : null));
 }
 
 function panelHtml(x, y, w, h, title, innerHtml) {
@@ -82,38 +88,25 @@ function panelHtml(x, y, w, h, title, innerHtml) {
     </div>`;
 }
 
-function chipListHtml(items, maxWords, color, bg, border) {
-  const clean = items.filter(t => t.trim());
-  if (!clean.length) return '<span style="color:#4b5468;font-size:20px;">None added.</span>';
-  return clean.map(t => `<span style="display:inline-block;padding:10px 18px;margin:0 10px 10px 0;border-radius:9px;
-      background:${bg};color:${color};border:1px solid ${border};font-size:22px;font-weight:700;">${esc(capWords(t, maxWords))}</span>`).join('');
-}
-
-// Comparison radar: subject's own top metrics as the filled wedges, the
-// compare player's values (same metric labels) as a dashed benchmark ring —
-// radarRowsSvg's existing overlay mechanism, same as Team Performance's
-// promotion/relegation reference lines, just reused for a player instead of
-// a league average.
-function comparisonRadarHtml(subject, comparePlayer, size) {
-  const rows = topRoleScoreRows(subject);
-  if (!rows.length) return { html: '<div style="color:#5b6478;font-size:20px;">No metric data available.</div>', rows };
-  const labels = rows.map(r => r[0]);
-  const compareValues = comparePlayer ? matchingRowsFor(labels, comparePlayer) : null;
-  const benchmarks = (compareValues && compareValues.some(v => v != null))
-    ? [{ values: compareValues, color: COMPARE_COLOR }] : [];
-  const svg = radarRowsSvg(size, size, rows, {
-    wrapLabels: true, fontSize: 18, fontWeight: 800, labelGap: 42,
-    showValues: true, valueChip: true, valueFontSize: 20, benchmarks,
-  });
-  return { html: `<div style="position:relative;width:${size}px;height:${size}px;">${svg}</div>`, rows, hasCompare: benchmarks.length > 0 };
-}
-
-function legendHtml(subjectLabel, comparePlayer, hasCompare) {
-  const items = [`<span style="display:inline-flex;align-items:center;gap:8px;"><span style="width:14px;height:14px;border-radius:3px;background:#3da65b;"></span>${esc(subjectLabel)}</span>`];
-  if (hasCompare) {
-    items.push(`<span style="display:inline-flex;align-items:center;gap:8px;"><span style="width:18px;height:3px;background:${COMPARE_COLOR};"></span>${esc(comparePlayer.name)}</span>`);
-  }
-  return `<div style="display:flex;gap:28px;justify-content:center;margin-top:12px;font-size:18px;font-weight:700;color:#c8d2e0;">${items.join('')}</div>`;
+// Comparison radar: the exact same two-dataset overlay component as Coach
+// Card's Impact chart (dualRadarSvg), fed the subject's selected metric
+// percentiles as dataset A and the compare player's matching values as
+// dataset B — its own legend (name + sub-line per side) is drawn inside the
+// SVG itself, same as Impact, so no separate legend element is needed here.
+function comparisonRadarHtml(subject, comparePlayer, size, selectedLabels) {
+  const all = allMetricRows(subject);
+  if (!all.length) return { html: '<div style="color:#5b6478;font-size:20px;">No metric data available.</div>', hasCompare: false };
+  const byLabel = Object.fromEntries(all);
+  const defaultLabels = all.slice(0, DEFAULT_METRIC_COUNT).map(r => r[0]);
+  const chosen = (selectedLabels && selectedLabels.length) ? selectedLabels.filter(l => byLabel[l] != null) : [];
+  const labels = chosen.length ? chosen : defaultLabels;
+  const compareValues = matchingValuesFor(labels, comparePlayer);
+  const hasCompare = !!(comparePlayer && compareValues.some(v => v != null));
+  const rows = labels.map((l, i) => [l, byLabel[l], compareValues[i]]);
+  const subA = [subject.team, subject.league].filter(Boolean).join(' · ');
+  const subB = comparePlayer ? [comparePlayer.team, comparePlayer.league].filter(Boolean).join(' · ') : '';
+  const svg = dualRadarSvg(rows, subject.name, comparePlayer ? comparePlayer.name : 'No comparison selected', subA, subB);
+  return { html: `<div style="position:relative;width:${size}px;height:${size}px;">${svg}</div>`, hasCompare };
 }
 
 export function buildFollowUpElement({ player, comparePlayer, physicalData, overlay }) {
@@ -137,22 +130,22 @@ export function buildFollowUpElement({ player, comparePlayer, physicalData, over
   // disproportionate share of its radius (long two-line labels need the same
   // pixel margin regardless of chart size), collapsing the wedges to an
   // unreadably small cluster — so size by content height but don't go
-  // below that floor. 50px is reserved below it for the legend/grade line.
-  const radarSize = Math.min(hasPhysical ? 520 : 600, heroContentH - 50);
+  // below that floor.
+  const radarSize = Math.min(hasPhysical ? 520 : 600, heroContentH - 20);
 
-  const comp = comparisonRadarHtml(player, comparePlayer, radarSize);
+  const comp = comparisonRadarHtml(player, comparePlayer, radarSize, overlay.compareMetrics);
   const compPanelW = hasPhysical ? (W - margin * 2 - 40) / 2 : (W - margin * 2);
-  const compInner = `<div style="display:flex;flex-direction:column;align-items:center;">
-      ${comp.html}
-      ${legendHtml(player.name, comparePlayer, comp.hasCompare)}
-    </div>`;
+  const compInner = `<div style="display:flex;flex-direction:column;align-items:center;">${comp.html}</div>`;
   const blocks = [panelHtml(margin, bodyTop, compPanelW, heroH, 'Comparison', compInner)];
 
   if (hasPhysical) {
     const grade = physicalGrade(rec, 'own');
     const arch = physicalArchetype(rec, 'own');
     const physRows = physicalRadarRows(rec);
-    const physSvg = radarRowsSvg(radarSize, radarSize, physRows, { wrapLabels: true, fontSize: 18, fontWeight: 800, labelGap: 42, showValues: true, valueChip: true, valueFontSize: 20 });
+    // Same component/style as the physical export (CustomScatter.js's
+    // exportPhysicalCard/exportRadarOnlyPng): wrapped labels, no value
+    // chips/boxes — just sized to this panel instead of the 1080px export canvas.
+    const physSvg = radarRowsSvg(radarSize, radarSize, physRows, { wrapLabels: true, fontSize: 18, fontWeight: 800, labelGap: 36 });
     const physInner = `<div style="display:flex;flex-direction:column;align-items:center;">
         <div style="font-size:20px;font-weight:700;color:#c8d2e0;margin-bottom:10px;">Grade <span style="font-weight:900;color:#4ade80;">${grade ?? '—'}</span> &middot; ${esc(arch || '')}</div>
         <div style="position:relative;width:${radarSize}px;height:${radarSize}px;">${physSvg}</div>
@@ -165,21 +158,18 @@ export function buildFollowUpElement({ player, comparePlayer, physicalData, over
   const belowContentH = belowH - 82;
 
   if (overlay.variant === 'quickCard') {
-    const keyAttrs = chipListHtml(overlay.keyAttributes, 4, '#4ade80', 'rgba(34,197,94,0.14)', 'rgba(34,197,94,0.35)');
-    const strengths = chipListHtml(overlay.strengths, 4, '#93c5fd', 'rgba(59,130,246,0.14)', 'rgba(59,130,246,0.35)');
-    const devAreas = chipListHtml(overlay.developmentAreas, 4, '#fbbf24', 'rgba(217,119,6,0.18)', 'rgba(217,119,6,0.4)');
     const writtenInner = `<div style="display:flex;gap:48px;align-items:flex-start;">
         <div style="flex:1;min-width:0;">
           <div style="font-size:22px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.04em;margin-bottom:14px;">Key Attributes</div>
-          <div>${keyAttrs}</div>
+          <div>${freeTextLinesHtml(overlay.keyAttributesText)}</div>
         </div>
         <div style="flex:1;min-width:0;">
           <div style="font-size:22px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.04em;margin-bottom:14px;">Strengths</div>
-          <div>${strengths}</div>
+          <div>${freeTextLinesHtml(overlay.strengthsText)}</div>
         </div>
         <div style="flex:1;min-width:0;">
           <div style="font-size:22px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.04em;margin-bottom:14px;">Development Areas</div>
-          <div>${devAreas}</div>
+          <div>${freeTextLinesHtml(overlay.developmentAreasText)}</div>
         </div>
       </div>`;
     blocks.push(`<div style="position:absolute;left:${margin}px;top:${belowY}px;width:${W - margin * 2}px;height:${belowH}px;
@@ -204,8 +194,8 @@ export function buildFollowUpElement({ player, comparePlayer, physicalData, over
     const careerInner = careerTrajectorySvg(player, colContentW, belowContentH, false, player.roleKey || 'CM', false, false);
     const teamCtxInner = teamRangeBarHtml(player, player.roleKey || 'CM', colContentW);
     const cols = [
-      panelHtml(margin, belowY, colW, belowH, 'Style Hexagons', hexInner),
-      panelHtml(margin + colW + colGap, belowY, colW, belowH, 'Career Trajectory', careerInner),
+      panelHtml(margin, belowY, colW, belowH, 'Style', hexInner),
+      panelHtml(margin + colW + colGap, belowY, colW, belowH, 'Career', careerInner),
       panelHtml(margin + (colW + colGap) * 2, belowY, colW, belowH, 'Team Context', teamCtxInner),
     ];
     if (showGbe) {
@@ -227,11 +217,6 @@ export function buildFollowUpElement({ player, comparePlayer, physicalData, over
     </div>`;
   document.body.appendChild(container);
   return container;
-}
-
-function WordCounter({ count, max }) {
-  const over = count > max;
-  return <span style={{ fontSize: 10, fontWeight: 700, color: over ? '#f87171' : '#5b6478', marginLeft: 6 }}>{count}/{max} words{over ? ' — over limit, will be trimmed' : ''}</span>;
 }
 
 export default function FollowUpModal({ player, players, physicalData, onClose }) {
@@ -260,12 +245,14 @@ export default function FollowUpModal({ player, players, physicalData, onClose }
     ).slice(0, 8);
   }, [players, compareQuery, player]);
 
+  const metricCandidates = useMemo(() => allMetricRows(player), [player && playerKey(player)]);
+
   const patch = (p) => setOverlay(o => ({ ...o, ...p }));
   const save = () => followUpStore.save(player, overlay);
-  const setListItem = (key, i, value) => {
-    const next = overlay[key].slice();
-    next[i] = value;
-    patch({ [key]: next });
+  const toggleMetric = (label) => {
+    const have = (overlay.compareMetrics || []).length ? overlay.compareMetrics : metricCandidates.slice(0, DEFAULT_METRIC_COUNT).map(r => r[0]);
+    const next = have.includes(label) ? have.filter(m => m !== label) : [...have, label];
+    patch({ compareMetrics: next });
   };
 
   const handleDownload = async () => {
@@ -338,34 +325,39 @@ export default function FollowUpModal({ player, players, physicalData, onClose }
           )}
         </div>
 
+        <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+          <label style={UI.label}>Comparison radar metrics ({(overlay.compareMetrics || []).length || Math.min(DEFAULT_METRIC_COUNT, metricCandidates.length)}/{metricCandidates.length} shown)</label>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 10px', maxHeight: 160, overflowY: 'auto' }}>
+            {metricCandidates.map(([label], i) => (
+              <label key={label} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0', color: '#c8d2e0', fontSize: 11, cursor: 'pointer', width: '47%' }}>
+                <input type="checkbox"
+                  checked={(overlay.compareMetrics || []).length ? overlay.compareMetrics.includes(label) : i < DEFAULT_METRIC_COUNT}
+                  onChange={() => toggleMetric(label)} />
+                {label}
+              </label>
+            ))}
+          </div>
+        </div>
+
         {overlay.variant === 'quickCard' ? (
           <>
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Key attributes (up to 4, max 4 words each)</label>
-              {overlay.keyAttributes.map((t, i) => (
-                <div key={i} style={{ marginBottom: 5 }}>
-                  <input style={{ ...UI.input }} value={t} onChange={e => setListItem('keyAttributes', i, e.target.value)} placeholder={`Attribute ${i + 1}`} />
-                  {t.trim() && <WordCounter count={wordsOf(t).length} max={4} />}
-                </div>
-              ))}
+              <label style={UI.label}>Key attributes (free text, one per line)</label>
+              <textarea style={{ ...UI.input, minHeight: 70, resize: 'vertical', fontFamily: 'inherit' }}
+                value={overlay.keyAttributesText} onChange={e => patch({ keyAttributesText: e.target.value })}
+                placeholder={'e.g.\nElite 1v1 defender\nReads danger early'} />
             </div>
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Strengths (up to 4, max 4 words each)</label>
-              {overlay.strengths.map((t, i) => (
-                <div key={i} style={{ marginBottom: 5 }}>
-                  <input style={{ ...UI.input }} value={t} onChange={e => setListItem('strengths', i, e.target.value)} placeholder={`Strength ${i + 1}`} />
-                  {t.trim() && <WordCounter count={wordsOf(t).length} max={4} />}
-                </div>
-              ))}
+              <label style={UI.label}>Strengths (free text, one per line)</label>
+              <textarea style={{ ...UI.input, minHeight: 70, resize: 'vertical', fontFamily: 'inherit' }}
+                value={overlay.strengthsText} onChange={e => patch({ strengthsText: e.target.value })}
+                placeholder={'e.g.\nAerial duels\nLine-breaking passes'} />
             </div>
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Development areas (up to 3, max 4 words each)</label>
-              {overlay.developmentAreas.map((t, i) => (
-                <div key={i} style={{ marginBottom: 5 }}>
-                  <input style={{ ...UI.input }} value={t} onChange={e => setListItem('developmentAreas', i, e.target.value)} placeholder={`Area ${i + 1}`} />
-                  {t.trim() && <WordCounter count={wordsOf(t).length} max={4} />}
-                </div>
-              ))}
+              <label style={UI.label}>Development areas (free text, one per line)</label>
+              <textarea style={{ ...UI.input, minHeight: 70, resize: 'vertical', fontFamily: 'inherit' }}
+                value={overlay.developmentAreasText} onChange={e => patch({ developmentAreasText: e.target.value })}
+                placeholder={'e.g.\nLeft-foot finishing\nRecovery pace'} />
             </div>
           </>
         ) : (

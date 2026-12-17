@@ -79,9 +79,11 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
     const r = innerR + ((R - innerR) * val) / 100;
     svg += `<path d="${sectorPath(wd.start, wd.end, r)}" fill="${radarColor(val)}" stroke="#ffffff" stroke-width="1.2"/>`;
   });
-  // central divider (top/bottom axis)
-  const [dx1, dy1] = pt(0, R), [dx2, dy2] = pt(180, R);
-  svg += `<line x1="${dx1.toFixed(1)}" y1="${dy1.toFixed(1)}" x2="${dx2.toFixed(1)}" y2="${dy2.toFixed(1)}" stroke="#ffffff" stroke-opacity="0.5" stroke-width="3"/>`;
+  // central divider (top/bottom axis) — deliberately bold/solid so the two
+  // halves (TEAM STYLE left, ROLE DEMAND right) read as clearly split, not
+  // just another percentile ring.
+  const [dx1, dy1] = pt(0, R * 1.08), [dx2, dy2] = pt(180, R * 1.08);
+  svg += `<line x1="${dx1.toFixed(1)}" y1="${dy1.toFixed(1)}" x2="${dx2.toFixed(1)}" y2="${dy2.toFixed(1)}" stroke="#ffffff" stroke-opacity="0.9" stroke-width="4"/>`;
   // value labels — bold, in a small rounded "chip" at the slice tip, same
   // idea as the Streamlit pizza chart's own value callouts (TeamPerformance
   // uses the same device for its own radar).

@@ -57,9 +57,10 @@ const PERFORMANCE_METRICS = [
   ['LONG PASSES', 'Possession', 'Long Passes', false],
   ['PASSES TO F3', 'Possession', 'Passes to Final 3rd', false],
 ];
-export function performanceRadarRows(team, allTeams) {
+export function performanceRadarRows(team, allTeams, metricLabels) {
   const pool = (allTeams || []).filter(t => String(t.league) === String(team.league) && String(t.season) === String(team.season));
-  return PERFORMANCE_METRICS.map(([label, group, name, invert]) => {
+  const metrics = (metricLabels && metricLabels.length) ? PERFORMANCE_METRICS.filter(m => metricLabels.includes(m[0])) : PERFORMANCE_METRICS;
+  return metrics.map(([label, group, name, invert]) => {
     const v = rawMetric(team, group, name);
     if (v == null) return [label, 50];
     const vals = pool.map(t => rawMetric(t, group, name)).filter(x => x != null);
@@ -68,34 +69,25 @@ export function performanceRadarRows(team, allTeams) {
     return [label, Math.max(0, Math.min(100, p))];
   });
 }
+export const PERFORMANCE_METRIC_LABELS = PERFORMANCE_METRICS.map(m => m[0]);
 
-// ─── Team Performance radar reference lines — average of the automatic-
-// promotion / play-off / relegation teams in the same league+season, each
-// metric expressed as that average's own percentile within the league (same
-// pool/comparator performanceRadarRows uses), so a benchmark line sits on the
-// exact same 0-100 scale as the team's own wedges. Automatic promotion + play-
-// off bands only make sense where the English pyramid's own system applies —
-// England 2/3/4/5 (Championship/League One/League Two/National League).
-// Relegation is a feature of every league table, so it's always available.
-const ENGLAND_PROMO_PLAYOFF_TIERS = new Set(['england 2', 'england 3', 'england 4', 'england 5']);
-export function leagueHasPromoPlayoff(league) {
-  return ENGLAND_PROMO_PLAYOFF_TIERS.has(String(league || '').trim().toLowerCase().replace(/\.$/, ''));
-}
 function leagueTableBand(team, allTeams, fromRank, toRank) {
   return (allTeams || []).filter(t => String(t.league) === String(team.league) && String(t.season) === String(team.season)
     && t.pointsRank != null && t.pointsRank >= fromRank && t.pointsRank <= toRank);
 }
-export function performanceBenchmarkRows(team, allTeams, mode) {
-  const size = team.leagueSize || 0;
-  let bandTeams;
-  if (mode === 'auto2') bandTeams = leagueTableBand(team, allTeams, 1, 2);
-  else if (mode === 'playoff6') bandTeams = leagueTableBand(team, allTeams, 3, 6);
-  else if (mode === 'playoff8') bandTeams = leagueTableBand(team, allTeams, 3, 8);
-  else if (mode === 'releg3') bandTeams = size ? leagueTableBand(team, allTeams, size - 2, size) : [];
-  else bandTeams = [];
+
+// ─── Team Performance radar reference rings — user-defined "team in
+// position N" (fromRank === toRank) or "average of positions X-Y", each
+// metric expressed as that band's average's own percentile within the league
+// (same pool/comparator performanceRadarRows uses), so a ring sits on the
+// exact same 0-100 scale as the team's own wedges.
+export function performanceCustomRingRows(team, allTeams, fromRank, toRank, metricLabels) {
+  const lo = Math.min(fromRank, toRank), hi = Math.max(fromRank, toRank);
+  const bandTeams = leagueTableBand(team, allTeams, lo, hi);
   if (!bandTeams.length) return null;
   const pool = (allTeams || []).filter(t => String(t.league) === String(team.league) && String(t.season) === String(team.season));
-  const values = PERFORMANCE_METRICS.map(([, group, name, invert]) => {
+  const metrics = (metricLabels && metricLabels.length) ? PERFORMANCE_METRICS.filter(m => metricLabels.includes(m[0])) : PERFORMANCE_METRICS;
+  const values = metrics.map(([, group, name, invert]) => {
     const vals = bandTeams.map(t => rawMetric(t, group, name)).filter(x => x != null);
     if (!vals.length) return null;
     const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
@@ -111,7 +103,9 @@ export function performanceBenchmarkRows(team, allTeams, mode) {
 export function emptyPerformanceOverlay() {
   return {
     playingStyle: '', strengths: ['', '', '', '', ''], weaknesses: ['', '', '', '', ''],
-    showBenchAuto: false, showBenchPlayoff: false, playoffSize: 6, showBenchReleg: false,
+    radarMetrics: PERFORMANCE_METRICS.map(m => m[0]),
+    showSnapshot: true, showKeyNumbers: true, showPlayingStyle: true, showStrengths: true, showWeaknesses: true,
+    customRings: [], // [{ id, fromRank, toRank, color, label }]
   };
 }
 
@@ -149,10 +143,11 @@ export function emptyFollowUpOverlay() {
   return {
     variant: 'quickCard',
     compareKey: '',
+    compareMetrics: [], // chosen metric labels for the comparison radar; [] = sensible defaults
     showGbe: false,
-    keyAttributes: ['', '', '', ''],
-    strengths: ['', '', '', ''],
-    developmentAreas: ['', '', ''],
+    keyAttributesText: '',
+    strengthsText: '',
+    developmentAreasText: '',
   };
 }
 
@@ -162,5 +157,6 @@ export function emptyTargetRoleProfile() {
     mustHaves: ['', '', '', ''], niceToHaves: ['', '', '', ''],
     formation: '4-2-3-1', slotId: '',
     roleGroup: 'CB',
+    captionText: '',
   };
 }
