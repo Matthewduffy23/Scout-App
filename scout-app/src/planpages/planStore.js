@@ -98,6 +98,19 @@ export function performanceCustomRingRows(team, allTeams, fromRank, toRank, metr
   });
   return values.every(v => v == null) ? null : values;
 }
+// Flat reference percentile for "the team sitting in league position N" —
+// one number, constant across every radar slice (not a per-metric average):
+// where that position itself sits in the table, e.g. 18th of 20 teams is
+// near the bottom of the percentile scale regardless of any metric. A range
+// (fromRank !== toRank) uses its midpoint. Same 0 (bottom) - 100 (top) scale
+// as every other percentile on this radar.
+export function performanceRankPercentile(team, allTeams, fromRank, toRank) {
+  const pool = (allTeams || []).filter(t => String(t.league) === String(team.league) && String(t.season) === String(team.season));
+  const leagueSize = pool.length || team.leagueSize;
+  if (!leagueSize || leagueSize < 2) return null;
+  const rank = (Number(fromRank) + Number(toRank)) / 2;
+  return Math.max(0, Math.min(100, ((leagueSize - rank) / (leagueSize - 1)) * 100));
+}
 
 // ─── Team Performance overlay (typed fields + strengths/weaknesses chips) ──
 export function emptyPerformanceOverlay() {
@@ -182,8 +195,13 @@ export function emptyTargetRoleProfile() {
     // Profile snapshot strip — small key/value items, each hidden when blank.
     age: '', budget: '', contract: '', foot: '', priority: '',
     mustHaves: ['', '', '', ''], niceToHaves: ['', '', '', ''],
-    formation: '4-2-3-1', slotId: '', badgeOverride: '',
+    mustHavesLabel: '', niceToHavesLabel: '',
+    formation: '4-2-3-1', slotId: '', badgeOverride: '', hideBadge: false,
     roleGroup: 'CB',
+    // TEAM STYLE half can read a different team+season than the page's own
+    // club (e.g. working on one club's target role but showing a new
+    // manager's previous team's style) — blank = this page's own team.
+    teamStyleTeam: '', teamStyleLeague: '', teamStyleSeason: '',
     captionText: '',
   };
 }

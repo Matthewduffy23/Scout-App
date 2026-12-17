@@ -775,11 +775,11 @@ export function gbePanelHtml(player, w = 390, { bordered = true } = {}) {
     ? `width:${w}px;box-sizing:border-box;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.10);border-radius:12px;padding:20px ${pad}px;`
     : `width:${w}px;box-sizing:border-box;`;
   return `<div style="${outer}">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;">
-        <span style="font-size:15px;font-weight:700;color:#9aa3b8;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;">GBE Calculation</span>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:18px;">
+        <span style="flex:1;min-width:0;font-size:15px;font-weight:700;color:#9aa3b8;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">GBE Calculation</span>
         <div style="display:flex;align-items:center;gap:10px;flex-shrink:0;">
           <span style="font-size:19px;font-weight:800;color:#fff;white-space:nowrap;">${gbeTotal} pts</span>
-          <span style="font-size:16px;font-weight:800;color:${gbeColor};background:${gbeColor}22;border:1px solid ${gbeColor};border-radius:6px;padding:5px 14px;white-space:nowrap;">${gbeStatus}</span>
+          <span style="font-size:16px;font-weight:800;color:${gbeColor};background:${gbeColor}22;border:1px solid ${gbeColor};border-radius:6px;padding:5px 14px;white-space:nowrap;flex-shrink:0;">${gbeStatus}</span>
         </div>
       </div>
       <div style="display:flex;flex-direction:column;gap:11px;">

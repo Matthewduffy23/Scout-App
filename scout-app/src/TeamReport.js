@@ -1703,6 +1703,15 @@ export function radarRowsSvg(w, h, rows, opts = {}) {
   // per spoke, null where that benchmark has no reading). Drawn on top of
   // the wedges so it reads as a reference mark, not another data layer.
   benchmarks.forEach(bm => {
+    // A flat reference line, constant across every slice (Team Performance's
+    // "team at league position N" ring: one percentile, not a per-metric
+    // average) — a single dotted circle at that radius, not an arc per slice.
+    if (bm.pct != null) {
+      const r = rScale(bm.pct);
+      svg += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}"
+               fill="none" stroke="${bm.color}" stroke-width="2.6" stroke-dasharray="1 6" stroke-linecap="round"/>`;
+      return;
+    }
     rows.forEach((_, i) => {
       const val = bm.values[i];
       if (val == null) return;

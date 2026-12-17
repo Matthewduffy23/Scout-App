@@ -208,42 +208,65 @@ export function buildFollowUpElement({ player, comparePlayer, comparePlayer2, ph
   const heroH = 580;
   const heroContentH = heroH - 82; // minus panelHtml's own padding + title row
   const useDualCompare = overlay.layout === 'dualCompare';
-  const showSecondPanel = useDualCompare || hasPhysical;
-  const compPanelW = showSecondPanel ? (W - margin * 2 - 40) / 2 : (W - margin * 2);
+  const totalHeroW = W - margin * 2;
+  // The physical radar is drawn as a square dial — splitting the row into
+  // two EQUAL-width panels (the old approach) gave it a box ~1.5x wider
+  // than tall (892x498 at this page's real margins), so a square chart
+  // filling that box top-to-bottom could only ever reach ~55% of its
+  // width — "still tiny" wasn't a rendering bug, it was a panel shaped
+  // wrong for a square chart. Giving the physical panel a near-square
+  // outer width instead (close to heroH) and handing the freed-up width to
+  // the Comparison panel (whose 4:3 chart wants width anyway) is what
+  // actually lets an 85%-of-content-box square dial read as large.
+  let compPanelW, physPanelW;
+  if (useDualCompare) {
+    compPanelW = physPanelW = (totalHeroW - 40) / 2;
+  } else if (hasPhysical) {
+    physPanelW = Math.min(heroH, totalHeroW * 0.46);
+    compPanelW = totalHeroW - 40 - physPanelW;
+  } else {
+    compPanelW = totalHeroW;
+    physPanelW = 0;
+  }
   // Panel's own real content box (panelHtml pads 28px each side) — every
   // radar on this page is sized FROM this box, never a fixed small default.
-  const panelContentW = compPanelW - 56;
+  const compContentW = compPanelW - 56;
 
-  const comp = comparisonRadarHtml(player, overlay.subjectSeason, comparePlayer, overlay.compareSeason, panelContentW, heroContentH, overlay.compareMetrics);
+  const comp = comparisonRadarHtml(player, overlay.subjectSeason, comparePlayer, overlay.compareSeason, compContentW, heroContentH, overlay.compareMetrics);
   const compInner = `<div style="display:flex;flex-direction:column;align-items:center;">${comp.html}</div>`;
   const blocks = [panelHtml(margin, bodyTop, compPanelW, heroH, 'Comparison', compInner)];
 
   if (useDualCompare) {
-    const comp2 = comparisonRadarHtml(player, overlay.subjectSeason, comparePlayer2, overlay.compareSeason2, panelContentW, heroContentH, overlay.compareMetrics2);
+    const comp2 = comparisonRadarHtml(player, overlay.subjectSeason, comparePlayer2, overlay.compareSeason2, physPanelW - 56, heroContentH, overlay.compareMetrics2);
     const comp2Inner = `<div style="display:flex;flex-direction:column;align-items:center;">${comp2.html}</div>`;
-    blocks.push(panelHtml(margin + compPanelW + 40, bodyTop, compPanelW, heroH, 'Comparison 2', comp2Inner));
+    blocks.push(panelHtml(margin + compPanelW + 40, bodyTop, physPanelW, heroH, 'Comparison 2', comp2Inner));
   } else if (hasPhysical) {
     const grade = physicalGrade(rec, 'own');
     const arch = physicalArchetype(rec, 'own');
     const physRows = physicalRadarRows(rec);
     const titleRowH = 34;
-    // Square canvas fit to ~85% of the panel's own content box (chart size
-    // comes from the panel, never a fixed small default) — and small
-    // font/wrap settings so the label-fit pass (layoutRadarLabels, which
-    // only ever SHRINKS from whatever starting radius it's given, never
-    // grows it back) doesn't need to claw back much room from an
-    // optimistic explicit radius, which is what was collapsing this radar
-    // to a tiny cluster before: a radius guessed too big for the real
-    // wrapped label width just forces a big shrink with no way back up.
-    const { w: radarSize } = fitAspect(panelContentW, heroContentH - titleRowH, 1, 0.85);
+    const physContentW = physPanelW - 56;
+    const physContentH = heroContentH - titleRowH;
+    // Canvas close to the content box itself (not shrunk again by a second
+    // 85%-fill pass — the box is already sized to be close to square), then
+    // an explicit radius computed from the REAL worst-case wrapped-label
+    // width at this fontSize/wrapChars (not radarRowsSvg's own generic,
+    // much more conservative estimate for an unwrapped label) so the
+    // label-fit pass starts right at the true answer instead of a guess it
+    // then has to shrink away from — that one-directional shrink (never
+    // grows back) is what silently collapsed this radar twice before.
+    const radarSize = Math.floor(Math.min(physContentW, physContentH) * 0.95);
+    const labelGap = 10, fontSize = 13, wrapChars = 10;
+    const worstLabelW = wrapChars * 0.62 * fontSize;
+    const radius = Math.max(40, radarSize / 2 - labelGap - worstLabelW);
     const physSvg = radarRowsSvg(radarSize, radarSize, physRows, {
-      wrapLabels: true, labelGap: 10, fontSize: 13, fontWeight: 700, wrapChars: 10,
+      wrapLabels: true, radius, labelGap, fontSize, fontWeight: 700, wrapChars,
     });
     const physInner = `<div style="display:flex;flex-direction:column;align-items:center;">
         <div style="font-size:20px;font-weight:700;color:#c8d2e0;margin-bottom:10px;">Grade <span style="font-weight:900;color:#4ade80;">${grade ?? '—'}</span> &middot; ${esc(arch || '')}</div>
-        <div style="position:relative;width:${radarSize}px;height:${radarSize}px;">${physSvg}</div>
+        <div style="position:relative;width:${radarSize}px;height:${radarSize}px;" data-radar-size="${radarSize}" data-panel-content-w="${physContentW}">${physSvg}</div>
       </div>`;
-    blocks.push(panelHtml(margin + compPanelW + 40, bodyTop, compPanelW, heroH, 'Physical Profile', physInner));
+    blocks.push(panelHtml(margin + compPanelW + 40, bodyTop, physPanelW, heroH, 'Physical Profile', physInner));
   }
 
   const belowY = bodyTop + heroH + 24;

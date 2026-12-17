@@ -120,7 +120,7 @@ export function buildTargetRoleElement({ team, allTeams, players, displayTitle, 
   // Badge is either typed free text (custom profiles, or anyone who just
   // wants to override it) or chosen via the formation/slot pickers — typed
   // wins when both are set, since it's the more deliberate of the two.
-  const badge = (profile.badgeOverride || '').trim() || positionBadge(profile.formation, profile.slotId);
+  const badge = profile.hideBadge ? '' : ((profile.badgeOverride || '').trim() || positionBadge(profile.formation, profile.slotId));
   const crestUrl = teamCrest(team.team);
   const logoUrl = leagueLogo(team.league), flagUrl = leagueFlag(team.league);
   const leagueName = esc(leagueDisplayName ? leagueDisplayName(team.league) : team.league);
@@ -194,13 +194,15 @@ export function buildTargetRoleElement({ team, allTeams, players, displayTitle, 
     fieldRowHtml((profile.financesAgeLabel || '').trim() || 'Finances & age', profile.financesAge, 60, scale),
   ].filter(Boolean).join('');
 
+  const mustHavesLabel = (profile.mustHavesLabel || '').trim() || 'Must-haves';
+  const niceToHavesLabel = (profile.niceToHavesLabel || '').trim() || 'Nice-to-haves';
   const listsHtml = (mustHaves.length || niceToHaves.length) ? `<div style="display:flex;gap:40px;margin-top:${Math.round(10 * scale)}px;">
       <div style="flex:1;min-width:0;">
-        <div style="font-size:16px;font-weight:800;color:#fff;text-transform:uppercase;letter-spacing:.05em;margin-bottom:12px;">Must-haves</div>
+        <div style="font-size:16px;font-weight:800;color:#fff;text-transform:uppercase;letter-spacing:.05em;margin-bottom:12px;">${esc(mustHavesLabel)}</div>
         ${mustHaves.length ? mustHaves.map(t => listRowHtml(capWords(t, 6), '&#10003;', '#4ade80', scale)).join('') : '<span style="color:#4b5468;font-size:18px;">None set.</span>'}
       </div>
       <div style="flex:1;min-width:0;">
-        <div style="font-size:16px;font-weight:800;color:#8b96ad;text-transform:uppercase;letter-spacing:.05em;margin-bottom:12px;">Nice-to-haves</div>
+        <div style="font-size:16px;font-weight:800;color:#8b96ad;text-transform:uppercase;letter-spacing:.05em;margin-bottom:12px;">${esc(niceToHavesLabel)}</div>
         ${niceToHaves.length ? niceToHaves.map(t => listRowHtml(capWords(t, 6), '&#43;', '#93c5fd', scale)).join('') : '<span style="color:#4b5468;font-size:18px;">None set.</span>'}
       </div>
     </div>` : '';
@@ -231,16 +233,34 @@ export function buildTargetRoleElement({ team, allTeams, players, displayTitle, 
     </div>`;
 
   const rGroup = roleGroup || 'CM';
-  const teamRows = teamStyleRadarData(team, allTeams, rGroup).map(r => [r.label.toUpperCase(), r.pct]);
+  // TEAM STYLE half can read a different club+season than this page's own
+  // (e.g. a new manager's old team) — blank team name means "this page's
+  // own team", same as always.
+  const altTeamName = (profile.teamStyleTeam || '').trim();
+  const styleTeam = altTeamName
+    ? (allTeams || []).find(t => String(t.team).toLowerCase() === altTeamName.toLowerCase()
+        && (!profile.teamStyleLeague || String(t.league) === profile.teamStyleLeague)
+        && (!profile.teamStyleSeason || String(t.season) === profile.teamStyleSeason)) || team
+    : team;
+  const usingAltTeam = styleTeam !== team;
+  const teamRows = teamStyleRadarData(styleTeam, allTeams, rGroup).map(r => [r.label.toUpperCase(), r.pct]);
   const roleRows = roleDemandRadarData(team, allTeams, players, rGroup).map(r => [r.label.toUpperCase(), r.pct]);
   const legendY = radarY + radarSize + 20;
   const defaultCaption = `Team style and role demands vs ${leagueName} ${ROLE_GROUP_LABELS[rGroup] || ''}s`;
   const captionText = (profile.captionText && profile.captionText.trim()) ? profile.captionText.trim() : defaultCaption;
+  const altCrestUrl = usingAltTeam ? teamCrest(styleTeam.team) : '';
+  const altCaptionHtml = usingAltTeam
+    ? `<div style="display:flex;align-items:center;justify-content:center;gap:8px;margin-top:6px;">
+        ${altCrestUrl ? `<img src="${esc(altCrestUrl)}" style="width:18px;height:18px;object-fit:contain;" />` : ''}
+        <span style="font-size:14px;font-weight:700;color:#9aa3b8;">Team style: ${esc(styleTeam.team)} ${esc(styleTeam.season || '')}</span>
+      </div>`
+    : '';
   const radarHtml = `<div style="position:absolute;left:${radarX}px;top:${radarY}px;width:${radarSize}px;height:${radarSize}px;">${splitRoleRadarSvg(radarSize, radarSize, teamRows, roleRows, { labelFontSize: 18 })}</div>
       <div style="position:absolute;left:${radarX}px;top:${legendY}px;width:${radarSize}px;">${splitRadarLegendHtml()}</div>
       <div style="position:absolute;left:${rightX}px;top:${legendY + 40}px;width:${rightW}px;text-align:center;font-size:15px;font-style:italic;color:#6b7690;">
         ${esc(captionText)}
-      </div>`;
+      </div>
+      <div style="position:absolute;left:${rightX}px;top:${legendY + 40 + 26}px;width:${rightW}px;">${altCaptionHtml}</div>`;
 
   const container = document.createElement('div');
   container.style.position = 'fixed';
@@ -278,6 +298,7 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
   const [store, setStore] = useState({});
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
+  const [teamStyleQuery, setTeamStyleQuery] = useState('');
 
   const reviewOverlay = useMemo(() => (team ? positionReviewStore.load(team) : null), [team && team.team, team && team.league]);
   const bullets = (reviewOverlay && reviewOverlay.groups && reviewOverlay.groups[group] && reviewOverlay.groups[group].targetBullets) || [];
@@ -303,6 +324,12 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
   // something's typed.
   const autoTitle = mode === 'custom' ? 'New Target Profile' : `#${idx + 1} ${GROUP_LABELS[group] || group}`;
   const displayTitle = (profile.titleOverride || '').trim() || autoTitle;
+
+  const teamStyleSuggestions = useMemo(() => {
+    if (!allTeams || !teamStyleQuery.trim()) return [];
+    const q = teamStyleQuery.trim().toLowerCase();
+    return allTeams.filter(t => String(t.team || '').toLowerCase().includes(q)).slice(0, 8);
+  }, [allTeams, teamStyleQuery]);
 
   const patchProfile = (p) => { if (key) setStore(s => ({ ...s, [key]: { ...profile, ...p } })); };
   const setListItem = (field, i, value) => {
@@ -513,12 +540,16 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Must-haves (up to 4)</label>
+              <label style={UI.label}>Must-haves heading (up to 4 items)</label>
+              <input style={{ ...UI.input, marginBottom: 6 }} value={profile.mustHavesLabel}
+                onChange={e => patchProfile({ mustHavesLabel: e.target.value })} placeholder="Must-haves" />
               {profile.mustHaves.map((t, i) => (
                 <input key={i} style={{ ...UI.input, marginBottom: 5 }} value={t}
                   onChange={e => setListItem('mustHaves', i, e.target.value)} placeholder={`Must-have ${i + 1}`} />
               ))}
-              <label style={{ ...UI.label, marginTop: 6 }}>Nice-to-haves (up to 4)</label>
+              <label style={{ ...UI.label, marginTop: 6 }}>Nice-to-haves heading (up to 4 items)</label>
+              <input style={{ ...UI.input, marginBottom: 6 }} value={profile.niceToHavesLabel}
+                onChange={e => patchProfile({ niceToHavesLabel: e.target.value })} placeholder="Nice-to-haves" />
               {profile.niceToHaves.map((t, i) => (
                 <input key={i} style={{ ...UI.input, marginBottom: 5 }} value={t}
                   onChange={e => setListItem('niceToHaves', i, e.target.value)} placeholder={`Nice-to-have ${i + 1}`} />
@@ -526,15 +557,48 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Position badge — choose from a formation, or type your own (typed wins)</label>
-              <select style={{ ...UI.select, marginBottom: 6 }} value={profile.formation} onChange={e => patchProfile({ formation: e.target.value, slotId: (FORMATIONS[e.target.value] || [])[0]?.id || '' })}>
-                {Object.keys(FORMATIONS).map(f => <option key={f} value={f}>{f}</option>)}
-              </select>
-              <select style={{ ...UI.select, marginBottom: 6 }} value={profile.slotId} onChange={e => patchProfile({ slotId: e.target.value })}>
-                {slots.map(s => <option key={s.id} value={s.id}>{s.label} ({s.id})</option>)}
-              </select>
-              <input style={{ ...UI.input }} value={profile.badgeOverride} onChange={e => patchProfile({ badgeOverride: e.target.value })}
-                placeholder="Type to override, e.g. LCB" />
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#c8d2e0', fontSize: 12, cursor: 'pointer', marginBottom: 8 }}>
+                <input type="checkbox" checked={!!profile.hideBadge} onChange={e => patchProfile({ hideBadge: e.target.checked })} />
+                Hide the position tag beside the title
+              </label>
+              {!profile.hideBadge && <>
+                <label style={UI.label}>Position badge — choose from a formation, or type your own (typed wins)</label>
+                <select style={{ ...UI.select, marginBottom: 6 }} value={profile.formation} onChange={e => patchProfile({ formation: e.target.value, slotId: (FORMATIONS[e.target.value] || [])[0]?.id || '' })}>
+                  {Object.keys(FORMATIONS).map(f => <option key={f} value={f}>{f}</option>)}
+                </select>
+                <select style={{ ...UI.select, marginBottom: 6 }} value={profile.slotId} onChange={e => patchProfile({ slotId: e.target.value })}>
+                  {slots.map(s => <option key={s.id} value={s.id}>{s.label} ({s.id})</option>)}
+                </select>
+                <input style={{ ...UI.input }} value={profile.badgeOverride} onChange={e => patchProfile({ badgeOverride: e.target.value })}
+                  placeholder="Type to override, e.g. LCB" />
+              </>}
+            </div>
+
+            <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+              <label style={UI.label}>Team Style radar source (blank = {team.team})</label>
+              {!profile.teamStyleTeam ? (
+                <>
+                  <input value={teamStyleQuery} onChange={e => setTeamStyleQuery(e.target.value)} placeholder="Search a team…"
+                    style={{ ...UI.input, width: '100%', boxSizing: 'border-box' }} />
+                  {teamStyleSuggestions.length > 0 && (
+                    <div style={{ marginTop: 4, border: '1px solid #1e2d45', borderRadius: 6, overflow: 'hidden' }}>
+                      {teamStyleSuggestions.map((t, i) => (
+                        <div key={`${t.team}|${t.league}|${t.season}|${i}`}
+                          onClick={() => { patchProfile({ teamStyleTeam: t.team, teamStyleLeague: t.league, teamStyleSeason: t.season }); setTeamStyleQuery(''); }}
+                          style={{ padding: '6px 8px', fontSize: 11.5, color: '#c8d2e0', cursor: 'pointer', borderBottom: '1px solid #16233a' }}>
+                          {t.team} <span style={{ color: '#5b6478' }}>({t.league} {t.season})</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 11, color: '#60a5fa' }}>{profile.teamStyleTeam} ({profile.teamStyleLeague} {profile.teamStyleSeason})</span>
+                  <button onClick={() => patchProfile({ teamStyleTeam: '', teamStyleLeague: '', teamStyleSeason: '' })}
+                    style={{ background: 'none', border: '1px solid #1e2d45', borderRadius: 5, color: '#f87171', fontSize: 10, padding: '1px 7px', cursor: 'pointer' }}>✕</button>
+                </div>
+              )}
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>

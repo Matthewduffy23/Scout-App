@@ -43,12 +43,17 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
     return `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${rOuter.toFixed(1)} ${rOuter.toFixed(1)} 0 ${large} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}
             L ${x3.toFixed(1)} ${y3.toFixed(1)} A ${innerR.toFixed(1)} ${innerR.toFixed(1)} 0 ${large} 0 ${x4.toFixed(1)} ${y4.toFixed(1)} Z`;
   };
-  const anchorFor = (deg) => {
-    const norm = ((deg % 360) + 360) % 360;
-    const s = Math.sin((norm * Math.PI) / 180);
-    if (Math.abs(s) < 0.12) return 'middle';
-    return s > 0 ? 'start' : 'end';
-  };
+  // Anchor by which HALF a wedge is on, not by its raw angle — the two
+  // halves meet at BOTH the top and the bottom of the divider, so a wedge
+  // near either boundary used to get a 'middle' anchor (centred equally
+  // both ways) purely because its angle was close to vertical, drifting its
+  // label into the other half's nearest wedge (seen with e.g. a role-side
+  // wedge like "Aerial Volume" right at the top boundary, next to a
+  // team-side wedge like "Possession" just across it). Always anchoring
+  // away from the divider — team labels read leftward, role labels
+  // rightward — keeps every label beside its own slice regardless of how
+  // close to top/bottom that slice happens to sit.
+  const anchorFor = (side) => (side === 'team' ? 'end' : 'start');
 
   const nTeam = teamRows.length, nRole = roleRows.length;
   // Left half (180°-360°, i.e. the sweep from bottom back up to top going
@@ -57,11 +62,11 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
   const stepTeam = 180 / Math.max(nTeam, 1), stepRole = 180 / Math.max(nRole, 1);
   const teamWedges = teamRows.map(([label, pct], i) => {
     const centre = 180 + stepTeam / 2 + i * stepTeam;
-    return { label, pct, centre, start: centre - stepTeam / 2, end: centre + stepTeam / 2, track: TEAM_TRACK };
+    return { label, pct, centre, start: centre - stepTeam / 2, end: centre + stepTeam / 2, track: TEAM_TRACK, side: 'team' };
   });
   const roleWedges = roleRows.map(([label, pct], i) => {
     const centre = stepRole / 2 + i * stepRole;
-    return { label, pct, centre, start: centre - stepRole / 2, end: centre + stepRole / 2, track: ROLE_TRACK };
+    return { label, pct, centre, start: centre - stepRole / 2, end: centre + stepRole / 2, track: ROLE_TRACK, side: 'role' };
   });
   const wedges = [...teamWedges, ...roleWedges];
 
@@ -115,7 +120,7 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
     const lineH = labelFontSize * 1.05;
     const startY = y + 5 - (lines.length > 1 ? lineH / 2 : 0);
     const tspans = lines.map((ln, li) => `<tspan x="${x.toFixed(1)}" dy="${li === 0 ? 0 : lineH}">${ln}</tspan>`).join('');
-    svg += `<text x="${x.toFixed(1)}" y="${startY.toFixed(1)}" text-anchor="${anchorFor(wd.centre)}" font-family="Montserrat,sans-serif"
+    svg += `<text x="${x.toFixed(1)}" y="${startY.toFixed(1)}" text-anchor="${anchorFor(wd.side)}" font-family="Montserrat,sans-serif"
              font-size="${labelFontSize}" font-weight="700" letter-spacing="0.3" fill="#c3cadd">${tspans}</text>`;
   });
   svg += `<circle cx="${cx}" cy="${cy}" r="${innerR.toFixed(1)}" fill="#000000"/>`;
