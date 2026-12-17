@@ -105,6 +105,10 @@ export function emptyPerformanceOverlay() {
     playingStyle: '', strengths: ['', '', '', '', ''], weaknesses: ['', '', '', '', ''],
     radarMetrics: PERFORMANCE_METRICS.map(m => m[0]),
     showSnapshot: true, showKeyNumbers: true, showPlayingStyle: true, showStrengths: true, showWeaknesses: true,
+    // "4-3-3 (10) · 4-2-3-1 (4)" — auto-filled from the team's own data when
+    // available (TeamPerformancePage.js's autoFormationsText), else typed by
+    // hand; '' with showFormations off hides the whole line.
+    showFormations: false, formationsText: '',
     customRings: [], // [{ id, fromRank, toRank, color, label, hideLabel }], capped at 4
     // Empty = the original auto 4-row set (xG/xGA/Possession/PPDA); once the
     // user adds, removes or edits any row this holds the full concrete list
@@ -151,6 +155,15 @@ export function emptyFollowUpOverlay() {
     variant: 'quickCard',
     compareKey: '',
     compareMetrics: [], // chosen metric labels for the comparison radar; [] = sensible defaults
+    subjectSeason: '', // '' = latest-with-data, else one of ALL_SEASONS
+    compareSeason: '',
+    // Second-panel layout: 'physical' (default) or 'dualCompare' (a second
+    // comparison radar, its own player/season/metrics, replaces the
+    // Physical Profile panel entirely).
+    layout: 'physical',
+    compareKey2: '',
+    compareSeason2: '',
+    compareMetrics2: [],
     showGbe: false,
     showCareerForecast: false,
     keyAttributesText: '',
@@ -161,8 +174,13 @@ export function emptyFollowUpOverlay() {
 
 export function emptyTargetRoleProfile() {
   return {
+    // Overrides the auto title ("#1 CB" / "New Target Profile") — edited
+    // inline on the page itself, no separate naming step.
+    titleOverride: '',
     role: '', roleInTeam: '', inPossession: '', outOfPossession: '', financesAge: '',
     inPossessionLabel: '', outOfPossessionLabel: '', financesAgeLabel: '',
+    // Profile snapshot strip — small key/value items, each hidden when blank.
+    age: '', budget: '', contract: '', foot: '', priority: '',
     mustHaves: ['', '', '', ''], niceToHaves: ['', '', '', ''],
     formation: '4-2-3-1', slotId: '', badgeOverride: '',
     roleGroup: 'CB',

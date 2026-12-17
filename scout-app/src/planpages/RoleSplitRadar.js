@@ -97,11 +97,26 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
   // halves (TEAM STYLE left, ROLE DEMAND right), not just another spoke.
   const [dx1, dy1] = pt(0, R * 1.08), [dx2, dy2] = pt(180, R * 1.08);
   svg += `<line x1="${dx1.toFixed(1)}" y1="${dy1.toFixed(1)}" x2="${dx2.toFixed(1)}" y2="${dy2.toFixed(1)}" stroke="#ffffff" stroke-opacity="0.9" stroke-width="4"/>`;
-  // label ring
+  // label ring — long labels (full metric names) wrap onto a 2nd line near
+  // a word boundary so dense wedge counts don't overlap their neighbours
+  // despite each sitting right on its own slice's centre angle.
+  const wrapLabel = (s, maxChars = 14) => {
+    if (s.length <= maxChars) return [s];
+    const mid = Math.floor(s.length / 2);
+    let idx = -1, best = Infinity;
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === ' ') { const d = Math.abs(i - mid); if (d < best) { best = d; idx = i; } }
+    }
+    return idx === -1 ? [s] : [s.slice(0, idx), s.slice(idx + 1)];
+  };
   wedges.forEach(wd => {
     const [x, y] = pt(wd.centre, labelR);
-    svg += `<text x="${x.toFixed(1)}" y="${(y + 5).toFixed(1)}" text-anchor="${anchorFor(wd.centre)}" font-family="Montserrat,sans-serif"
-             font-size="${labelFontSize}" font-weight="700" letter-spacing="0.3" fill="#c3cadd">${wd.label}</text>`;
+    const lines = wrapLabel(String(wd.label));
+    const lineH = labelFontSize * 1.05;
+    const startY = y + 5 - (lines.length > 1 ? lineH / 2 : 0);
+    const tspans = lines.map((ln, li) => `<tspan x="${x.toFixed(1)}" dy="${li === 0 ? 0 : lineH}">${ln}</tspan>`).join('');
+    svg += `<text x="${x.toFixed(1)}" y="${startY.toFixed(1)}" text-anchor="${anchorFor(wd.centre)}" font-family="Montserrat,sans-serif"
+             font-size="${labelFontSize}" font-weight="700" letter-spacing="0.3" fill="#c3cadd">${tspans}</text>`;
   });
   svg += `<circle cx="${cx}" cy="${cy}" r="${innerR.toFixed(1)}" fill="#000000"/>`;
 

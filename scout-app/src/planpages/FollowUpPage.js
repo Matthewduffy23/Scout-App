@@ -19,7 +19,7 @@ import { MONTSERRAT_EMBED_CSS } from '../cardAssets';
 import { useIsMobile, deliverPng, preloadCardImages } from '../utils';
 import { esc, UI, radarRowsSvg, playerKey } from '../TeamReport';
 import { dualRadarSvg } from '../CoachQuickCard';
-import { ALL_SEASONS, latestSeasonDetail } from '../constants';
+import { ALL_SEASONS, latestSeasonDetail, hasMetrics } from '../constants';
 import { physicalFor, physicalValue, physicalGrade, physicalArchetype, PHYSICAL_METRICS } from '../physicalConfig';
 import { PHYSICAL_METRIC_LABEL } from '../CustomScatter';
 import { rolesRankedSvgHtml, careerTrajectorySvg, teamRangeBarHtml, gbePanelHtml } from '../QuickCard';
@@ -85,12 +85,20 @@ function physicalRadarRows(rec) {
   }
   return rows;
 }
+// Seasons this player actually has metrics for, newest first — the season
+// picker's option list; '' always means "latest with data" (the old,
+// only, behaviour before a per-side season choice existed).
+export function playerMetricSeasons(player) {
+  const sd = player.seasonsDetail || {};
+  return ALL_SEASONS.filter(s => hasMetrics(sd[s]));
+}
 // Player's own metric percentiles (sd.g.A/D/P, position-specific, already
 // 0-100), de-duped by label and ranked highest-first so a sensible default
 // selection (top 8) is available before the user picks their own subset —
 // also the physical radar's own data source's sibling for score lookups.
-export function allMetricRows(player) {
-  const sd = latestSeasonDetail(player);
+// `season` picks one of playerMetricSeasons(player); '' or omitted = latest.
+export function allMetricRows(player, season) {
+  const sd = (season && (player.seasonsDetail || {})[season]) || latestSeasonDetail(player);
   if (!sd || !sd.g) return [];
   const all = [...(sd.g.A || []), ...(sd.g.D || []), ...(sd.g.P || [])]
     .filter(r => Array.isArray(r) && r.length >= 2 && isFinite(Number(r[1])));
@@ -104,10 +112,20 @@ export function allMetricRows(player) {
 // Looks up the SAME metric labels (by name, not by rank) on a second player,
 // so the comparison radar reads as "these two players, same axes" rather
 // than each player's own independently-ranked top metrics.
-function matchingValuesFor(labels, comparePlayer) {
+function matchingValuesFor(labels, comparePlayer, compareSeason) {
   if (!comparePlayer) return labels.map(() => null);
-  const byLabel = Object.fromEntries(allMetricRows(comparePlayer));
+  const byLabel = Object.fromEntries(allMetricRows(comparePlayer, compareSeason));
   return labels.map(l => (byLabel[l] != null ? byLabel[l] : null));
+}
+// Fits a box of the given aspect ratio at ~fillFrac of the available content
+// box, bounded by both axes — the general "chart size comes from the panel,
+// never a fixed small default" rule, applied once here for every radar this
+// page draws (comparison panels AND the physical radar both call this).
+function fitAspect(contentW, contentH, aspectWtoH, fillFrac = 0.85) {
+  const maxW = contentW * fillFrac, maxH = contentH * fillFrac;
+  let w = maxW, h = w / aspectWtoH;
+  if (h > maxH) { h = maxH; w = h * aspectWtoH; }
+  return { w: Math.floor(w), h: Math.floor(h) };
 }
 
 function panelHtml(x, y, w, h, title, innerHtml) {
@@ -122,15 +140,17 @@ function panelHtml(x, y, w, h, title, innerHtml) {
 // Comparison radar: the exact same two-dataset overlay component as Coach
 // Card's Impact chart (dualRadarSvg), fed the subject's selected metric
 // percentiles as dataset A and the compare player's matching values as
-// dataset B — its own legend (name + sub-line per side) is drawn inside the
-// SVG itself, same as Impact, so no separate legend element is needed here.
-function comparisonRadarHtml(subject, comparePlayer, size, selectedLabels) {
-  const all = allMetricRows(subject);
+// dataset B. `panelW`/`panelH` is the AVAILABLE content box (not a chart
+// size) — the chart itself is fit to 85% of it at the component's own 4:3
+// aspect (_dualRadarCore's fixed 560x420 viewBox), so passing the real
+// panel box, not a guessed square, is what actually sizes the chart.
+function comparisonRadarHtml(subject, subjectSeason, comparePlayer, compareSeason, panelW, panelH, selectedLabels) {
+  const all = allMetricRows(subject, subjectSeason);
   if (!all.length) return { html: '<div style="color:#5b6478;font-size:20px;">No metric data available.</div>', hasCompare: false };
   const byLabel = Object.fromEntries(all);
   const chosen = (selectedLabels && selectedLabels.length) ? selectedLabels.filter(l => byLabel[l] != null) : [];
   const labels = chosen.length ? chosen : defaultMetricLabelsFor(subject, all);
-  const compareValues = matchingValuesFor(labels, comparePlayer);
+  const compareValues = matchingValuesFor(labels, comparePlayer, compareSeason);
   const hasCompare = !!(comparePlayer && compareValues.some(v => v != null));
   const rows = labels.map((l, i) => [l, byLabel[l], compareValues[i]]);
   const subA = [subject.team, subject.league].filter(Boolean).join(' · ');
@@ -143,19 +163,28 @@ function comparisonRadarHtml(subject, comparePlayer, size, selectedLabels) {
   // in-SVG text entirely.
   const legendH = 46;
   const svg = dualRadarSvg(rows, '', '', '', '');
-  const nameCol = (name, sub, color) => `<div style="min-width:0;max-width:${(size - 24) / 2}px;">
+  const { w: chartW, h: chartH } = fitAspect(panelW, panelH - legendH, 560 / 420, 0.92);
+  const nameCol = (name, sub, color) => `<div style="min-width:0;max-width:${(chartW - 24) / 2}px;">
       <div style="font-size:18px;font-weight:800;color:${color};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(name)}</div>
       ${sub ? `<div style="font-size:12px;font-weight:600;color:${color};opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(sub)}</div>` : ''}
     </div>`;
-  const legendHtml = `<div style="display:flex;justify-content:space-between;align-items:flex-start;width:${size}px;height:${legendH}px;gap:16px;">
+  const legendHtml = `<div style="display:flex;justify-content:space-between;align-items:flex-start;width:${chartW}px;height:${legendH}px;gap:16px;">
       ${nameCol(subject.name, subA, '#C81E1E')}
       ${comparePlayer ? nameCol(comparePlayer.name, subB, '#1D4ED8') : ''}
     </div>`;
-  const html = `<div>${legendHtml}<div style="position:relative;width:${size}px;height:${size - legendH}px;">${svg}</div></div>`;
+  // The chart box is exactly 560:420 (_dualRadarCore's own viewBox ratio),
+  // so its "height:100%;width:auto" sizing fills it with no overflow and no
+  // under-fill either way — a near-square wrapper (the old approach) forced
+  // a height-driven fit whose matching width overshot the panel, clipping
+  // the left/right-anchored metric labels against the panel's own edge.
+  const html = `<div style="display:flex;flex-direction:column;align-items:center;">
+      ${legendHtml}
+      <div style="position:relative;width:${chartW}px;height:${chartH}px;">${svg}</div>
+    </div>`;
   return { html, hasCompare };
 }
 
-export function buildFollowUpElement({ player, comparePlayer, physicalData, overlay }) {
+export function buildFollowUpElement({ player, comparePlayer, comparePlayer2, physicalData, overlay }) {
   const margin = 48;
   // Name/club gets its own quiet strip above the panels (not overlaid on top
   // of them — at the old top:28 it sat directly over the Physical panel's
@@ -176,37 +205,39 @@ export function buildFollowUpElement({ player, comparePlayer, physicalData, over
   const bodyTop = 88;
   const rec = physicalRecordFor(player, physicalData);
   const hasPhysical = !!rec;
-  // Panel content area = panelH - 48 (24px top/bottom padding) - ~34 (title
-  // line + its margin) — kept in sync with panelHtml's own padding/title
-  // styling so a radar sized to fit here doesn't get clipped by its parent's
-  // overflow:hidden.
   const heroH = 580;
-  const heroContentH = heroH - 82;
-  // Below ~500px the radar's own fixed label-margin reservation eats a
-  // disproportionate share of its radius (long two-line labels need the same
-  // pixel margin regardless of chart size), collapsing the wedges to an
-  // unreadably small cluster — so size by content height but don't go
-  // below that floor.
-  const radarSize = Math.min(hasPhysical ? 520 : 600, heroContentH - 20);
+  const heroContentH = heroH - 82; // minus panelHtml's own padding + title row
+  const useDualCompare = overlay.layout === 'dualCompare';
+  const showSecondPanel = useDualCompare || hasPhysical;
+  const compPanelW = showSecondPanel ? (W - margin * 2 - 40) / 2 : (W - margin * 2);
+  // Panel's own real content box (panelHtml pads 28px each side) — every
+  // radar on this page is sized FROM this box, never a fixed small default.
+  const panelContentW = compPanelW - 56;
 
-  const comp = comparisonRadarHtml(player, comparePlayer, radarSize, overlay.compareMetrics);
-  const compPanelW = hasPhysical ? (W - margin * 2 - 40) / 2 : (W - margin * 2);
+  const comp = comparisonRadarHtml(player, overlay.subjectSeason, comparePlayer, overlay.compareSeason, panelContentW, heroContentH, overlay.compareMetrics);
   const compInner = `<div style="display:flex;flex-direction:column;align-items:center;">${comp.html}</div>`;
   const blocks = [panelHtml(margin, bodyTop, compPanelW, heroH, 'Comparison', compInner)];
 
-  if (hasPhysical) {
+  if (useDualCompare) {
+    const comp2 = comparisonRadarHtml(player, overlay.subjectSeason, comparePlayer2, overlay.compareSeason2, panelContentW, heroContentH, overlay.compareMetrics2);
+    const comp2Inner = `<div style="display:flex;flex-direction:column;align-items:center;">${comp2.html}</div>`;
+    blocks.push(panelHtml(margin + compPanelW + 40, bodyTop, compPanelW, heroH, 'Comparison 2', comp2Inner));
+  } else if (hasPhysical) {
     const grade = physicalGrade(rec, 'own');
     const arch = physicalArchetype(rec, 'own');
     const physRows = physicalRadarRows(rec);
-    // Same component/style as the Quick Card physical tile (QuickCard.js's
-    // physicalTileHtml): wrapped labels, no value chips/boxes, and — the
-    // part that actually makes it fill the panel instead of shrinking into a
-    // small cluster — an explicit `radius` so the wrapLabels layout starts
-    // from "fill this box" rather than its own very conservative auto-fit
-    // margin (which reserves a fixed label-sized gutter regardless of how
-    // much space is actually available at this bigger panel size).
+    const titleRowH = 34;
+    // Square canvas fit to ~85% of the panel's own content box (chart size
+    // comes from the panel, never a fixed small default) — and small
+    // font/wrap settings so the label-fit pass (layoutRadarLabels, which
+    // only ever SHRINKS from whatever starting radius it's given, never
+    // grows it back) doesn't need to claw back much room from an
+    // optimistic explicit radius, which is what was collapsing this radar
+    // to a tiny cluster before: a radius guessed too big for the real
+    // wrapped label width just forces a big shrink with no way back up.
+    const { w: radarSize } = fitAspect(panelContentW, heroContentH - titleRowH, 1, 0.85);
     const physSvg = radarRowsSvg(radarSize, radarSize, physRows, {
-      wrapLabels: true, radius: radarSize / 2 - 66, labelGap: 14, fontSize: 18, fontWeight: 700, wrapChars: 13,
+      wrapLabels: true, labelGap: 10, fontSize: 13, fontWeight: 700, wrapChars: 10,
     });
     const physInner = `<div style="display:flex;flex-direction:column;align-items:center;">
         <div style="font-size:20px;font-weight:700;color:#c8d2e0;margin-bottom:10px;">Grade <span style="font-weight:900;color:#4ade80;">${grade ?? '—'}</span> &middot; ${esc(arch || '')}</div>
@@ -269,9 +300,16 @@ export function buildFollowUpElement({ player, comparePlayer, physicalData, over
     // at 6 rows (up from 4) a flat 1.15x upscale could run past this panel's
     // real content-height budget — shrink the scale instead of overflowing.
     const hexNaturalH = ranked.length * 46 + 8;
-    const hexScale = ranked.length ? Math.min(1.15, belowContentH / hexNaturalH) : 1.15;
+    // rolesRankedSvgHtml caps its own SVG at this fixed natural width
+    // (labelW 172 + 10 hexes * 22px + 9 gaps * 1px + 6px right pad) no
+    // matter how big a maxWidth it's given — so scaling up by height alone
+    // (the old formula) could stretch that fixed-width SVG past colContentW
+    // and clip its right edge; bounding the scale by width too keeps the
+    // scaled result inside the column always.
+    const hexNaturalW = 172 + 10 * 22 + 9 * 1 + 6;
+    const hexScale = ranked.length ? Math.min(1.15, belowContentH / hexNaturalH, colContentW / hexNaturalW) : 1.15;
     const hexInner = ranked.length
-      ? `<div style="transform:scale(${hexScale});transform-origin:top left;">${rolesRankedSvgHtml(colContentW / hexScale, ranked)}</div>`
+      ? `<div style="transform:scale(${hexScale});transform-origin:top left;">${rolesRankedSvgHtml(hexNaturalW, ranked)}</div>`
       : '<div style="color:#5b6478;font-size:20px;">No style data.</div>';
     const careerInner = careerTrajectorySvg(player, colContentW, belowContentH, overlay.showCareerForecast, player.roleKey || 'CM', false, false);
     const teamCtxInner = teamRangeBarHtml(player, player.roleKey || 'CM', colContentW);
@@ -305,6 +343,7 @@ export default function FollowUpModal({ player, players, physicalData, onClose }
   const isMobile = useIsMobile();
   const [overlay, setOverlay] = useState(emptyFollowUpOverlay());
   const [compareQuery, setCompareQuery] = useState('');
+  const [compareQuery2, setCompareQuery2] = useState('');
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
 
@@ -312,12 +351,18 @@ export default function FollowUpModal({ player, players, physicalData, onClose }
     const saved = followUpStore.load(player);
     setOverlay(saved ? { ...emptyFollowUpOverlay(), ...saved } : emptyFollowUpOverlay());
     setCompareQuery('');
+    setCompareQuery2('');
   }, [player && playerKey(player)]);
 
   const comparePlayer = useMemo(() => {
     if (!overlay.compareKey || !players) return null;
     return players.find(p => playerKey(p) === overlay.compareKey) || null;
   }, [overlay.compareKey, players]);
+
+  const comparePlayer2 = useMemo(() => {
+    if (!overlay.compareKey2 || !players) return null;
+    return players.find(p => playerKey(p) === overlay.compareKey2) || null;
+  }, [overlay.compareKey2, players]);
 
   const compareSuggestions = useMemo(() => {
     if (!players || !compareQuery.trim()) return [];
@@ -327,15 +372,28 @@ export default function FollowUpModal({ player, players, physicalData, onClose }
     ).slice(0, 8);
   }, [players, compareQuery, player]);
 
-  const metricCandidates = useMemo(() => allMetricRows(player), [player && playerKey(player)]);
+  const compareSuggestions2 = useMemo(() => {
+    if (!players || !compareQuery2.trim()) return [];
+    const q = compareQuery2.trim().toLowerCase();
+    return players.filter(p => p !== player
+      && (String(p.name || '').toLowerCase().includes(q) || String(p.team || '').toLowerCase().includes(q))
+    ).slice(0, 8);
+  }, [players, compareQuery2, player]);
+
+  const subjectSeasons = useMemo(() => playerMetricSeasons(player), [player && playerKey(player)]);
+  const compareSeasons = useMemo(() => comparePlayer ? playerMetricSeasons(comparePlayer) : [], [comparePlayer]);
+  const compareSeasons2 = useMemo(() => comparePlayer2 ? playerMetricSeasons(comparePlayer2) : [], [comparePlayer2]);
+
+  const metricCandidates = useMemo(() => allMetricRows(player, overlay.subjectSeason),
+    [player && playerKey(player), overlay.subjectSeason]);
   const defaultMetricLabels = useMemo(() => defaultMetricLabelsFor(player, metricCandidates), [player, metricCandidates]);
 
   const patch = (p) => setOverlay(o => ({ ...o, ...p }));
   const save = () => followUpStore.save(player, overlay);
-  const toggleMetric = (label) => {
-    const have = (overlay.compareMetrics || []).length ? overlay.compareMetrics : defaultMetricLabels;
+  const toggleMetric = (label, which = 'compareMetrics') => {
+    const have = (overlay[which] || []).length ? overlay[which] : defaultMetricLabels;
     const next = have.includes(label) ? have.filter(m => m !== label) : [...have, label];
-    patch({ compareMetrics: next });
+    patch({ [which]: next });
   };
 
   const handleDownload = async () => {
@@ -343,7 +401,7 @@ export default function FollowUpModal({ player, players, physicalData, onClose }
     let el = null;
     try {
       const { toPng } = await import('html-to-image');
-      el = buildFollowUpElement({ player, comparePlayer, physicalData, overlay });
+      el = buildFollowUpElement({ player, comparePlayer, comparePlayer2, physicalData, overlay });
       await preloadCardImages(el);
       const cardNode = el.querySelector('#fu-root') || el;
       const opts = { width: W, height: H, pixelRatio: 1, backgroundColor: BG, fontEmbedCSS: MONTSERRAT_EMBED_CSS };
@@ -384,6 +442,15 @@ export default function FollowUpModal({ player, players, physicalData, onClose }
         </div>
 
         <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+          <label style={UI.label}>{player.name}'s season (comparison radar)</label>
+          <select value={overlay.subjectSeason} onChange={e => patch({ subjectSeason: e.target.value })}
+            style={{ ...UI.input, width: '100%', boxSizing: 'border-box', marginTop: 4 }}>
+            <option value="">Latest ({subjectSeasons[0] || '—'})</option>
+            {subjectSeasons.map(s => <option key={s} value={s}>{s}</option>)}
+          </select>
+        </div>
+
+        <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
           <label style={UI.label}>Comparison radar — compare vs</label>
           {!comparePlayer ? (
             <>
@@ -392,7 +459,7 @@ export default function FollowUpModal({ player, players, physicalData, onClose }
               {compareSuggestions.length > 0 && (
                 <div style={{ marginTop: 4, border: '1px solid #1e2d45', borderRadius: 6, overflow: 'hidden' }}>
                   {compareSuggestions.map((p, i) => (
-                    <div key={playerKey(p) + '|' + i} onClick={() => { patch({ compareKey: playerKey(p) }); setCompareQuery(''); }}
+                    <div key={playerKey(p) + '|' + i} onClick={() => { patch({ compareKey: playerKey(p), compareSeason: '' }); setCompareQuery(''); }}
                       style={{ padding: '6px 8px', fontSize: 11.5, color: '#c8d2e0', cursor: 'pointer', borderBottom: '1px solid #16233a' }}>
                       {p.name} <span style={{ color: '#5b6478' }}>({p.team})</span>
                     </div>
@@ -401,10 +468,17 @@ export default function FollowUpModal({ player, players, physicalData, onClose }
               )}
             </>
           ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
-              <span style={{ fontSize: 11, color: '#60a5fa' }}>vs {comparePlayer.name} ({comparePlayer.team})</span>
-              <button onClick={() => patch({ compareKey: '' })} style={{ background: 'none', border: '1px solid #1e2d45', borderRadius: 5, color: '#f87171', fontSize: 10, padding: '1px 7px', cursor: 'pointer' }}>✕</button>
-            </div>
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                <span style={{ fontSize: 11, color: '#60a5fa' }}>vs {comparePlayer.name} ({comparePlayer.team})</span>
+                <button onClick={() => patch({ compareKey: '', compareSeason: '' })} style={{ background: 'none', border: '1px solid #1e2d45', borderRadius: 5, color: '#f87171', fontSize: 10, padding: '1px 7px', cursor: 'pointer' }}>✕</button>
+              </div>
+              <select value={overlay.compareSeason} onChange={e => patch({ compareSeason: e.target.value })}
+                style={{ ...UI.input, width: '100%', boxSizing: 'border-box', marginTop: 6 }}>
+                <option value="">Latest ({compareSeasons[0] || '—'})</option>
+                {compareSeasons.map(s => <option key={s} value={s}>{s}</option>)}
+              </select>
+            </>
           )}
         </div>
 
@@ -421,6 +495,69 @@ export default function FollowUpModal({ player, players, physicalData, onClose }
             ))}
           </div>
         </div>
+
+        <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+          <label style={UI.label}>Second panel</label>
+          <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+            {[['physical', 'Physical'], ['dualCompare', 'Two comparison radars']].map(([v, label]) => (
+              <button key={v} onClick={() => patch({ layout: v })}
+                style={{ flex: 1, padding: '7px 0', borderRadius: 6, border: overlay.layout === v ? '1px solid #3b82f6' : '1px solid #1e2d45',
+                         background: overlay.layout === v ? 'rgba(59,130,246,0.15)' : 'transparent',
+                         color: overlay.layout === v ? '#93c5fd' : '#8b96ad', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {overlay.layout === 'dualCompare' && (
+          <>
+            <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+              <label style={UI.label}>Comparison radar 2 — compare vs</label>
+              {!comparePlayer2 ? (
+                <>
+                  <input value={compareQuery2} onChange={e => setCompareQuery2(e.target.value)} placeholder="Search a player…"
+                    style={{ ...UI.input, width: '100%', boxSizing: 'border-box' }} />
+                  {compareSuggestions2.length > 0 && (
+                    <div style={{ marginTop: 4, border: '1px solid #1e2d45', borderRadius: 6, overflow: 'hidden' }}>
+                      {compareSuggestions2.map((p, i) => (
+                        <div key={playerKey(p) + '|' + i} onClick={() => { patch({ compareKey2: playerKey(p), compareSeason2: '' }); setCompareQuery2(''); }}
+                          style={{ padding: '6px 8px', fontSize: 11.5, color: '#c8d2e0', cursor: 'pointer', borderBottom: '1px solid #16233a' }}>
+                          {p.name} <span style={{ color: '#5b6478' }}>({p.team})</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                    <span style={{ fontSize: 11, color: '#60a5fa' }}>vs {comparePlayer2.name} ({comparePlayer2.team})</span>
+                    <button onClick={() => patch({ compareKey2: '', compareSeason2: '' })} style={{ background: 'none', border: '1px solid #1e2d45', borderRadius: 5, color: '#f87171', fontSize: 10, padding: '1px 7px', cursor: 'pointer' }}>✕</button>
+                  </div>
+                  <select value={overlay.compareSeason2} onChange={e => patch({ compareSeason2: e.target.value })}
+                    style={{ ...UI.input, width: '100%', boxSizing: 'border-box', marginTop: 6 }}>
+                    <option value="">Latest ({compareSeasons2[0] || '—'})</option>
+                    {compareSeasons2.map(s => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                </>
+              )}
+            </div>
+            <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+              <label style={UI.label}>Comparison radar 2 metrics ({(overlay.compareMetrics2 || []).length || defaultMetricLabels.length}/{metricCandidates.length} shown)</label>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 10px', maxHeight: 160, overflowY: 'auto' }}>
+                {metricCandidates.map(([label]) => (
+                  <label key={label} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0', color: '#c8d2e0', fontSize: 11, cursor: 'pointer', width: '47%' }}>
+                    <input type="checkbox"
+                      checked={(overlay.compareMetrics2 || []).length ? overlay.compareMetrics2.includes(label) : defaultMetricLabels.includes(label)}
+                      onChange={() => toggleMetric(label, 'compareMetrics2')} />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
 
         {overlay.variant === 'quickCard' ? (
           <>

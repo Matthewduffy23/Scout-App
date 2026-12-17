@@ -539,6 +539,21 @@ function _dualRadarCore(labels, A, B, labelA, labelB, seasonA, seasonB, subA, su
     const outer = j === edges.length - 1;
     rings += `<circle cx="${cx}" cy="${cy}" r="${rpx(r).toFixed(1)}" fill="none" stroke="${outer ? '#8b97ab' : RING}" stroke-width="${outer ? 1.2 : 1}" opacity="${outer ? 0.9 : 0.85}"/>`;
   });
+  // A long, single-line, un-wrapped label (full metric names run long) spans
+  // wide enough at tight angular spacing (N>=9-10 metrics) to overlap its
+  // neighbours even though it's placed correctly on its own spoke's angle —
+  // reading as "not next to its spoke" even though the anchor point is
+  // right. Splitting onto 2 lines near the middle word boundary roughly
+  // halves each line's width, which is what actually keeps it clear.
+  const wrapLabel = (s, maxChars = 13) => {
+    if (s.length <= maxChars) return [s];
+    const mid = Math.floor(s.length / 2);
+    let idx = -1, best = Infinity;
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === ' ') { const d = Math.abs(i - mid); if (d < best) { best = d; idx = i; } }
+    }
+    return idx === -1 ? [s] : [s.slice(0, idx), s.slice(idx + 1)];
+  };
   let spokes = '', svgLabels = '';
   labels.forEach((label, i) => {
     const [ex, ey] = pt(i, OUTER);
@@ -547,7 +562,10 @@ function _dualRadarCore(labels, A, B, labelA, labelB, seasonA, seasonB, subA, su
     const dx = Math.cos(ang(i));
     const [lx, ly] = pt(i, LABEL_R / R * 100);
     const anchor = dx > 0.2 ? 'start' : dx < -0.2 ? 'end' : 'middle';
-    svgLabels += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${anchor}" dominant-baseline="middle" font-family="Montserrat,sans-serif" font-size="14" font-weight="700" fill="${LBL}">${label}</text>`;
+    const lines = wrapLabel(String(label));
+    const lineH = 15;
+    const tspans = lines.map((ln, li) => `<tspan x="${lx.toFixed(1)}" dy="${li === 0 ? (lines.length > 1 ? -lineH / 2 : 0) : lineH}">${ln}</tspan>`).join('');
+    svgLabels += `<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="${anchor}" dominant-baseline="middle" font-family="Montserrat,sans-serif" font-size="14" font-weight="700" fill="${LBL}">${tspans}</text>`;
   });
   const hole = `<circle cx="${cx}" cy="${cy}" r="${rpx(INNER-0.6).toFixed(1)}" fill="${HOLE}"/>`;
   const poly = (arr) => arr.map((p,i) => pt(i, p).map(v=>v.toFixed(1)).join(',')).join(' ');

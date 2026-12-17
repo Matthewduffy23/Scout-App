@@ -70,9 +70,10 @@ export function targetRoleTotalWords(profile) {
   const niceToHaves = (profile.niceToHaves || []).filter(t => t && t.trim());
   const listWords = [...mustHaves, ...niceToHaves].reduce((s, t) => s + wordsOf(t).length, 0);
   const listOverhead = (mustHaves.length + niceToHaves.length) * 3;
+  const snapshotWords = ['age', 'budget', 'contract', 'foot', 'priority'].reduce((s, f) => s + wordsOf(profile[f]).length, 0);
   return wordsOf(profile.role).length + wordsOf(profile.roleInTeam).length
     + wordsOf(profile.inPossession).length + wordsOf(profile.outOfPossession).length + wordsOf(profile.financesAge).length
-    + listWords + listOverhead;
+    + snapshotWords + listWords + listOverhead;
 }
 // Past this point even the smallest tier below is unlikely to keep everything
 // inside the card without the overflow:hidden backstop quietly dropping the
@@ -94,12 +95,22 @@ function textScaleFor(totalWords) {
 // omitted entirely when blank. `scale` shrinks the body text a little when
 // the card's total word count runs long, so long text never overlaps the
 // section below it instead of just overflowing the card.
-function fieldRowHtml(label, text, maxWords, scale) {
+function fieldRowHtml(label, text, maxWords, scale, fontSize = 24, lineHeight = 1.36) {
   const words = capWords(text, maxWords);
   if (!words) return '';
   return `<div style="margin-bottom:${Math.round(24 * scale)}px;">
       <div style="font-size:18px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.05em;margin-bottom:7px;">${esc(label)}</div>
-      <div style="font-size:${Math.round(24 * scale)}px;color:#e4e9f4;line-height:1.36;font-weight:600;">${esc(words)}</div>
+      <div style="font-size:${Math.round(fontSize * scale)}px;color:#e4e9f4;line-height:${lineHeight};font-weight:600;">${esc(words)}</div>
+    </div>`;
+}
+// Profile Snapshot strip — small key/value items in one row, hidden when
+// blank, so Age/Budget/Contract/Foot/Priority only take up room when typed.
+function snapshotItemHtml(label, value) {
+  const v = String(value || '').trim();
+  if (!v) return '';
+  return `<div style="min-width:0;">
+      <div style="font-size:12.5px;font-weight:800;color:#5b6478;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px;">${esc(label)}</div>
+      <div style="font-size:19px;font-weight:700;color:#e4e9f4;white-space:nowrap;">${esc(v)}</div>
     </div>`;
 }
 
@@ -116,12 +127,18 @@ export function buildTargetRoleElement({ team, allTeams, players, displayTitle, 
   const badgeHtml = logoUrl
     ? `<img src="${esc(logoUrl)}" style="width:20px;height:20px;object-fit:contain;" />`
     : (flagUrl ? `<img src="${esc(flagUrl)}" style="width:20px;height:14px;object-fit:cover;border-radius:2px;" />` : '');
-  const headerHtml = `<div style="position:absolute;left:0;top:0;width:${W}px;height:126px;">
-      <div style="position:absolute;left:${PAGE_MARGIN_X}px;top:22px;display:flex;align-items:center;gap:18px;">
-        <span style="font-size:56px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:-.5px;line-height:1;">${esc(title)}</span>
+  const roleInTeamWords = capWords(profile.roleInTeam, 14);
+  // Header height grows a touch to fit "Role in team" as a real subtitle
+  // line (24px, white) under the title row, not the old tiny grey line that
+  // used to live inside the card itself.
+  const headerH = 150;
+  const headerHtml = `<div style="position:absolute;left:0;top:0;width:${W}px;height:${headerH}px;">
+      <div style="position:absolute;left:${PAGE_MARGIN_X}px;top:20px;display:flex;align-items:center;gap:18px;">
+        <span style="font-size:52px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:-.5px;line-height:1;">${esc(title)}</span>
         ${badge ? `<span style="padding:9px 16px;border-radius:9px;background:#1b2436;border:1px solid #2c3850;color:#dde3f0;font-size:20px;font-weight:800;letter-spacing:.03em;">${esc(badge)}</span>` : ''}
         ${pr ? `<span style="padding:7px 18px;border-radius:8px;background:${pr.color};color:#1f2937;font-size:19px;font-weight:800;text-transform:uppercase;">${pr.label}</span>` : ''}
       </div>
+      ${roleInTeamWords ? `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:88px;font-size:24px;font-weight:700;color:#fff;">${esc(roleInTeamWords)}</div>` : ''}
       <div style="position:absolute;right:${PAGE_MARGIN_X}px;top:16px;display:flex;align-items:center;gap:14px;">
         <div>
           <div style="font-size:28px;font-weight:800;color:#fff;text-align:right;">${esc(team.team)}</div>
@@ -134,10 +151,11 @@ export function buildTargetRoleElement({ team, allTeams, players, displayTitle, 
       <div style="position:absolute;left:${PAGE_MARGIN_X}px;right:${PAGE_MARGIN_X}px;bottom:0;height:1px;background:rgba(255,255,255,0.13);"></div>
     </div>`;
 
-  // Left card: brief, then label/text rows, then the two lists — all in
-  // normal document flow so the card's height absorbs however much content
-  // there is instead of needing per-section hand-computed y-offsets.
-  const bodyTop = 126 + 24;
+  // Left card: brief (pull-quote), profile snapshot strip, in/out of
+  // possession blocks, then the two must/nice-to-have lists — all in normal
+  // document flow so the card's height absorbs however much content there
+  // is instead of needing per-section hand-computed y-offsets.
+  const bodyTop = headerH + 24;
   const cardW = 820;
   const cardH = H - bodyTop - 24;
   const mustHaves = profile.mustHaves.filter(t => t && t.trim()).slice(0, 4);
@@ -149,15 +167,30 @@ export function buildTargetRoleElement({ team, allTeams, players, displayTitle, 
   const totalWords = targetRoleTotalWords(profile);
   const scale = textScaleFor(totalWords);
   const roleWords = capWords(profile.role, 40);
-  const roleInTeamWords = capWords(profile.roleInTeam, 14);
   const roleHtml = roleWords
-    ? `<div style="font-size:${Math.round(32 * scale)}px;font-weight:800;color:#fff;line-height:1.28;${roleInTeamWords ? 'margin-bottom:6px;' : `margin-bottom:${Math.round(24 * scale)}px;`}">${esc(roleWords)}</div>
-       ${roleInTeamWords ? `<div style="font-size:${Math.round(19 * scale)}px;font-weight:600;color:#9aa3b8;margin-bottom:${Math.round(24 * scale)}px;">${esc(roleInTeamWords)}</div>` : ''}
-       <div style="height:1px;background:rgba(255,255,255,0.13);margin-bottom:${Math.round(24 * scale)}px;"></div>`
+    ? `<div style="border-left:4px solid ${PINK};padding-left:22px;margin-bottom:${Math.round(28 * scale)}px;">
+         <div style="font-size:${Math.round(28 * scale)}px;font-weight:800;color:#fff;line-height:1.32;">${esc(roleWords)}</div>
+       </div>`
     : '';
+
+  const snapshotItems = [
+    snapshotItemHtml('Age', profile.age),
+    snapshotItemHtml('Budget', profile.budget),
+    snapshotItemHtml('Contract', profile.contract),
+    snapshotItemHtml('Foot', profile.foot),
+    snapshotItemHtml('Priority', profile.priority),
+  ].filter(Boolean);
+  const snapshotHtml = snapshotItems.length
+    ? `<div style="display:flex;gap:34px;flex-wrap:wrap;margin-bottom:${Math.round(26 * scale)}px;padding-bottom:${Math.round(22 * scale)}px;border-bottom:1px solid rgba(255,255,255,0.1);">${snapshotItems.join('')}</div>`
+    : '';
+
   const rowsHtml = [
-    fieldRowHtml((profile.inPossessionLabel || '').trim() || 'In possession', profile.inPossession, 60, scale),
-    fieldRowHtml((profile.outOfPossessionLabel || '').trim() || 'Out of possession', profile.outOfPossession, 60, scale),
+    fieldRowHtml((profile.inPossessionLabel || '').trim() || 'In possession', profile.inPossession, 60, scale, 21, 1.5),
+    fieldRowHtml((profile.outOfPossessionLabel || '').trim() || 'Out of possession', profile.outOfPossession, 60, scale, 21, 1.5),
+    // Finances & age: its structured fields now live in the snapshot strip
+    // above (Age/Budget/Contract) — this free-text block stays only as an
+    // optional extra, same as before, rendered when there's still something
+    // typed into it.
     fieldRowHtml((profile.financesAgeLabel || '').trim() || 'Finances & age', profile.financesAge, 60, scale),
   ].filter(Boolean).join('');
 
@@ -172,10 +205,11 @@ export function buildTargetRoleElement({ team, allTeams, players, displayTitle, 
       </div>
     </div>` : '';
 
-  const hasAnyContent = roleWords || rowsHtml || listsHtml;
+  const hasAnyContent = roleWords || snapshotHtml || rowsHtml || listsHtml;
   const leftCardHtml = `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${bodyTop}px;width:${cardW}px;height:${cardH}px;
       box-sizing:border-box;border:1px solid rgba(255,255,255,0.13);border-radius:14px;background:#121621;padding:38px 40px;overflow:hidden;">
       ${roleHtml}
+      ${snapshotHtml}
       ${rowsHtml}
       ${listsHtml}
       ${!hasAnyContent ? '<span style="color:#4b5468;font-size:22px;">Nothing written yet for this profile.</span>' : ''}
@@ -241,7 +275,6 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
   const [group, setGroup] = useState('CB');
   const [idx, setIdx] = useState(0);
   const [customId, setCustomId] = useState(null);
-  const [newCustomTitle, setNewCustomTitle] = useState('');
   const [store, setStore] = useState({});
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
@@ -265,10 +298,11 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
     ? { formation: '4-2-3-1', slotId: (FORMATIONS['4-2-3-1'] || [])[0]?.id || '', roleGroup: 'CB' }
     : { formation: '4-2-3-1', slotId: GROUP_DEFAULT_SLOT[group], roleGroup: GROUP_TO_ROLE[group] || 'CB' };
   const profile = { ...emptyTargetRoleProfile(), ...baseDefaults, ...((key && store[key]) || {}) };
-  const customEntry = mode === 'custom' ? customList.find(c => c.id === customId) : null;
-  const displayTitle = mode === 'custom'
-    ? (customEntry ? customEntry.title : 'New Target Profile')
-    : `#${idx + 1} ${GROUP_LABELS[group] || group}`;
+  // Title is edited inline on this page (profile.titleOverride below), not
+  // via a separate naming step — this is just the fallback shown until
+  // something's typed.
+  const autoTitle = mode === 'custom' ? 'New Target Profile' : `#${idx + 1} ${GROUP_LABELS[group] || group}`;
+  const displayTitle = (profile.titleOverride || '').trim() || autoTitle;
 
   const patchProfile = (p) => { if (key) setStore(s => ({ ...s, [key]: { ...profile, ...p } })); };
   const setListItem = (field, i, value) => {
@@ -278,16 +312,13 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
   };
   const save = () => { if (team) targetRoleStore.save(team, store); };
 
+  // + New immediately creates and selects a blank profile — no separate
+  // "type a title, then add" step; the title field further down (shared
+  // with 'review' mode) is where it actually gets named.
   const addCustomProfile = () => {
-    const title = newCustomTitle.trim();
-    if (!title) return;
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setStore(s => ({ ...s, __customList: [...(s.__customList || []), { id, title }] }));
+    setStore(s => ({ ...s, __customList: [...(s.__customList || []), { id }] }));
     setCustomId(id);
-    setNewCustomTitle('');
-  };
-  const renameCustomProfile = (id, title) => {
-    setStore(s => ({ ...s, __customList: (s.__customList || []).map(c => (c.id === id ? { ...c, title } : c)) }));
   };
   const deleteCustomProfile = (id) => {
     setStore(s => {
@@ -362,7 +393,7 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
             {mode === 'review' ? (
               <>
                 <div style={UI.block}>
-                  <label style={UI.label}>Position group (linked to Position Review's target profiles)</label>
+                  <label style={UI.label}>Position group</label>
                   <select style={UI.select} value={group} onChange={e => { setGroup(e.target.value); setIdx(0); }}>
                     {GROUP_ORDER.map(g => <option key={g} value={g}>{GROUP_LABELS[g]}</option>)}
                   </select>
@@ -379,7 +410,6 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
                     ))}
                   </div>
                   {bullet.name && <div style={UI.note}>From Position Review: "{bullet.name}"{bullet.importance ? ` · ${bullet.importance}` : ''}</div>}
-                  {!bullet.name && <div style={UI.note}>No matching Position Review target profile — set one there to seed the importance chip, or fill this in standalone.</div>}
                 </div>
               </>
             ) : (
@@ -387,38 +417,42 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
                 <label style={UI.label}>Custom target profiles</label>
                 {customList.length > 0 && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 8 }}>
-                    {customList.map(c => (
-                      <div key={c.id} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                        <button onClick={() => setCustomId(c.id)}
-                          style={{ flex: 1, textAlign: 'left', padding: '6px 8px', borderRadius: 5, cursor: 'pointer', fontSize: 11, fontWeight: 700,
-                                   border: `1px solid ${customId === c.id ? '#3b7de8' : '#1e2d45'}`,
-                                   background: customId === c.id ? '#0e2040' : 'transparent',
-                                   color: customId === c.id ? '#93c5fd' : '#c8d2e0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.title}</button>
-                        <button onClick={() => deleteCustomProfile(c.id)} title="Delete"
-                          style={{ background: 'none', border: '1px solid #1e2d45', borderRadius: 5, color: '#f87171', fontSize: 10, padding: '5px 8px', cursor: 'pointer' }}>✕</button>
-                      </div>
-                    ))}
+                    {customList.map(c => {
+                      const p = store[`custom:${c.id}`] || {};
+                      const label = (p.titleOverride || '').trim() || 'New Target Profile';
+                      return (
+                        <div key={c.id} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                          <button onClick={() => setCustomId(c.id)}
+                            style={{ flex: 1, textAlign: 'left', padding: '6px 8px', borderRadius: 5, cursor: 'pointer', fontSize: 11, fontWeight: 700,
+                                     border: `1px solid ${customId === c.id ? '#3b7de8' : '#1e2d45'}`,
+                                     background: customId === c.id ? '#0e2040' : 'transparent',
+                                     color: customId === c.id ? '#93c5fd' : '#c8d2e0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</button>
+                          <button onClick={() => deleteCustomProfile(c.id)} title="Delete"
+                            style={{ background: 'none', border: '1px solid #1e2d45', borderRadius: 5, color: '#f87171', fontSize: 10, padding: '5px 8px', cursor: 'pointer' }}>✕</button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
-                <div style={{ display: 'flex', gap: 4 }}>
-                  <input style={{ ...UI.input, flex: 1 }} value={newCustomTitle} onChange={e => setNewCustomTitle(e.target.value)}
-                    placeholder="e.g. Emmanuel Fernandez Replacement" onKeyDown={e => { if (e.key === 'Enter') addCustomProfile(); }} />
-                  <button onClick={addCustomProfile} disabled={!newCustomTitle.trim()}
-                    style={{ padding: '0 12px', borderRadius: 6, border: '1px solid #1e2d45', cursor: newCustomTitle.trim() ? 'pointer' : 'default',
-                             background: newCustomTitle.trim() ? '#3b7de8' : 'transparent', color: newCustomTitle.trim() ? '#fff' : '#5b6478', fontSize: 11, fontWeight: 700 }}>+ New</button>
-                </div>
+                <button onClick={addCustomProfile}
+                  style={{ width: '100%', padding: '7px 0', borderRadius: 6, border: '1px dashed #2c3850', background: 'transparent', color: '#93c5fd', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>+ New profile</button>
                 {customId && (
                   <>
-                    <label style={{ ...UI.label, marginTop: 8 }}>Title</label>
-                    <input style={{ ...UI.input }} value={customEntry ? customEntry.title : ''}
-                      onChange={e => renameCustomProfile(customId, e.target.value)} />
                     <label style={{ ...UI.label, marginTop: 8 }}>Role group (drives the Team Style/Role Demand radar)</label>
                     <select style={UI.select} value={profile.roleGroup} onChange={e => patchProfile({ roleGroup: e.target.value })}>
                       {Object.keys(ROLE_GROUP_LABELS).map(k => <option key={k} value={k}>{ROLE_GROUP_LABELS[k]}</option>)}
                     </select>
                   </>
                 )}
-                {!customList.length && <div style={UI.note}>No custom profiles yet — type a title above and click + New.</div>}
+                {!customList.length && <div style={UI.note}>No custom profiles yet — click + New profile to start one.</div>}
+              </div>
+            )}
+
+            {key && (
+              <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+                <label style={UI.label}>Title (optional — overrides "{autoTitle}")</label>
+                <input style={{ ...UI.input }} value={profile.titleOverride} onChange={e => patchProfile({ titleOverride: e.target.value })}
+                  placeholder="e.g. Emmanuel Fernandez Replacement" />
               </div>
             )}
 
@@ -440,8 +474,20 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
               <label style={{ ...UI.label, marginTop: 8 }}>Role in team (optional, e.g. "Starting LCB beside Taylor")</label>
               <input style={{ ...UI.input }} value={profile.roleInTeam} onChange={e => patchProfile({ roleInTeam: e.target.value })} />
               <WordCounter count={wordsOf(profile.roleInTeam).length} max={14} />
+            </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 10 }}>
+            <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+              <label style={UI.label}>Profile snapshot (blank hides each item)</label>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {[['age', 'Age'], ['budget', 'Budget'], ['contract', 'Contract'], ['foot', 'Foot'], ['priority', 'Priority']].map(([f, ph]) => (
+                  <input key={f} style={{ ...UI.input, flex: '1 1 45%' }} value={profile[f]}
+                    onChange={e => patchProfile({ [f]: e.target.value })} placeholder={ph} />
+                ))}
+              </div>
+            </div>
+
+            <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <input style={{ ...UI.input, flex: 1, fontSize: 10.5 }} value={profile.inPossessionLabel}
                   onChange={e => patchProfile({ inPossessionLabel: e.target.value })} placeholder="In possession" />
               </div>

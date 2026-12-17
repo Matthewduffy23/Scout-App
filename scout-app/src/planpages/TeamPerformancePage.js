@@ -126,6 +126,30 @@ function resolveKeyNumberRow(row, team, allTeams) {
   };
 }
 
+// "4-3-3 (10) · 4-2-3-1 (4)" from whatever shape the team's own data happens
+// to carry (a few plausible ones handled; none found just means no auto
+// default, same as any other overlay field with nothing typed yet).
+function autoFormationsText(team) {
+  const f = team && team.formations;
+  if (!f) return '';
+  if (Array.isArray(f)) {
+    if (!f.length) return '';
+    if (typeof f[0] === 'string') return f.filter(Boolean).join(' &middot; ');
+    return f.filter(x => x && x.formation)
+      .map(x => (x.count != null ? `${x.formation} (${x.count})` : x.formation)).join(' &middot; ');
+  }
+  if (typeof f === 'object') {
+    const entries = Object.entries(f).filter(([k, v]) => k && v != null).sort((a, b) => b[1] - a[1]);
+    return entries.length ? entries.map(([k, v]) => `${k} (${v})`).join(' &middot; ') : '';
+  }
+  return '';
+}
+function formationsLineHtml(text) {
+  return `<div style="font-size:17px;font-weight:700;color:#9aa3b8;">
+      <span style="color:#5b6478;text-transform:uppercase;letter-spacing:.06em;font-size:14px;font-weight:800;margin-right:10px;">Formations used</span>${esc(text)}
+    </div>`;
+}
+
 function swItemsHtml(items, positive) {
   const color = positive ? '#4ade80' : '#f87171';
   const bg = positive ? 'rgba(34,197,94,0.14)' : 'rgba(239,68,68,0.14)';
@@ -171,12 +195,43 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   setSharedImageMap(images);
   const bodyTop = 150 + 28;
   const cardW = 900;
+  const marginBottom = 40;
 
-  // Left column stacks whichever of snapshot strip / key-numbers table is
+  const styleText = overlay.playingStyle.trim();
+  const strengths = overlay.strengths.filter(s => s.trim());
+  const weaknesses = overlay.weaknesses.filter(s => s.trim());
+  const showSW = overlay.showStrengths || overlay.showWeaknesses;
+  const showCard = overlay.showPlayingStyle || showSW;
+  const formationsText = (overlay.formationsText && overlay.formationsText.trim()) || autoFormationsText(team);
+  const showFormationsBlock = !!(overlay.showFormations && formationsText);
+
+  // Natural (un-gapped) height of each stacked block, worked out up front so
+  // the gap between them can be one consistent, evenly-distributed value
+  // instead of a fixed one that either crowds the page when there's little
+  // content above, or pushes the Playing Style/Strengths card down into a
+  // cramped leftover sliver when there's a lot (a long key-numbers table).
+  const snapshotH = overlay.showSnapshot ? 70 : 0;
+  const formationsH = showFormationsBlock ? 30 : 0;
+  let keyRows = [], tableH = 0;
+  const tableHeadH = 44, rowH = 52;
+  if (overlay.showKeyNumbers) {
+    keyRows = (overlay.keyNumberRows && overlay.keyNumberRows.length) ? overlay.keyNumberRows : defaultKeyNumberRows();
+    tableH = tableHeadH + rowH * keyRows.length;
+  }
+  const aboveBlocks = [overlay.showSnapshot && snapshotH, showFormationsBlock && formationsH, overlay.showKeyNumbers && tableH].filter(v => v);
+  const aboveSum = aboveBlocks.reduce((a, b) => a + b, 0);
+  const gapSlots = aboveBlocks.length + (showCard ? 1 : 0);
+  const availH = H - bodyTop - marginBottom;
+  const cardMinH = showCard ? 320 : 0;
+  const slack = Math.max(0, availH - aboveSum - cardMinH);
+  const gap = gapSlots > 0 ? Math.max(28, Math.min(56, slack / gapSlots)) : 28;
+
+  // Left column stacks whichever of snapshot / formations / key-numbers is
   // switched on, each one shifting the next block up to close the gap
   // instead of leaving a hole where a hidden block used to sit. Neither is
   // a boxed tile grid any more — big numbers with small captions, and a
-  // thin-ruled table — so the left side reads as one clean stats sheet.
+  // thin-ruled table — so the left side reads as one clean stats sheet, one
+  // consistent left margin (PAGE_MARGIN_X) and one consistent `gap` rhythm.
   let y = bodyTop;
   let snapshotHtml = '';
   if (overlay.showSnapshot) {
@@ -193,17 +248,17 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
         ${statStripItemHtml(wdlText, '#fff', 'W-D-L')}
         ${statStripItemHtml(gfgaText, '#fff', 'GF:GA')}
       </div>`;
-    y += 104;
+    y += snapshotH + gap;
+  }
+
+  let formationsHtml = '';
+  if (showFormationsBlock) {
+    formationsHtml = `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${y}px;width:${cardW}px;">${formationsLineHtml(formationsText)}</div>`;
+    y += formationsH + gap;
   }
 
   let keyNumbersHtml = '';
   if (overlay.showKeyNumbers) {
-    const keyRows = (overlay.keyNumberRows && overlay.keyNumberRows.length) ? overlay.keyNumberRows : defaultKeyNumberRows();
-    // Generous per-row/head height — the actual rendered row is ~50px once
-    // its own padding + line-height are counted, and a too-tight estimate
-    // here is exactly what let the next block start before this table had
-    // really finished, overlapping it.
-    const tableHeadH = 44, rowH = 52, tableH = tableHeadH + rowH * keyRows.length;
     const rowsHtml = keyRows.map((row, i) => {
       const r = resolveKeyNumberRow(row, team, allTeams);
       return keyNumberRowHtml(r.label, r.valueText, r.rankText, r.rankCol, i === keyRows.length - 1);
@@ -216,7 +271,7 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
         </div>
         ${rowsHtml}
       </div>`;
-    y += tableH + 36;
+    y += tableH + gap;
   }
   const cardY = y;
 
@@ -224,17 +279,11 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   // hideable. Laid out in normal document flow (not hand-computed y-offsets)
   // so whichever subset is on screen always sits flush with no gap or
   // overlap, the same device TargetRolePage.js uses for its own card.
-  const styleText = overlay.playingStyle.trim();
-  const strengths = overlay.strengths.filter(s => s.trim());
-  const weaknesses = overlay.weaknesses.filter(s => s.trim());
-  const showSW = overlay.showStrengths || overlay.showWeaknesses;
-  const showCard = overlay.showPlayingStyle || showSW;
-
   let cardInner = '';
   if (overlay.showPlayingStyle) {
-    cardInner += `<div style="padding:30px 36px 0 36px;">
-        <div style="font-size:18px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.05em;margin-bottom:12px;">Playing style</div>
-        <div style="font-size:26px;font-weight:700;color:#e4e9f4;line-height:1.4;">${styleText ? esc(capWords(styleText, 30)) : '<span style="color:#4b5468;font-size:20px;font-weight:600;">No playing style written yet.</span>'}</div>
+    cardInner += `<div style="padding:34px 36px 0 36px;">
+        <div style="font-size:18px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.05em;margin-bottom:14px;">Playing style</div>
+        <div style="font-size:29px;font-weight:700;color:#e4e9f4;line-height:1.46;">${styleText ? esc(capWords(styleText, 30)) : '<span style="color:#4b5468;font-size:20px;font-weight:600;">No playing style written yet.</span>'}</div>
       </div>`;
   }
   if (overlay.showPlayingStyle && showSW) {
@@ -296,6 +345,7 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
       <style>${MONTSERRAT_EMBED_CSS}</style>
       ${perfHeaderHtml(team)}
       ${snapshotHtml}
+      ${formationsHtml}
       ${keyNumbersHtml}
       ${leftCardHtml}
       ${radarHtml}
@@ -452,7 +502,20 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
                 <input type="checkbox" checked={overlay.showWeaknesses} onChange={e => patch({ showWeaknesses: e.target.checked })} />
                 Weaknesses
               </label>
+              <label style={checkRow}>
+                <input type="checkbox" checked={overlay.showFormations} onChange={e => patch({ showFormations: e.target.checked })} />
+                Formations used (under the stat strip)
+              </label>
             </div>
+
+            {overlay.showFormations && (
+              <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+                <label style={UI.label}>Formations used (blank = auto from data if available)</label>
+                <input style={{ ...UI.input }} value={overlay.formationsText}
+                  onChange={e => patch({ formationsText: e.target.value })}
+                  placeholder={autoFormationsText(team) || 'e.g. 4-3-3 (10) · 4-2-3-1 (4)'} />
+              </div>
+            )}
 
             {overlay.showSnapshot && (
               <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
