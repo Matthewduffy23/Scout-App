@@ -745,7 +745,7 @@ export function gbeThresholdBar(label, val, max, w = 220) {
 // The real GBE panel — same computation and markup as the Quick Card's own
 // "GBE Calculation" box (Domestic Apps/Continental/League Band/Finish+Prog
 // bars, total points, PASS/FAIL, Home Nation/Exceptions Panel/ESC notes),
-// pulled out so a read-only companion view (ReverseCompanionPage.js) can
+// pulled out so a read-only companion view (FollowUpPage.js) can
 // show the exact same breakdown instead of a second, simplified copy of it.
 // Skips Quick Card's manual.gbeOv per-field override layer (editor-only,
 // not relevant to a read-only view) and reads straight off the player's own
@@ -1033,7 +1033,7 @@ export const TEAM_CONTEXT_BANDS = {
   Quality:    [16, 52, 92],
 };
 
-// Exported for ReverseCompanionPage.js's "style hexagons" block — same hex
+// Exported for FollowUpPage.js's "style hexagons" block — same hex
 // drawing, real `qcRoles` data instead of a second copy of this SVG.
 export function rolesRankedSvgHtml(maxWidth = 408, roles = PLACEHOLDER_ROLES) {
   // Compact hexagons, closely packed, sized to sit inside a padded panel

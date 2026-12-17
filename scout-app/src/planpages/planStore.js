@@ -33,7 +33,7 @@ function makePlayerStore(storageKey) {
   };
 }
 export const scoutingViewStore = makePlayerStore('scout_scouting_view_v1');
-export const reverseCompanionStore = makePlayerStore('scout_reverse_companion_v1');
+export const followUpStore = makePlayerStore('scout_followup_v1');
 
 export const teamPerformanceStore = makeClubStore('scout_team_performance_v1');
 export const positionNeedsStore = makeClubStore('scout_position_needs_v1');
@@ -138,12 +138,21 @@ export function emptyScoutingViewOverlay() {
   };
 }
 
-// ─── Reverse companion (follows a Scouting Card) — same header, but blocks
-// the Quick Card has that the Scouting Card doesn't: style hexagons, career
-// chart, team context, GBE points, xValue. Each block individually toggled.
-export function emptyReverseOverlay() {
+// ─── Follow-up page — a quiet slide after a Quick Card or Scouting Card.
+// `variant` picks which blocks render below the shared comparison/physical
+// radars: 'quickCard' (written Key Attributes/Strengths/Development Areas) or
+// 'scoutingCard' (style hexagons + career chart + team context + optional
+// GBE). `compareKey` is playerKey(comparePlayer) — restored by looking the
+// player up in the full roster passed to the page, not stored as a full
+// object (which would go stale the moment that player's own data refreshes).
+export function emptyFollowUpOverlay() {
   return {
-    showStyleHex: true, showCareer: true, showTeamContext: true, showGbe: true, showXValue: true,
+    variant: 'quickCard',
+    compareKey: '',
+    showGbe: false,
+    keyAttributes: ['', '', '', ''],
+    strengths: ['', '', '', ''],
+    developmentAreas: ['', '', ''],
   };
 }
 

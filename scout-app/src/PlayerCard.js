@@ -36,7 +36,7 @@ import { Photo, Crest, useIsMobile, deliverPng, photoUrl } from './utils';
 import ScoutingCardModal from './ScoutingCardModal';
 import QuickCardModal from './QuickCard';
 import ScoutingViewModal from './planpages/ScoutingViewPage';
-import ReverseCompanionModal from './planpages/ReverseCompanionPage';
+import FollowUpModal from './planpages/FollowUpPage';
 import NextMoveSheetModal from './NextMoveSheet';
 import PlayerPagerModal from './PlayerPager';
 import { PHYSICAL_METRICS, physicalFor, physicalValue, physicalGrade, physicalArchetype, gradeWord, TOP5_LEAGUES, TOP9_EUROPE_LEAGUES, buildBenchmarkOverlays, physicalLeagueAvgFn, seasonBracket, buildLivePool, liveGradeAndArchetype, livePercentileRows, benchmarkLabel, THIN_BENCHMARK_POOL, formatPhysicalRaw } from './physicalConfig';
@@ -1064,7 +1064,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
   const [showScoutingCard,setShowScoutingCard]=useState(false);
   const [showQuickCard,setShowQuickCard]=useState(false);
   const [showScoutingView,setShowScoutingView]=useState(false);
-  const [showReverseCompanion,setShowReverseCompanion]=useState(false);
+  const [showFollowUp,setShowFollowUp]=useState(false);
   const [showNextMoveSheet,setShowNextMoveSheet]=useState(false);
   const [showPlayerPager,setShowPlayerPager]=useState(false);
   const [showExportMenu,setShowExportMenu]=useState(false);
@@ -1400,7 +1400,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
                   {icon:'📈',label:'Next Move Sheet',color:'#c4b5fd',action:()=>setShowNextMoveSheet(true)},
                   {icon:'📄',label:'Pager',color:'#93c5fd',action:()=>setShowPlayerPager(true)},
                   {icon:'🔍',label:'Scouting View',color:'#60a5fa',action:()=>setShowScoutingView(true)},
-                  {icon:'🔁',label:'Reverse',color:'#fbbf24',action:()=>setShowReverseCompanion(true)},
+                  {icon:'🔁',label:'Follow-up',color:'#fbbf24',action:()=>setShowFollowUp(true)},
                 ].map(it=>(
                   <button key={it.label} onClick={()=>{it.action();setShowExportMenu(false);}} style={{background:'none',border:'none',color:it.color,borderRadius:5,padding:'7px 10px',display:'flex',alignItems:'center',gap:8,fontSize:12,fontWeight:700,cursor:'pointer',textAlign:'left',whiteSpace:'nowrap'}}
                     onMouseEnter={e=>e.currentTarget.style.background='#131c2e'} onMouseLeave={e=>e.currentTarget.style.background='none'}>
@@ -1910,7 +1910,7 @@ export default function PlayerCard({player,players,onClose,onOpenPlayer=null,raw
       {showScoutingCard&&<ScoutingCardModal player={player} players={players} onClose={()=>setShowScoutingCard(false)}/>}
       {showQuickCard&&<QuickCardModal player={player} players={players} onClose={()=>setShowQuickCard(false)} styleScoreMode={styleScoreMode} physicalData={physicalData}/>}
       {showScoutingView&&<ScoutingViewModal player={player} physicalData={physicalData} onClose={()=>setShowScoutingView(false)}/>}
-      {showReverseCompanion&&<ReverseCompanionModal player={player} onClose={()=>setShowReverseCompanion(false)}/>}
+      {showFollowUp&&<FollowUpModal player={player} players={players} physicalData={physicalData} onClose={()=>setShowFollowUp(false)}/>}
       {showNextMoveSheet&&<NextMoveSheetModal player={player} players={players} onClose={()=>setShowNextMoveSheet(false)} physicalData={physicalData} onNeedFullGroup={onNeedFullGroup}/>}
       {showPlayerPager&&<PlayerPagerModal player={player} players={players} onClose={()=>setShowPlayerPager(false)}/>}
     </div>

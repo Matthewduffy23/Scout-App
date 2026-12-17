@@ -1747,16 +1747,43 @@ export function radarRowsSvg(w, h, rows, opts = {}) {
   // Each row's own percentile, just past its wedge's own tip (not the dial's outer
   // edge) so it reads as "this wedge is 86", not another ring label.
   if (showValues) {
-    rows.forEach(([, p], i) => {
-      const vr = valueChip ? Math.min(rScale(p) + valueFontSize + 4, R + valueFontSize * 0.8) : Math.min(rScale(p) + 13, R + 9);
-      const [vx, vy] = pt(rot[i], vr);
+    const maxVr = R + valueFontSize * 0.8;
+    const chips = rows.map(([, p], i) => {
       const txt = String(Math.round(p));
+      const vr = valueChip ? Math.min(rScale(p) + valueFontSize + 4, maxVr) : Math.min(rScale(p) + 13, R + 9);
+      const chipW = valueChip ? Math.max(valueFontSize * 1.4, valueFontSize * 0.62 * txt.length + valueFontSize * 0.8) : 0;
+      const chipH = valueChip ? valueFontSize * 1.5 : 0;
+      return { i, p, txt, vr, chipW, chipH };
+    });
+    if (valueChip) {
+      // Several adjacent low-percentile slices place their chip at ~the same
+      // few px from the dial centre by the formula above — the arc between
+      // them there is too short for the chips' own width, so they overlap
+      // (seen on a physical radar with a run of genuinely weak metrics). Only
+      // neighbouring slices can collide (non-adjacent ones are far apart in
+      // angle), so walk the ring pushing either chip of a colliding pair
+      // further out until they clear or the outer cap is reached.
+      const chipRect = (c) => {
+        const [x, y] = pt(rot[c.i], c.vr);
+        return { left: x - c.chipW / 2, right: x + c.chipW / 2, top: y - c.chipH / 2, bottom: y + c.chipH / 2 };
+      };
+      for (let pass = 0; pass < 60; pass++) {
+        let moved = false;
+        for (let k = 0; k < chips.length; k++) {
+          const a = chips[k], b = chips[(k + 1) % chips.length];
+          if (!radarRectsTooClose(chipRect(a), chipRect(b))) continue;
+          if (a.vr < maxVr) { a.vr = Math.min(a.vr + 4, maxVr); moved = true; }
+          if (b.vr < maxVr) { b.vr = Math.min(b.vr + 4, maxVr); moved = true; }
+        }
+        if (!moved) break;
+      }
+    }
+    chips.forEach(({ i, p, txt, vr, chipW, chipH }) => {
+      const [vx, vy] = pt(rot[i], vr);
       if (valueChip) {
         // A small coloured value box at the slice tip (Streamlit pizza chart's
         // own device) — the box is the wedge's own percentile colour so the
         // number reads as "this slice" at a glance, not just another label.
-        const chipW = Math.max(valueFontSize * 1.4, valueFontSize * 0.62 * txt.length + valueFontSize * 0.8);
-        const chipH = valueFontSize * 1.5;
         svg += `<rect x="${(vx - chipW / 2).toFixed(1)}" y="${(vy - chipH / 2 - 1).toFixed(1)}" width="${chipW.toFixed(1)}" height="${chipH.toFixed(1)}"
                  rx="${(chipH * 0.3).toFixed(1)}" fill="${radarColor(p)}" stroke="#07090f" stroke-width="1.2"/>
                  <text x="${vx.toFixed(1)}" y="${(vy + valueFontSize * 0.36).toFixed(1)}" text-anchor="middle"
