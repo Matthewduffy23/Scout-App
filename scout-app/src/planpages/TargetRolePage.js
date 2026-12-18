@@ -16,9 +16,9 @@
 // _rr_split_polar_fig: red->green ramp, team-left/role-right).
 import React, { useState, useEffect, useMemo } from 'react';
 import { MONTSERRAT_EMBED_CSS, teamCrest, leagueLogo, leagueFlag, leagueDisplayName } from '../cardAssets';
-import { useIsMobile, deliverPng } from '../utils';
+import { useIsMobile, deliverPng, extractClubColors } from '../utils';
 import { esc, UI, preloadImages, setSharedImageMap } from '../TeamReport';
-import { CANVA_W, CANVA_H, FORMATIONS } from '../Pitch';
+import { CANVA_W, CANVA_H, FORMATIONS, HEADER_COLOR_PRESETS, headerInkFor } from '../Pitch';
 import { PRIORITY, GROUP_ORDER, GROUP_LABELS, positionReviewStore, PAGE_MARGIN_X } from '../recruitmentShared';
 import { SEASON_RECENCY_ORDER, hasMetrics } from '../constants';
 import { splitRoleRadarSvg, splitRadarLegendHtml } from './RoleSplitRadar';
@@ -270,23 +270,28 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
         ${badges.map((b, i) => `<span style="padding:9px 16px;border-radius:9px;background:#1b2436;border:1px solid #2c3850;color:#dde3f0;font-size:20px;font-weight:800;letter-spacing:.03em;${i > 0 && profile.fadeSecondaryPositions ? 'opacity:0.55;' : ''}">${esc(b)}</span>`).join('')}
       </div>`
     : '';
-  const headerHtml = `<div style="position:absolute;left:0;top:0;width:${W}px;height:${headerH}px;">
+  // Optional header colour band (off by default — page looks exactly as
+  // before): ink.accent already carries "pink unless unreadable on this
+  // background" (the same fallback Squad Depth's own title uses), so the
+  // title only ever moves off pink when this system itself says to.
+  const ink = profile.showHeaderColor ? headerInkFor(profile.headerColor) : null;
+  const headerHtml = `<div style="position:absolute;left:0;top:0;width:${W}px;height:${headerH}px;${ink ? `background:${ink.bg};` : ''}">
       <div style="position:absolute;left:${PAGE_MARGIN_X}px;top:20px;display:flex;align-items:center;gap:18px;">
-        <span style="font-size:${Math.round(52 * titleScale)}px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:-.5px;line-height:1;white-space:nowrap;">${esc(title)}</span>
+        <span style="font-size:${Math.round(52 * titleScale)}px;font-weight:800;color:${ink ? ink.accent : PINK};text-transform:uppercase;letter-spacing:-.5px;line-height:1;white-space:nowrap;">${esc(title)}</span>
         ${badgesHtml}
         ${pr ? `<span style="padding:7px 18px;border-radius:8px;background:${pr.color};color:#1f2937;font-size:19px;font-weight:800;text-transform:uppercase;">${pr.label}</span>` : ''}
       </div>
-      ${roleInTeamWords ? `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:88px;font-size:24px;font-weight:700;color:#fff;">${esc(roleInTeamWords)}</div>` : ''}
+      ${roleInTeamWords ? `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:88px;font-size:24px;font-weight:700;color:${ink ? ink.text : '#fff'};">${esc(roleInTeamWords)}</div>` : ''}
       <div style="position:absolute;right:${PAGE_MARGIN_X}px;top:16px;display:flex;align-items:center;gap:14px;">
         <div>
-          <div style="font-size:28px;font-weight:800;color:#fff;text-align:right;">${esc(team.team)}</div>
+          <div style="font-size:28px;font-weight:800;color:${ink ? ink.text : '#fff'};text-align:right;">${esc(team.team)}</div>
           <div style="margin-top:4px;display:flex;align-items:center;justify-content:flex-end;gap:7px;">
-            <span style="font-size:18px;color:#9aa3b8;font-weight:600;">${leagueName}${team.season ? ` &middot; ${esc(team.season)}` : ''}</span>${badgeHtml}
+            <span style="font-size:18px;color:${ink ? ink.textFaint : '#9aa3b8'};font-weight:600;">${leagueName}${team.season ? ` &middot; ${esc(team.season)}` : ''}</span>${badgeHtml}
           </div>
         </div>
         ${crestUrl ? `<img src="${esc(crestUrl)}" style="width:52px;height:52px;object-fit:contain;" />` : ''}
       </div>
-      <div style="position:absolute;left:${PAGE_MARGIN_X}px;right:${PAGE_MARGIN_X}px;bottom:0;height:1px;background:rgba(255,255,255,0.13);"></div>
+      <div style="position:absolute;left:${PAGE_MARGIN_X}px;right:${PAGE_MARGIN_X}px;bottom:0;height:1px;background:${ink ? ink.border : 'rgba(255,255,255,0.13)'};"></div>
     </div>`;
 
   // Left card: brief (pull-quote), profile snapshot strip, in/out of
@@ -531,6 +536,18 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
   const [error, setError] = useState('');
   const [teamStyleQuery, setTeamStyleQuery] = useState('');
   const [rolePlayerQuery, setRolePlayerQuery] = useState('');
+  const [clubColorAuto, setClubColorAuto] = useState(null);
+  const [clubColorSecondary, setClubColorSecondary] = useState(null);
+
+  useEffect(() => {
+    if (!team) return;
+    let live = true;
+    setClubColorAuto(null); setClubColorSecondary(null);
+    extractClubColors(teamCrest(team.team)).then(({ primary, secondary }) => {
+      if (live) { setClubColorAuto(primary); setClubColorSecondary(secondary); }
+    });
+    return () => { live = false; };
+  }, [team && team.team]);
 
   const reviewOverlay = useMemo(() => (team ? positionReviewStore.load(team) : null), [team && team.team, team && team.league]);
   const bullets = (reviewOverlay && reviewOverlay.groups && reviewOverlay.groups[group] && reviewOverlay.groups[group].targetBullets) || [];
@@ -725,6 +742,33 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
                 <label style={UI.label}>Title (optional — overrides "{autoTitle}")</label>
                 <input style={{ ...UI.input }} value={profile.titleOverride} onChange={e => patchProfile({ titleOverride: e.target.value })}
                   placeholder="e.g. Emmanuel Fernandez Replacement" />
+              </div>
+            )}
+
+            {key && (
+              <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#c8d2e0', fontSize: 12, cursor: 'pointer', marginBottom: 6 }}>
+                  <input type="checkbox" checked={profile.showHeaderColor} onChange={e => patchProfile({ showHeaderColor: e.target.checked })} />
+                  Header colour band
+                </label>
+                {profile.showHeaderColor && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                    {[...HEADER_COLOR_PRESETS,
+                      ...(clubColorAuto ? [['Club primary', clubColorAuto]] : []),
+                      ...(clubColorSecondary ? [['Club secondary', clubColorSecondary]] : []),
+                    ].map(([name, hex]) => {
+                      const on = profile.headerColor === hex;
+                      return (
+                        <button key={name} title={name} onClick={() => patchProfile({ headerColor: hex })}
+                          style={{ width: 26, height: 26, borderRadius: 6, cursor: 'pointer', padding: 0,
+                                   border: on ? '2px solid #60a5fa' : '1px solid #1e2d45', background: hex }} />
+                      );
+                    })}
+                    <input type="color" title="Custom colour" value={profile.headerColor || '#1e3a8a'}
+                      onChange={e => patchProfile({ headerColor: e.target.value })}
+                      style={{ width: 26, height: 26, borderRadius: 6, border: '1px solid #1e2d45', background: 'none', cursor: 'pointer', padding: 0 }} />
+                  </div>
+                )}
               </div>
             )}
 

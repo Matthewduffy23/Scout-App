@@ -119,6 +119,11 @@ export function emptyPerformanceOverlay() {
     // season picker; typing anything here freezes it against further
     // season changes.
     pageTitle: '',
+    // Optional header colour band (off by default — page looks exactly as
+    // before) — same shared preset system as Squad Depth/Key Targets
+    // (Pitch.js's HEADER_COLOR_PRESETS/headerInkFor): headerColor is a hex
+    // string, resolved into a background/text/accent set only when this is on.
+    showHeaderColor: false, headerColor: null,
     playingStyle: '', playingStyleLabel: '', strengths: ['', '', '', '', ''], weaknesses: ['', '', '', '', ''],
     radarMetrics: PERFORMANCE_METRICS.map(m => m[0]),
     showSnapshot: true, showKeyNumbers: true, showPlayingStyle: true, showStrengths: true, showWeaknesses: true,
@@ -176,6 +181,10 @@ export function emptyScoutingViewOverlay() {
 export function emptyFollowUpOverlay() {
   return {
     variant: 'quickCard',
+    // Optional header colour band (off by default) — same shared preset
+    // system as Squad Depth/Key Targets (Pitch.js's
+    // HEADER_COLOR_PRESETS/headerInkFor).
+    showHeaderColor: false, headerColor: null,
     compareKey: '',
     compareMetrics: [], // chosen metric labels for the comparison radar; [] = sensible defaults
     subjectSeason: '', // '' = latest-with-data, else one of ALL_SEASONS
@@ -200,6 +209,10 @@ export function emptyTargetRoleProfile() {
     // Overrides the auto title ("#1 CB" / "New Target Profile") — edited
     // inline on the page itself, no separate naming step.
     titleOverride: '',
+    // Optional header colour band (off by default) — same shared preset
+    // system as Squad Depth/Key Targets (Pitch.js's
+    // HEADER_COLOR_PRESETS/headerInkFor).
+    showHeaderColor: false, headerColor: null,
     role: '', roleInTeam: '', inPossession: '', outOfPossession: '', financesAge: '',
     inPossessionLabel: '', outOfPossessionLabel: '', financesAgeLabel: '',
     // Finances & age is an optional 3rd section, off by default — "+ Add

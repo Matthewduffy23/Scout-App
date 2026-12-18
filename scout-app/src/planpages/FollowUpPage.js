@@ -15,9 +15,10 @@
 // data-source-agnostic core so a player's percentiles can drive it the same
 // way a team-season's metrics drive Impact).
 import React, { useState, useEffect, useMemo } from 'react';
-import { MONTSERRAT_EMBED_CSS } from '../cardAssets';
-import { useIsMobile, deliverPng, preloadCardImages } from '../utils';
+import { MONTSERRAT_EMBED_CSS, teamCrest } from '../cardAssets';
+import { useIsMobile, deliverPng, preloadCardImages, extractClubColors } from '../utils';
 import { esc, UI, radarRowsSvg, playerKey } from '../TeamReport';
+import { HEADER_COLOR_PRESETS, headerInkFor } from '../Pitch';
 import { dualRadarSvg } from '../CoachQuickCard';
 import { ALL_SEASONS, latestSeasonDetail, hasMetrics } from '../constants';
 import { physicalFor, physicalValue, physicalGrade, physicalArchetype, PHYSICAL_METRICS } from '../physicalConfig';
@@ -196,11 +197,15 @@ export function buildFollowUpElement({ player, comparePlayer, comparePlayer2, ph
   // this strip's width (min-width:0 is what actually lets a flex child
   // shrink below its own text's natural width — without it text-overflow
   // never engages at all).
-  const headerHtml = `<div style="position:absolute;left:${margin}px;right:${margin}px;top:18px;min-height:32px;display:flex;align-items:baseline;justify-content:flex-end;gap:14px;flex-wrap:nowrap;overflow:hidden;">
-      <span style="font-size:24px;font-weight:800;color:#fff;white-space:nowrap;flex-shrink:0;">${esc(player.name)}</span>
-      ${subBits.length ? `<span style="font-size:16px;color:#8b96ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;">${subBits.map(esc).join(' &middot; ')}</span>` : ''}
+  // Optional header colour band (off by default — page looks exactly as
+  // before), same shared preset system as Squad Depth/Key Targets.
+  const ink = overlay.showHeaderColor ? headerInkFor(overlay.headerColor) : null;
+  const headerHtml = `${ink ? `<div style="position:absolute;left:0;top:0;width:${W}px;height:62px;background:${ink.bg};"></div>` : ''}
+    <div style="position:absolute;left:${margin}px;right:${margin}px;top:18px;min-height:32px;display:flex;align-items:baseline;justify-content:flex-end;gap:14px;flex-wrap:nowrap;overflow:hidden;">
+      <span style="font-size:24px;font-weight:800;color:${ink ? ink.text : '#fff'};white-space:nowrap;flex-shrink:0;">${esc(player.name)}</span>
+      ${subBits.length ? `<span style="font-size:16px;color:${ink ? ink.textFaint : '#8b96ad'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;">${subBits.map(esc).join(' &middot; ')}</span>` : ''}
     </div>
-    <div style="position:absolute;left:${margin}px;right:${margin}px;top:62px;height:1px;background:rgba(255,255,255,0.13);"></div>`;
+    <div style="position:absolute;left:${margin}px;right:${margin}px;top:62px;height:1px;background:${ink ? ink.border : 'rgba(255,255,255,0.13)'};"></div>`;
 
   const bodyTop = 88;
   const rec = physicalRecordFor(player, physicalData);
@@ -369,6 +374,17 @@ export default function FollowUpModal({ player, players, physicalData, onClose }
   const [compareQuery2, setCompareQuery2] = useState('');
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
+  const [clubColorAuto, setClubColorAuto] = useState(null);
+  const [clubColorSecondary, setClubColorSecondary] = useState(null);
+
+  useEffect(() => {
+    let live = true;
+    setClubColorAuto(null); setClubColorSecondary(null);
+    extractClubColors(teamCrest(player.team)).then(({ primary, secondary }) => {
+      if (live) { setClubColorAuto(primary); setClubColorSecondary(secondary); }
+    });
+    return () => { live = false; };
+  }, [player && player.team]);
 
   useEffect(() => {
     const saved = followUpStore.load(player);
@@ -462,6 +478,31 @@ export default function FollowUpModal({ player, players, physicalData, onClose }
               </button>
             ))}
           </div>
+        </div>
+
+        <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#c8d2e0', fontSize: 12, cursor: 'pointer', marginBottom: 6 }}>
+            <input type="checkbox" checked={overlay.showHeaderColor} onChange={e => patch({ showHeaderColor: e.target.checked })} />
+            Header colour band
+          </label>
+          {overlay.showHeaderColor && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+              {[...HEADER_COLOR_PRESETS,
+                ...(clubColorAuto ? [['Club primary', clubColorAuto]] : []),
+                ...(clubColorSecondary ? [['Club secondary', clubColorSecondary]] : []),
+              ].map(([name, hex]) => {
+                const on = overlay.headerColor === hex;
+                return (
+                  <button key={name} title={name} onClick={() => patch({ headerColor: hex })}
+                    style={{ width: 26, height: 26, borderRadius: 6, cursor: 'pointer', padding: 0,
+                             border: on ? '2px solid #60a5fa' : '1px solid #1e2d45', background: hex }} />
+                );
+              })}
+              <input type="color" title="Custom colour" value={overlay.headerColor || '#1e3a8a'}
+                onChange={e => patch({ headerColor: e.target.value })}
+                style={{ width: 26, height: 26, borderRadius: 6, border: '1px solid #1e2d45', background: 'none', cursor: 'pointer', padding: 0 }} />
+            </div>
+          )}
         </div>
 
         <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>

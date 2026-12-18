@@ -8,9 +8,9 @@
 // PNG-only-preview convention as ExecutiveSummary.js/PositionReview.js.
 import React, { useState, useEffect, useMemo } from 'react';
 import { MONTSERRAT_EMBED_CSS, teamCrest, leagueLogo, leagueFlag, leagueDisplayName } from '../cardAssets';
-import { useIsMobile, deliverPng } from '../utils';
+import { useIsMobile, deliverPng, extractClubColors } from '../utils';
 import { esc, UI, radarRowsSvg, radarColor, rawMetric, preloadImages, setSharedImageMap } from '../TeamReport';
-import { CANVA_W, CANVA_H } from '../Pitch';
+import { CANVA_W, CANVA_H, HEADER_COLOR_PRESETS, headerInkFor } from '../Pitch';
 import { PAGE_MARGIN_X } from '../recruitmentShared';
 import { ALL_SEASONS } from '../constants';
 import { teamPerformanceStore, emptyPerformanceOverlay, performanceRadarRows, performanceRankPercentile, PERFORMANCE_METRIC_LABELS } from './planStore';
@@ -50,19 +50,24 @@ function perfHeaderHtml(team, overlay) {
   // so "2024-25 PERFORMANCE") and tracks the season picker; typing one's
   // own title freezes it against further season changes.
   const titleText = (overlay.pageTitle || '').trim() || `${team.season || ''} Performance`;
-  return `<div style="position:absolute;left:0;top:0;width:${W}px;height:150px;">
-      <div style="position:absolute;left:${PAGE_MARGIN_X}px;top:24px;font-size:58px;font-weight:800;color:${PINK};
+  // Optional header colour band (off by default — page looks exactly as
+  // before): ink.accent already carries "pink unless unreadable on this
+  // background" (the same fallback Squad Depth's own title uses), so the
+  // title only ever moves off pink when this system itself says to.
+  const ink = overlay.showHeaderColor ? headerInkFor(overlay.headerColor) : null;
+  return `<div style="position:absolute;left:0;top:0;width:${W}px;height:150px;${ink ? `background:${ink.bg};` : ''}">
+      <div style="position:absolute;left:${PAGE_MARGIN_X}px;top:24px;font-size:58px;font-weight:800;color:${ink ? ink.accent : PINK};
                   text-transform:uppercase;letter-spacing:-.5px;line-height:1;">${esc(titleText)}</div>
       <div style="position:absolute;right:${PAGE_MARGIN_X}px;top:16px;display:flex;align-items:center;gap:14px;">
         <div style="text-align:right;">
-          <div style="font-size:28px;font-weight:800;color:#fff;line-height:1;">${esc(team.team)}</div>
+          <div style="font-size:28px;font-weight:800;color:${ink ? ink.text : '#fff'};line-height:1;">${esc(team.team)}</div>
           <div style="margin-top:7px;display:flex;align-items:center;justify-content:flex-end;gap:8px;">
-            <span style="font-size:18px;color:#9aa3b8;font-weight:600;line-height:1;">${sub}</span>${badgeHtml}
+            <span style="font-size:18px;color:${ink ? ink.textFaint : '#9aa3b8'};font-weight:600;line-height:1;">${sub}</span>${badgeHtml}
           </div>
         </div>
         ${crestHtml}
       </div>
-      <div style="position:absolute;left:${PAGE_MARGIN_X}px;right:${PAGE_MARGIN_X}px;bottom:0;height:1px;background:rgba(255,255,255,0.13);"></div>
+      <div style="position:absolute;left:${PAGE_MARGIN_X}px;right:${PAGE_MARGIN_X}px;bottom:0;height:1px;background:${ink ? ink.border : 'rgba(255,255,255,0.13)'};"></div>
     </div>`;
 }
 
@@ -525,12 +530,24 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
   const [overlay, setOverlay] = useState(emptyPerformanceOverlay());
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
+  const [clubColorAuto, setClubColorAuto] = useState(null);
+  const [clubColorSecondary, setClubColorSecondary] = useState(null);
 
   useEffect(() => {
     if (!team) return;
     const saved = teamPerformanceStore.load(team);
     setOverlay(saved ? { ...emptyPerformanceOverlay(), ...saved } : emptyPerformanceOverlay());
   }, [team && team.team, team && team.league]);
+
+  useEffect(() => {
+    if (!team) return;
+    let live = true;
+    setClubColorAuto(null); setClubColorSecondary(null);
+    extractClubColors(teamCrest(team.team)).then(({ primary, secondary }) => {
+      if (live) { setClubColorAuto(primary); setClubColorSecondary(secondary); }
+    });
+    return () => { live = false; };
+  }, [team && team.team]);
 
   const patch = (p) => setOverlay(o => ({ ...o, ...p }));
   const save = () => { if (team) teamPerformanceStore.save(team, overlay); };
@@ -620,6 +637,31 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
               <label style={{ ...UI.label, marginTop: 8 }}>Page title (blank = "{String(team.season || '')} Performance", follows the season)</label>
               <input style={{ ...UI.input }} value={overlay.pageTitle}
                 onChange={e => patch({ pageTitle: e.target.value })} placeholder={`${team.season || ''} Performance`} />
+            </div>
+
+            <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#c8d2e0', fontSize: 12, cursor: 'pointer', marginBottom: 6 }}>
+                <input type="checkbox" checked={overlay.showHeaderColor} onChange={e => patch({ showHeaderColor: e.target.checked })} />
+                Header colour band
+              </label>
+              {overlay.showHeaderColor && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                  {[...HEADER_COLOR_PRESETS,
+                    ...(clubColorAuto ? [['Club primary', clubColorAuto]] : []),
+                    ...(clubColorSecondary ? [['Club secondary', clubColorSecondary]] : []),
+                  ].map(([name, hex]) => {
+                    const on = overlay.headerColor === hex;
+                    return (
+                      <button key={name} title={name} onClick={() => patch({ headerColor: hex })}
+                        style={{ width: 26, height: 26, borderRadius: 6, cursor: 'pointer', padding: 0,
+                                 border: on ? '2px solid #60a5fa' : '1px solid #1e2d45', background: hex }} />
+                    );
+                  })}
+                  <input type="color" title="Custom colour" value={overlay.headerColor || '#1e3a8a'}
+                    onChange={e => patch({ headerColor: e.target.value })}
+                    style={{ width: 26, height: 26, borderRadius: 6, border: '1px solid #1e2d45', background: 'none', cursor: 'pointer', padding: 0 }} />
+                </div>
+              )}
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
