@@ -349,17 +349,20 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
         titleRowEndX + (miniPitchGapW - miniPitchW) / 2, (headerH - miniPitchH) / 2, miniPitchW, miniPitchH)
     : '';
   // Optional header colour band (off by default — page looks exactly as
-  // before): ink.accent already carries "pink unless unreadable on this
-  // background" (the same fallback Squad Depth's own title uses), so with
-  // the band on, the title still always moves off its chosen colour when
-  // this system itself says to; with the band off, the user's own pick
-  // (titleColor) applies untouched.
+  // before). Title colour: 'auto' (default) stays pink, switching to white
+  // only when the band's own readable-ink check (ink.accent, Squad Depth's
+  // same "pink unless unreadable" rule) says plain pink wouldn't read on
+  // this background — a manual pick (pink/white/black) always wins instead,
+  // band on or off, since a deliberate override is never auto-contrasted away.
   const ink = profile.showHeaderColor ? headerInkFor(profile.headerColor) : null;
   const TITLE_COLORS = { pink: PINK, white: '#ffffff', black: '#000000' };
-  const titleColor = TITLE_COLORS[profile.titleColor] || PINK;
+  const titleColorChoice = profile.titleColor || 'auto';
+  const titleColor = titleColorChoice === 'auto'
+    ? ((ink && ink.accent !== PINK) ? '#ffffff' : PINK)
+    : (TITLE_COLORS[titleColorChoice] || PINK);
   const headerHtml = `<div style="position:absolute;left:0;top:0;width:${W}px;height:${headerH}px;${ink ? `background:${ink.bg};` : ''}">
       <div style="position:absolute;left:${PAGE_MARGIN_X}px;top:20px;display:flex;align-items:center;gap:18px;">
-        <span style="font-size:${Math.round(TITLE_BASE_FS * titleScale)}px;font-weight:800;color:${ink ? ink.accent : titleColor};text-transform:uppercase;letter-spacing:-.5px;line-height:1;white-space:nowrap;">${esc(title)}</span>
+        <span style="font-size:${Math.round(TITLE_BASE_FS * titleScale)}px;font-weight:800;color:${titleColor};text-transform:uppercase;letter-spacing:-.5px;line-height:1;white-space:nowrap;">${esc(title)}</span>
         ${badgesHtml}
         ${pr ? `<span style="padding:7px 18px;border-radius:8px;background:${pr.color};color:#1f2937;font-size:19px;font-weight:800;text-transform:uppercase;">${pr.label}</span>` : ''}
       </div>
@@ -840,14 +843,14 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
                 <label style={UI.label}>Title (optional — overrides "{autoTitle}")</label>
                 <input style={{ ...UI.input }} value={profile.titleOverride} onChange={e => patchProfile({ titleOverride: e.target.value })}
                   placeholder="e.g. Emmanuel Fernandez Replacement" />
-                <label style={{ ...UI.label, marginTop: 8 }}>Title colour</label>
+                <label style={{ ...UI.label, marginTop: 8 }}>Title colour (Auto = pink, switching to white only if a header band makes pink unreadable; the other 3 are manual and always apply)</label>
                 <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
-                  {[['pink', 'Pink'], ['white', 'White'], ['black', 'Black']].map(([c, label]) => (
+                  {[['auto', 'Auto'], ['pink', 'Pink'], ['white', 'White'], ['black', 'Black']].map(([c, label]) => (
                     <button key={c} onClick={() => patchProfile({ titleColor: c })}
                       style={{ flex: 1, padding: '6px 0', borderRadius: 5, cursor: 'pointer', fontSize: 11, fontWeight: 700,
-                               border: `1px solid ${(profile.titleColor || 'pink') === c ? '#3b7de8' : '#1e2d45'}`,
-                               background: (profile.titleColor || 'pink') === c ? '#0e2040' : 'transparent',
-                               color: (profile.titleColor || 'pink') === c ? '#93c5fd' : '#8b98ad' }}>{label}</button>
+                               border: `1px solid ${(profile.titleColor || 'auto') === c ? '#3b7de8' : '#1e2d45'}`,
+                               background: (profile.titleColor || 'auto') === c ? '#0e2040' : 'transparent',
+                               color: (profile.titleColor || 'auto') === c ? '#93c5fd' : '#8b98ad' }}>{label}</button>
                   ))}
                 </div>
               </div>

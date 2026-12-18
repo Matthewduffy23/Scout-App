@@ -209,10 +209,11 @@ export function emptyTargetRoleProfile() {
     // Overrides the auto title ("#1 CB" / "New Target Profile") — edited
     // inline on the page itself, no separate naming step.
     titleOverride: '',
-    // Title colour — 'pink' (default) | 'white' | 'black'. Only applies
-    // when the header colour band below is off; with it on, the band's own
-    // readable-ink rule keeps choosing the title colour, same as before.
-    titleColor: 'pink',
+    // Title colour — 'auto' (default) | 'pink' | 'white' | 'black'. Auto
+    // stays pink unless a header colour band (below) makes it unreadable,
+    // then switches to white; the 3 manual picks always apply as-is, band
+    // on or off — a deliberate choice is never auto-contrasted away.
+    titleColor: 'auto',
     // Optional header colour band (off by default) — same shared preset
     // system as Squad Depth/Key Targets (Pitch.js's
     // HEADER_COLOR_PRESETS/headerInkFor).
