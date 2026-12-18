@@ -131,11 +131,11 @@ export function emptyPerformanceOverlay() {
     // Plain display-string overrides for the 4 snapshot stats — blank means
     // "use the auto-computed value" (team.pointsRank/xPointsRank/wins etc.).
     snapshotOverrides: { position: '', xPosition: '', wdl: '', gfga: '' },
-    // Stat strip slots 3/4 (W-D-L, GF:GA) can each be switched to a free-text
-    // tile instead (e.g. value "Possession Based", caption "STYLE") —
-    // TeamPerformancePage.js's statTile3/statTile4 custom-vs-auto toggle.
-    statTile3Custom: false, statTile3Value: '', statTile3Caption: '',
-    statTile4Custom: false, statTile4Value: '', statTile4Caption: '',
+    // When on, the W-D-L and GF:GA tiles (slots 3+4) are both removed and
+    // replaced by one free-text tile spanning their combined space (e.g.
+    // value "Possession-Based", caption "STYLE") — TeamPerformancePage.js's
+    // showStyleTile option.
+    showStyleTile: false, styleTileValue: '', styleTileCaption: '',
   };
 }
 

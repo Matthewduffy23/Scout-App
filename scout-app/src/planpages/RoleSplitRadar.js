@@ -54,13 +54,17 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
   // left) is TEAM style; right half (0°-180°, top down to bottom going
   // right) is ROLE demand — the source's own left/right assignment.
   const stepTeam = 180 / Math.max(nTeam, 1), stepRole = 180 / Math.max(nRole, 1);
+  // The first and last wedge of each half sit right against the vertical
+  // divider at the top and bottom — those 4 (nearDivider below) get a small
+  // extra push outward (see the label loop) since the plain centre-angle
+  // point otherwise crosses over the dial and the divider line.
   const teamWedges = teamRows.map(([label, pct], i) => {
     const centre = 180 + stepTeam / 2 + i * stepTeam;
-    return { label, pct, centre, start: centre - stepTeam / 2, end: centre + stepTeam / 2, track: TEAM_TRACK, side: 'team' };
+    return { label, pct, centre, start: centre - stepTeam / 2, end: centre + stepTeam / 2, track: TEAM_TRACK, side: 'team', nearDivider: i === 0 || i === nTeam - 1 };
   });
   const roleWedges = roleRows.map(([label, pct], i) => {
     const centre = stepRole / 2 + i * stepRole;
-    return { label, pct, centre, start: centre - stepRole / 2, end: centre + stepRole / 2, track: ROLE_TRACK, side: 'role' };
+    return { label, pct, centre, start: centre - stepRole / 2, end: centre + stepRole / 2, track: ROLE_TRACK, side: 'role', nearDivider: i === 0 || i === nRole - 1 };
   });
   const wedges = [...teamWedges, ...roleWedges];
 
@@ -108,17 +112,21 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
     }
     return idx === -1 ? [s] : [s.slice(0, idx), s.slice(idx + 1)];
   };
-  // One placement rule for every label, no per-wedge special cases: point =
-  // slice centre angle, radius = outerR (R) + 18px. Horizontal anchor and
-  // vertical alignment both fall purely out of that point's position
-  // (sin/cos of the centre angle) — nothing here ever moves a label away
-  // from the vertical middle line to dodge its opposite-half neighbour; the
-  // only protection against two such labels crowding each other is wrapping
-  // anything over 14 characters onto a 2nd line, same as every other label.
+  // One placement rule for every label: point = slice centre angle, radius
+  // = outerR (R) + 18px; horizontal anchor and vertical alignment both fall
+  // purely out of that point's position (sin/cos of the centre angle). The
+  // one explicit exception is the 4 labels nearest the vertical divider
+  // (the first/last wedge of each half, flagged nearDivider above) — at the
+  // plain radius their text crosses over the dial and the divider line, so
+  // those 4 ONLY get pushed +12px further out along the same angle, then
+  // +10px more horizontally away from the divider (team labels left, role
+  // labels right). Nothing else about their placement, and no other
+  // label's placement at all, changes.
   wedges.forEach(wd => {
     const rad = (wd.centre * Math.PI) / 180;
     const sinT = Math.sin(rad), cosT = Math.cos(rad);
-    const [x, y] = pt(wd.centre, R + 18);
+    let [x, y] = pt(wd.centre, R + 18 + (wd.nearDivider ? 12 : 0));
+    if (wd.nearDivider) x += wd.side === 'team' ? -10 : 10;
     const anchor = Math.abs(sinT) < 0.35 ? 'middle' : (sinT > 0 ? 'start' : 'end');
     const vAlign = cosT > 0.35 ? 'above' : (cosT < -0.35 ? 'below' : 'middle');
     const lines = wrapLabel(String(wd.label));

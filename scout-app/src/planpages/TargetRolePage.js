@@ -97,16 +97,17 @@ export function targetRoleTotalWords(profile) {
 export const TARGET_ROLE_OVERFLOW_WARN_WORDS = 300;
 
 // A label/text row (In Possession / Out of Possession / Finances & Age,
-// titles themselves editable) — pink uppercase 18px label, white body —
-// omitted entirely when blank. `fontSize` is chosen by the caller (see
-// buildTargetRoleElement's fieldFontSize stepping), so long text never
+// titles themselves editable) — the label matches Team Performance's own
+// "PLAYING STYLE" title exactly (24px/800/pink/uppercase/.06em), white body
+// below it — omitted entirely when blank. `fontSize` is chosen by the caller
+// (see buildTargetRoleElement's fieldFontSize stepping), so long text never
 // overlaps the section below it instead of just overflowing the card.
 function fieldRowHtml(label, text, maxWords, fontSize, lineHeight) {
   const words = capWords(text, maxWords);
   if (!words) return '';
   return `<div style="margin-bottom:24px;">
-      <div style="font-size:18px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.05em;margin-bottom:7px;">${esc(label)}</div>
-      <div style="font-size:${fontSize}px;color:#e4e9f4;line-height:${lineHeight};font-weight:600;">${esc(words)}</div>
+      <div style="font-size:24px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.06em;margin-bottom:7px;">${esc(label)}</div>
+      <div style="font-size:${fontSize}px;color:#e4e9f4;line-height:${lineHeight};font-weight:700;">${esc(words)}</div>
     </div>`;
 }
 // Profile Snapshot strip — small key/value items, hidden when blank, so
@@ -253,21 +254,22 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
   // card height. Only the field bodies below (In Possession/Out of
   // Possession, plus Finances & Age when that optional section is on) give
   // ground, together, in 1px steps down to an 18px floor, when there isn't
-  // room left for all of them at 20px — replacing the old everything-shrinks
-  // scale factor, which over-shrank these and left blank space at the
-  // bottom of the card instead of using it.
-  const FIELD_LH = 1.45;
+  // room left for all of them at Team Performance's own Playing Style body
+  // size (27px) — replacing the old everything-shrinks scale factor, which
+  // over-shrank these and left blank space at the bottom of the card
+  // instead of using it.
+  const FIELD_LH = 1.46; // matches Team Performance's own Playing Style body line-height
   const fieldNaturalH = (text, maxWords, fontSize, lineHeight, wordsPerLine) => {
     const words = Math.min(wordsOf(text).length, maxWords);
     if (!words) return 0;
-    return 18 + 7 + linesFor(words, wordsPerLine) * fontSize * lineHeight + 24;
+    return 24 + 7 + linesFor(words, wordsPerLine) * fontSize * lineHeight + 24;
   };
-  const fieldsNaturalH = (fontSize) => fieldNaturalH(profile.inPossession, 60, fontSize, FIELD_LH, 10)
-    + fieldNaturalH(profile.outOfPossession, 60, fontSize, FIELD_LH, 10)
-    + (profile.showFinancesAge ? fieldNaturalH(profile.financesAge, 60, fontSize, FIELD_LH, 9) : 0);
+  const fieldsNaturalH = (fontSize) => fieldNaturalH(profile.inPossession, 60, fontSize, FIELD_LH, 8)
+    + fieldNaturalH(profile.outOfPossession, 60, fontSize, FIELD_LH, 8)
+    + (profile.showFinancesAge ? fieldNaturalH(profile.financesAge, 60, fontSize, FIELD_LH, 7) : 0);
   const availH = cardH - 76; // card's own 38px top+bottom padding
   const availForFields = availH - snapshotFixedH - roleNaturalH - listsNaturalH;
-  let fieldFontSize = 20;
+  let fieldFontSize = 27;
   while (fieldFontSize > 18 && fieldsNaturalH(fieldFontSize) > availForFields) fieldFontSize--;
   const roleHtml = roleWords
     ? `<div style="border-left:4px solid ${PINK};padding-left:22px;margin-bottom:28px;">
@@ -304,11 +306,11 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
   const niceToHavesLabel = (profile.niceToHavesLabel || '').trim() || 'Nice-to-haves';
   const listsHtml = (mustHaves.length || niceToHaves.length) ? `<div style="display:flex;gap:40px;margin-top:10px;">
       <div style="flex:1;min-width:0;">
-        <div style="font-size:16px;font-weight:800;color:#fff;text-transform:uppercase;letter-spacing:.05em;margin-bottom:12px;">${esc(mustHavesLabel)}</div>
+        <div style="font-size:18px;font-weight:800;color:#fff;text-transform:uppercase;letter-spacing:.06em;margin-bottom:12px;">${esc(mustHavesLabel)}</div>
         ${mustHaves.length ? mustHaves.map(t => listRowHtml(capWords(t, 6), '&#10003;', '#4ade80', 1)).join('') : '<span style="color:#4b5468;font-size:18px;">None set.</span>'}
       </div>
       <div style="flex:1;min-width:0;">
-        <div style="font-size:16px;font-weight:800;color:#8b96ad;text-transform:uppercase;letter-spacing:.05em;margin-bottom:12px;">${esc(niceToHavesLabel)}</div>
+        <div style="font-size:18px;font-weight:800;color:#8b96ad;text-transform:uppercase;letter-spacing:.06em;margin-bottom:12px;">${esc(niceToHavesLabel)}</div>
         ${niceToHaves.length ? niceToHaves.map(t => listRowHtml(capWords(t, 6), '&#43;', '#93c5fd', 1)).join('') : '<span style="color:#4b5468;font-size:18px;">None set.</span>'}
       </div>
     </div>` : '';
