@@ -216,8 +216,14 @@ export function emptyTargetRoleProfile() {
     // Optional mini pitch in the header band's empty middle gap — off by
     // default. miniPitchFormation reuses the same FORMATIONS table as the
     // position-badge picker (its own, independent choice); miniPitchSlots is
-    // the set of slot ids (formation-specific) the user has clicked pink.
+    // the set of slot ids (formation-specific) the user has clicked to
+    // highlight. miniPitchColorMode picks how a highlighted dot is coloured:
+    // 'plain' = every highlighted dot uses miniPitchColor (one swatch, pink
+    // default); 'priority' = each highlighted slot has its own colour from
+    // miniPitchSlotPriority (slot id -> one of the 4 priority hexes).
+    // Unhighlighted dots are always grey, either mode.
     showMiniPitch: false, miniPitchFormation: '4-2-3-1', miniPitchSlots: [],
+    miniPitchColorMode: 'plain', miniPitchColor: '#ff66c4', miniPitchSlotPriority: {},
     role: '', roleInTeam: '', inPossession: '', outOfPossession: '', financesAge: '',
     inPossessionLabel: '', outOfPossessionLabel: '', financesAgeLabel: '',
     // Finances & age is an optional 3rd section, off by default — "+ Add

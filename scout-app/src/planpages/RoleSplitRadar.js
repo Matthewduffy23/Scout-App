@@ -88,13 +88,13 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
   // continues through the empty/track part of the slice too, not just the
   // filled value wedge. Separates each slice cleanly instead of relying on
   // adjacent track wedges (which can share the same background colour) to
-  // read as distinct. ~2px dark, matching the visible gap between slices on
-  // the Team Performance radar (TeamReport.js's radarRowsSvg).
+  // read as distinct. ~4px dark — a slightly wider gap than before, nothing
+  // else about the chart changes.
   const boundaries = new Set();
   wedges.forEach(wd => { boundaries.add(((wd.start % 360) + 360) % 360); boundaries.add(((wd.end % 360) + 360) % 360); });
   boundaries.forEach(deg => {
     const [x1, y1] = pt(deg, innerR), [x2, y2] = pt(deg, R);
-    svg += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#000000" stroke-opacity="0.6" stroke-width="2"/>`;
+    svg += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#000000" stroke-opacity="0.6" stroke-width="4"/>`;
   });
   // central divider (top/bottom axis) — deliberately bold/solid, drawn after
   // the per-slice dividers so it stays the dominant line between the two
