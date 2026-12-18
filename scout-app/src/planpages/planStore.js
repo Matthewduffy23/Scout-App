@@ -213,6 +213,11 @@ export function emptyTargetRoleProfile() {
     // system as Squad Depth/Key Targets (Pitch.js's
     // HEADER_COLOR_PRESETS/headerInkFor).
     showHeaderColor: false, headerColor: null,
+    // Optional mini pitch in the header band's empty middle gap — off by
+    // default. miniPitchFormation reuses the same FORMATIONS table as the
+    // position-badge picker (its own, independent choice); miniPitchSlots is
+    // the set of slot ids (formation-specific) the user has clicked pink.
+    showMiniPitch: false, miniPitchFormation: '4-2-3-1', miniPitchSlots: [],
     role: '', roleInTeam: '', inPossession: '', outOfPossession: '', financesAge: '',
     inPossessionLabel: '', outOfPossessionLabel: '', financesAgeLabel: '',
     // Finances & age is an optional 3rd section, off by default — "+ Add

@@ -66,6 +66,41 @@ function positionBadge(formation, slotId) {
   return slot.label;
 }
 
+// Small horizontal pitch for the header band's optional mini pitch — reuses
+// FORMATIONS (the same table the position-badge picker above already reads),
+// rotated: FORMATIONS' own x/y are top(attack)/bottom(defence) in the
+// vertical convention every other pitch picker in this app uses, so GK sits
+// left and the striker sits right here ("like the Scouting Card" pitch) via
+// (100-y, x). Lines are semi-transparent white with no fill (deliberately —
+// so the box blends with any header colour, or with none) rather than the
+// Scouting Card's own dark-filled/grey-line version.
+function miniPitchHtml(formation, highlightedIds, x, y, w, h) {
+  const slots = FORMATIONS[formation] || [];
+  const lineColor = 'rgba(255,255,255,0.4)';
+  const dotR = Math.max(4, Math.min(7, w * 0.028));
+  const dots = slots.map(s => {
+    const cx = ((100 - s.y) / 100) * w;
+    const cy = (s.x / 100) * h;
+    const on = highlightedIds.includes(s.id);
+    return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${dotR}" fill="${on ? PINK : '#8b96ad'}" stroke="rgba(255,255,255,0.6)" stroke-width="1"/>`;
+  }).join('');
+  const boxW = w * 0.16, boxH = h * 0.56, boxY = (h - boxH) / 2;
+  const goalW = w * 0.05, goalH = h * 0.26, goalY = (h - goalH) / 2;
+  const cR = Math.min(w, h) * 0.16;
+  return `<div style="position:absolute;left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px;">
+      <svg width="${w.toFixed(1)}" height="${h.toFixed(1)}" viewBox="0 0 ${w.toFixed(1)} ${h.toFixed(1)}" style="position:absolute;left:0;top:0;">
+        <rect x="1" y="1" width="${(w - 2).toFixed(1)}" height="${(h - 2).toFixed(1)}" fill="none" stroke="${lineColor}" stroke-width="1.5" rx="4"/>
+        <line x1="${(w / 2).toFixed(1)}" y1="1" x2="${(w / 2).toFixed(1)}" y2="${(h - 1).toFixed(1)}" stroke="${lineColor}" stroke-width="1.5"/>
+        <circle cx="${(w / 2).toFixed(1)}" cy="${(h / 2).toFixed(1)}" r="${cR.toFixed(1)}" fill="none" stroke="${lineColor}" stroke-width="1.5"/>
+        <rect x="1" y="${boxY.toFixed(1)}" width="${boxW.toFixed(1)}" height="${boxH.toFixed(1)}" fill="none" stroke="${lineColor}" stroke-width="1.5"/>
+        <rect x="1" y="${goalY.toFixed(1)}" width="${goalW.toFixed(1)}" height="${goalH.toFixed(1)}" fill="none" stroke="${lineColor}" stroke-width="1.5"/>
+        <rect x="${(w - boxW - 1).toFixed(1)}" y="${boxY.toFixed(1)}" width="${boxW.toFixed(1)}" height="${boxH.toFixed(1)}" fill="none" stroke="${lineColor}" stroke-width="1.5"/>
+        <rect x="${(w - goalW - 1).toFixed(1)}" y="${goalY.toFixed(1)}" width="${goalW.toFixed(1)}" height="${goalH.toFixed(1)}" fill="none" stroke="${lineColor}" stroke-width="1.5"/>
+        ${dots}
+      </svg>
+    </div>`;
+}
+
 // Real canvas text measurement for the header's title-vs-team-name fit
 // (below) — a character-count estimate was tried first and was off by
 // enough (~13%) to still let a long title's badge chip run under the team
@@ -132,7 +167,7 @@ export function targetRoleFieldsOverflow(profile) {
   const roleWords = capWords(profile.role, 40);
   const linesFor = (words, wordsPerLine) => (words ? Math.max(1, Math.ceil(words / wordsPerLine)) : 0);
   const roleLines = linesFor(Math.min(wordsOf(profile.role).length, 40), 7);
-  const roleNaturalH = roleWords ? (roleLines * 24 * 1.32 + 28) : 0;
+  const roleNaturalH = roleWords ? (roleLines * 25 * 1.32 + 28) : 0;
   const snapshotFields = ['age', 'budget', 'contract', 'foot', 'priority'].filter(f => String(profile[f] || '').trim());
   const priorityNoteText = (profile.priorityNote || '').trim();
   const wrapTwoRows = !!profile.snapshotWrapTwoRows;
@@ -142,14 +177,14 @@ export function targetRoleFieldsOverflow(profile) {
   let priorityOwnLine = false;
   if (snapshotFields.includes('priority') && priorityNoteText) {
     const colW = colWidthFor(snapshotFields.length);
-    const valueW = measureTextWidth(profile.priority, '700 19px Montserrat, sans-serif');
+    const valueW = measureTextWidth(profile.priority, '700 20px Montserrat, sans-serif');
     const noteW = measureTextWidth(priorityNoteText, '600 13px Montserrat, sans-serif');
     if (valueW + 7 + noteW > colW - 4) priorityOwnLine = true;
   }
   const mainFields = priorityOwnLine ? snapshotFields.filter(f => f !== 'priority') : snapshotFields;
   const mainCols = colsFor(mainFields.length || 1);
   const snapshotMainRows = mainFields.length ? Math.ceil(mainFields.length / mainCols) : 0;
-  const snapshotRowH = 12.5 + 4 + 19 * 1.25 * 2;
+  const snapshotRowH = 13.5 + 4 + 20 * 1.25 * 2;
   const snapshotFixedH = (snapshotMainRows || priorityOwnLine)
     ? (snapshotMainRows * snapshotRowH + Math.max(0, snapshotMainRows - 1) * 16
        + (priorityOwnLine ? snapshotRowH + 16 : 0) + 26 + 22)
@@ -162,7 +197,7 @@ export function targetRoleFieldsOverflow(profile) {
   const ioFieldNaturalH = (text) => {
     const words = Math.min(wordsOf(text).length, 60);
     if (!words) return 0;
-    return 32 + 7 + linesFor(words, 8) * 23 * 1.4 + 24;
+    return 32 + 7 + linesFor(words, 8) * 24 * 1.4 + 24;
   };
   const inPossessionNaturalH = ioFieldNaturalH(profile.inPossession);
   const outOfPossessionNaturalH = ioFieldNaturalH(profile.outOfPossession);
@@ -173,15 +208,15 @@ export function targetRoleFieldsOverflow(profile) {
   const availH = cardH - 76;
   const fixedH = snapshotFixedH + roleNaturalH + listsNaturalH + inPossessionNaturalH + outOfPossessionNaturalH;
   const availForFinances = availH - fixedH;
-  let financesFontSize = 27;
-  while (financesFontSize > 18 && financesNaturalH(financesFontSize) > availForFinances) financesFontSize--;
+  let financesFontSize = 28;
+  while (financesFontSize > 19 && financesNaturalH(financesFontSize) > availForFinances) financesFontSize--;
   return (fixedH + financesNaturalH(financesFontSize)) > availH;
 }
 
 // A label/text row (In Possession / Out of Possession / Finances & Age,
 // titles themselves editable) — white body below the pink label, omitted
 // entirely when blank. `fontSize`/`titleFontSize` are chosen by the caller:
-// In Possession/Out of Possession are always 23px/32px (no auto-fit —
+// In Possession/Out of Possession are always 24px/32px (no auto-fit —
 // targetRoleFieldsOverflow warns instead of shrinking them); Finances &
 // Age is still the one field on the old shrink-to-fit lever
 // (financesFontSize), so long text there never overlaps the section below
@@ -210,9 +245,9 @@ function snapshotItemHtml(label, value, valueColor, note) {
   if (!v) return '';
   const noteText = String(note || '').trim();
   return `<div style="min-width:0;">
-      <div style="font-size:12.5px;font-weight:800;color:#5b6478;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px;">${esc(label)}</div>
+      <div style="font-size:13.5px;font-weight:800;color:#5b6478;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px;">${esc(label)}</div>
       <div style="display:flex;align-items:baseline;gap:7px;flex-wrap:nowrap;">
-        <span style="font-size:19px;font-weight:700;color:${esc(valueColor || '#e4e9f4')};line-height:1.25;overflow-wrap:break-word;">${esc(v)}</span>
+        <span style="font-size:20px;font-weight:700;color:${esc(valueColor || '#e4e9f4')};line-height:1.25;overflow-wrap:break-word;">${esc(v)}</span>
         ${noteText ? `<span style="font-size:13px;font-weight:600;color:#fff;white-space:nowrap;">${esc(noteText)}</span>` : ''}
       </div>
     </div>`;
@@ -263,12 +298,32 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
   const badgeW = badges.length ? (badges.reduce((s, b) => s + badgeItemW(b), 0) + (badges.length - 1) * 8 + 18) : 0;
   const prW = pr ? (measureTextWidth(pr.label.toUpperCase(), '800 19px Montserrat, sans-serif') + 36 + 2 + 18) : 0;
   const titleMaxW = Math.max(200, titleRowMaxW - badgeW - prW);
-  const titleRawW = measureTextWidth(title.toUpperCase(), '800 52px Montserrat, sans-serif', -0.5);
+  // Base title size +6px (was 52) — the title-fit measurement below uses the
+  // same new base so titleScale still shrinks against the real rendered size.
+  const TITLE_BASE_FS = 58;
+  const titleRawW = measureTextWidth(title.toUpperCase(), `800 ${TITLE_BASE_FS}px Montserrat, sans-serif`, -0.5);
   const titleScale = titleRawW > titleMaxW ? Math.max(0.45, titleMaxW / titleRawW) : 1;
   const badgesHtml = badges.length
     ? `<div style="display:flex;align-items:center;gap:8px;">
         ${badges.map((b, i) => `<span style="padding:9px 16px;border-radius:9px;background:#1b2436;border:1px solid #2c3850;color:#dde3f0;font-size:20px;font-weight:800;letter-spacing:.03em;${i > 0 && profile.fadeSecondaryPositions ? 'opacity:0.55;' : ''}">${esc(b)}</span>`).join('')}
       </div>`
+    : '';
+  // Optional mini pitch in the header's empty middle gap — between the
+  // title row's real rendered width (title + badges + priority chip, same
+  // reserve math as titleMaxW above) and the team-name/crest block pinned
+  // to the right (rightBlockReserve). Skipped (not warned) if that gap is
+  // too narrow to hold anything legible.
+  const titleRowEndX = PAGE_MARGIN_X + titleRawW * titleScale + badgeW + prW;
+  const clubBlockStartX = W - PAGE_MARGIN_X - rightBlockReserve;
+  const miniPitchGapW = clubBlockStartX - titleRowEndX;
+  const MINI_PITCH_ASPECT = 1.5, MINI_PITCH_SIDE_MARGIN = 20, MINI_PITCH_PAD_V = 20;
+  const miniPitchMaxH = headerH - MINI_PITCH_PAD_V * 2;
+  const miniPitchAvailW = miniPitchGapW - MINI_PITCH_SIDE_MARGIN * 2;
+  const miniPitchW = Math.min(miniPitchAvailW, miniPitchMaxH * MINI_PITCH_ASPECT);
+  const miniPitchH = miniPitchW / MINI_PITCH_ASPECT;
+  const miniPitchHtmlBlock = (profile.showMiniPitch && miniPitchW >= 110)
+    ? miniPitchHtml(profile.miniPitchFormation, profile.miniPitchSlots || [],
+        titleRowEndX + (miniPitchGapW - miniPitchW) / 2, (headerH - miniPitchH) / 2, miniPitchW, miniPitchH)
     : '';
   // Optional header colour band (off by default — page looks exactly as
   // before): ink.accent already carries "pink unless unreadable on this
@@ -277,11 +332,12 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
   const ink = profile.showHeaderColor ? headerInkFor(profile.headerColor) : null;
   const headerHtml = `<div style="position:absolute;left:0;top:0;width:${W}px;height:${headerH}px;${ink ? `background:${ink.bg};` : ''}">
       <div style="position:absolute;left:${PAGE_MARGIN_X}px;top:20px;display:flex;align-items:center;gap:18px;">
-        <span style="font-size:${Math.round(52 * titleScale)}px;font-weight:800;color:${ink ? ink.accent : PINK};text-transform:uppercase;letter-spacing:-.5px;line-height:1;white-space:nowrap;">${esc(title)}</span>
+        <span style="font-size:${Math.round(TITLE_BASE_FS * titleScale)}px;font-weight:800;color:${ink ? ink.accent : PINK};text-transform:uppercase;letter-spacing:-.5px;line-height:1;white-space:nowrap;">${esc(title)}</span>
         ${badgesHtml}
         ${pr ? `<span style="padding:7px 18px;border-radius:8px;background:${pr.color};color:#1f2937;font-size:19px;font-weight:800;text-transform:uppercase;">${pr.label}</span>` : ''}
       </div>
-      ${roleInTeamWords ? `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:88px;font-size:24px;font-weight:700;color:${ink ? ink.text : '#fff'};">${esc(roleInTeamWords)}</div>` : ''}
+      ${miniPitchHtmlBlock}
+      ${roleInTeamWords ? `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:92px;font-size:24px;font-weight:700;color:${ink ? ink.text : '#fff'};">${esc(roleInTeamWords)}</div>` : ''}
       <div style="position:absolute;right:${PAGE_MARGIN_X}px;top:16px;display:flex;align-items:center;gap:14px;">
         <div>
           <div style="font-size:28px;font-weight:800;color:${ink ? ink.text : '#fff'};text-align:right;">${esc(team.team)}</div>
@@ -332,14 +388,14 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
   let priorityOwnLine = false;
   if (snapshotFields.includes('priority') && priorityNoteText) {
     const colW = colWidthFor(snapshotFields.length);
-    const valueW = measureTextWidth(profile.priority, '700 19px Montserrat, sans-serif');
+    const valueW = measureTextWidth(profile.priority, '700 20px Montserrat, sans-serif');
     const noteW = measureTextWidth(priorityNoteText, '600 13px Montserrat, sans-serif');
     if (valueW + 7 + noteW > colW - 4) priorityOwnLine = true;
   }
   const mainFields = priorityOwnLine ? snapshotFields.filter(f => f !== 'priority') : snapshotFields;
   const mainCols = colsFor(mainFields.length || 1);
   const snapshotMainRows = mainFields.length ? Math.ceil(mainFields.length / mainCols) : 0;
-  const snapshotRowH = 12.5 + 4 + 19 * 1.25 * 2;
+  const snapshotRowH = 13.5 + 4 + 20 * 1.25 * 2;
   const snapshotFixedH = (snapshotMainRows || priorityOwnLine)
     ? (snapshotMainRows * snapshotRowH + Math.max(0, snapshotMainRows - 1) * 16
        + (priorityOwnLine ? snapshotRowH + 16 : 0) + 26 + 22)
@@ -365,16 +421,16 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
   const ioFieldNaturalH = (text) => {
     const words = Math.min(wordsOf(text).length, 60);
     if (!words) return 0;
-    return 32 + 7 + linesFor(words, 8) * 23 * 1.4 + 24;
+    return 32 + 7 + linesFor(words, 8) * 24 * 1.4 + 24;
   };
   const availH = cardH - 76; // card's own 38px top+bottom padding
   const fixedFieldsH = ioFieldNaturalH(profile.inPossession) + ioFieldNaturalH(profile.outOfPossession);
   const availForFinances = availH - snapshotFixedH - roleNaturalH - listsNaturalH - fixedFieldsH;
-  let financesFontSize = 27;
-  while (financesFontSize > 18 && financesNaturalH(financesFontSize) > availForFinances) financesFontSize--;
+  let financesFontSize = 28;
+  while (financesFontSize > 19 && financesNaturalH(financesFontSize) > availForFinances) financesFontSize--;
   const roleHtml = roleWords
     ? `<div style="border-left:4px solid ${PINK};padding-left:22px;margin-bottom:28px;">
-         <div style="font-size:24px;font-weight:800;color:#fff;line-height:1.32;">${esc(roleWords)}</div>
+         <div style="font-size:25px;font-weight:800;color:#fff;line-height:1.32;">${esc(roleWords)}</div>
        </div>`
     : '';
 
@@ -394,12 +450,12 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
     : '';
 
   const rowsHtml = [
-    fieldRowHtml((profile.inPossessionLabel || '').trim() || 'In possession', profile.inPossession, 60, 23, 1.4, 32),
-    fieldRowHtml((profile.outOfPossessionLabel || '').trim() || 'Out of possession', profile.outOfPossession, 60, 23, 1.4, 32),
+    fieldRowHtml((profile.inPossessionLabel || '').trim() || 'In possession', profile.inPossession, 60, 24, 1.4, 32),
+    fieldRowHtml((profile.outOfPossessionLabel || '').trim() || 'Out of possession', profile.outOfPossession, 60, 24, 1.4, 32),
     // Finances & age: an optional 3rd section, off by default — rendered
-    // only once the page's own "+ Add section" has switched it on. Keeps
-    // its original (un-bumped) title/body sizing, and is still the one
-    // field left on the shrink-to-fit lever (financesFontSize above).
+    // only once the page's own "+ Add section" has switched it on. Still
+    // the one field left on the shrink-to-fit lever (financesFontSize
+    // above, now based at 28 down to a 19px floor).
     profile.showFinancesAge
       ? fieldRowHtml((profile.financesAgeLabel || '').trim() || 'Finances & age', profile.financesAge, 60, financesFontSize, FIELD_LH, 24)
       : '',
@@ -490,8 +546,9 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
   // sizeScale grows only the dial itself (R, and every label with it, since
   // labels sit at R+18 — see RoleSplitRadar.js's own placement rule) inside
   // the SAME w/h box, so radarX/radarY/legendY/the caption below are
-  // completely unaffected — 1.15 * 1.1 = 10% bigger than before.
-  const radarHtml = `<div style="position:absolute;left:${radarX}px;top:${radarY}px;width:${radarSize}px;height:${radarSize}px;">${splitRoleRadarSvg(radarSize, radarSize, teamRows, roleRows, { labelFontSize: 18, sizeScale: 1.265 })}</div>
+  // completely unaffected — 1.15 * 1.1 * 1.1 = 10% bigger again on top of the
+  // previous 10% bump.
+  const radarHtml = `<div style="position:absolute;left:${radarX}px;top:${radarY}px;width:${radarSize}px;height:${radarSize}px;">${splitRoleRadarSvg(radarSize, radarSize, teamRows, roleRows, { labelFontSize: 18, sizeScale: 1.3915 })}</div>
       <div style="position:absolute;left:${radarX}px;top:${legendY}px;width:${radarSize}px;">${splitRadarLegendHtml()}</div>
       <div style="position:absolute;left:${rightX}px;top:${legendY + 40}px;width:${rightW}px;text-align:center;font-size:15px;font-style:italic;color:#6b7690;">
         ${esc(captionText)}
@@ -597,6 +654,10 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
     const next = profile[field].slice();
     next[i] = value;
     patchProfile({ [field]: next });
+  };
+  const toggleMiniPitchSlot = (id) => {
+    const have = profile.miniPitchSlots || [];
+    patchProfile({ miniPitchSlots: have.includes(id) ? have.filter(s => s !== id) : [...have, id] });
   };
   const save = () => { if (team) targetRoleStore.save(team, store); };
 
@@ -768,6 +829,36 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
                       onChange={e => patchProfile({ headerColor: e.target.value })}
                       style={{ width: 26, height: 26, borderRadius: 6, border: '1px solid #1e2d45', background: 'none', cursor: 'pointer', padding: 0 }} />
                   </div>
+                )}
+              </div>
+            )}
+
+            {key && (
+              <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#c8d2e0', fontSize: 12, cursor: 'pointer', marginBottom: 6 }}>
+                  <input type="checkbox" checked={profile.showMiniPitch} onChange={e => patchProfile({ showMiniPitch: e.target.checked })} />
+                  Mini pitch in the header
+                </label>
+                {profile.showMiniPitch && (
+                  <>
+                    <select style={{ ...UI.select, marginBottom: 8 }} value={profile.miniPitchFormation}
+                      onChange={e => patchProfile({ miniPitchFormation: e.target.value, miniPitchSlots: [] })}>
+                      {Object.keys(FORMATIONS).map(f => <option key={f} value={f}>{f}</option>)}
+                    </select>
+                    <div style={{ position: 'relative', width: '100%', aspectRatio: '1.5', border: '1px solid rgba(255,255,255,0.3)', borderRadius: 4, background: '#0b1220' }}>
+                      <div style={{ position: 'absolute', left: '50%', top: 0, bottom: 0, width: 1, background: 'rgba(255,255,255,0.3)' }} />
+                      {(FORMATIONS[profile.miniPitchFormation] || []).map(s => {
+                        const on = (profile.miniPitchSlots || []).includes(s.id);
+                        return (
+                          <button key={s.id} type="button" title={s.label} onClick={() => toggleMiniPitchSlot(s.id)}
+                            style={{ position: 'absolute', left: `${100 - s.y}%`, top: `${s.x}%`, transform: 'translate(-50%,-50%)',
+                                     width: 16, height: 16, borderRadius: '50%', padding: 0, cursor: 'pointer',
+                                     border: '1px solid rgba(255,255,255,0.5)', background: on ? PINK : '#8b96ad' }} />
+                        );
+                      })}
+                    </div>
+                    <div style={UI.note}>Click a position to highlight it pink on the exported header's mini pitch.</div>
+                  </>
                 )}
               </div>
             )}
