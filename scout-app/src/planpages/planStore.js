@@ -119,6 +119,11 @@ export function emptyPerformanceOverlay() {
     // season picker; typing anything here freezes it against further
     // season changes.
     pageTitle: '',
+    // Title colour — 'auto' (default) | 'pink' | 'white' | 'black', same
+    // shared rule as Target Role (Pitch.js's titleColorFor): Auto stays
+    // pink unless a header colour band (below) makes it unreadable, then
+    // switches to white; the 3 manual picks always apply as-is, band on or off.
+    titleColor: 'auto',
     // Optional header colour band (off by default — page looks exactly as
     // before) — same shared preset system as Squad Depth/Key Targets
     // (Pitch.js's HEADER_COLOR_PRESETS/headerInkFor): headerColor is a hex

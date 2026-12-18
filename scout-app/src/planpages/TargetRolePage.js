@@ -18,7 +18,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { MONTSERRAT_EMBED_CSS, teamCrest, leagueLogo, leagueFlag, leagueDisplayName } from '../cardAssets';
 import { useIsMobile, deliverPng, extractClubColors } from '../utils';
 import { esc, UI, preloadImages, setSharedImageMap } from '../TeamReport';
-import { CANVA_W, CANVA_H, FORMATIONS, HEADER_COLOR_PRESETS, headerInkFor } from '../Pitch';
+import { CANVA_W, CANVA_H, FORMATIONS, HEADER_COLOR_PRESETS, headerInkFor, titleColorFor } from '../Pitch';
 import { PRIORITY, GROUP_ORDER, GROUP_LABELS, positionReviewStore, PAGE_MARGIN_X } from '../recruitmentShared';
 import { SEASON_RECENCY_ORDER, hasMetrics } from '../constants';
 import { splitRoleRadarSvg, splitRadarLegendHtml } from './RoleSplitRadar';
@@ -349,17 +349,10 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
         titleRowEndX + (miniPitchGapW - miniPitchW) / 2, (headerH - miniPitchH) / 2, miniPitchW, miniPitchH)
     : '';
   // Optional header colour band (off by default — page looks exactly as
-  // before). Title colour: 'auto' (default) stays pink, switching to white
-  // only when the band's own readable-ink check (ink.accent, Squad Depth's
-  // same "pink unless unreadable" rule) says plain pink wouldn't read on
-  // this background — a manual pick (pink/white/black) always wins instead,
-  // band on or off, since a deliberate override is never auto-contrasted away.
+  // before). Title colour resolved by the shared titleColorFor (Pitch.js) —
+  // same rule Team Performance's header uses.
   const ink = profile.showHeaderColor ? headerInkFor(profile.headerColor) : null;
-  const TITLE_COLORS = { pink: PINK, white: '#ffffff', black: '#000000' };
-  const titleColorChoice = profile.titleColor || 'auto';
-  const titleColor = titleColorChoice === 'auto'
-    ? ((ink && ink.accent !== PINK) ? '#ffffff' : PINK)
-    : (TITLE_COLORS[titleColorChoice] || PINK);
+  const titleColor = titleColorFor(ink, profile.titleColor, PINK);
   const headerHtml = `<div style="position:absolute;left:0;top:0;width:${W}px;height:${headerH}px;${ink ? `background:${ink.bg};` : ''}">
       <div style="position:absolute;left:${PAGE_MARGIN_X}px;top:20px;display:flex;align-items:center;gap:18px;">
         <span style="font-size:${Math.round(TITLE_BASE_FS * titleScale)}px;font-weight:800;color:${titleColor};text-transform:uppercase;letter-spacing:-.5px;line-height:1;white-space:nowrap;">${esc(title)}</span>

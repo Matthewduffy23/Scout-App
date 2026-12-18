@@ -192,6 +192,18 @@ export function headerInkFor(hex) {
   };
 }
 
+// Shared title-colour resolver for the plan pages' optional header colour
+// band: 'auto' (default) stays pink unless the band's own readable-ink
+// check (ink.accent, from headerInkFor above) says plain pink wouldn't read
+// on this background, then switches to white; a manual pick
+// ('pink'/'white'/'black') always applies instead, band on or off — a
+// deliberate choice is never auto-contrasted away.
+export function titleColorFor(ink, choice, pink = '#ff66c4') {
+  const c = choice || 'auto';
+  if (c === 'auto') return (ink && ink.accent !== pink) ? '#ffffff' : pink;
+  return ({ pink, white: '#ffffff', black: '#000000' })[c] || pink;
+}
+
 export function canvaBadgeHtml(label, fontSize = '30px') {
   return `<div style="display:inline-block;padding:5px 18px;border-radius:12px;background:#b8bfc9;
               color:#1f2937;font-size:${fontSize};font-weight:900;letter-spacing:.07em;

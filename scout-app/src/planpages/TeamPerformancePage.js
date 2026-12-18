@@ -10,7 +10,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { MONTSERRAT_EMBED_CSS, teamCrest, leagueLogo, leagueFlag, leagueDisplayName } from '../cardAssets';
 import { useIsMobile, deliverPng, extractClubColors } from '../utils';
 import { esc, UI, radarRowsSvg, radarColor, rawMetric, preloadImages, setSharedImageMap } from '../TeamReport';
-import { CANVA_W, CANVA_H, HEADER_COLOR_PRESETS, headerInkFor } from '../Pitch';
+import { CANVA_W, CANVA_H, HEADER_COLOR_PRESETS, headerInkFor, titleColorFor } from '../Pitch';
 import { PAGE_MARGIN_X } from '../recruitmentShared';
 import { ALL_SEASONS } from '../constants';
 import { teamPerformanceStore, emptyPerformanceOverlay, performanceRadarRows, performanceRankPercentile, PERFORMANCE_METRIC_LABELS } from './planStore';
@@ -51,12 +51,12 @@ function perfHeaderHtml(team, overlay) {
   // own title freezes it against further season changes.
   const titleText = (overlay.pageTitle || '').trim() || `${team.season || ''} Performance`;
   // Optional header colour band (off by default — page looks exactly as
-  // before): ink.accent already carries "pink unless unreadable on this
-  // background" (the same fallback Squad Depth's own title uses), so the
-  // title only ever moves off pink when this system itself says to.
+  // before). Title colour resolved by the shared titleColorFor (Pitch.js) —
+  // same rule Target Role's header uses.
   const ink = overlay.showHeaderColor ? headerInkFor(overlay.headerColor) : null;
+  const titleColor = titleColorFor(ink, overlay.titleColor, PINK);
   return `<div style="position:absolute;left:0;top:0;width:${W}px;height:150px;${ink ? `background:${ink.bg};` : ''}">
-      <div style="position:absolute;left:${PAGE_MARGIN_X}px;top:24px;font-size:58px;font-weight:800;color:${ink ? ink.accent : PINK};
+      <div style="position:absolute;left:${PAGE_MARGIN_X}px;top:24px;font-size:58px;font-weight:800;color:${titleColor};
                   text-transform:uppercase;letter-spacing:-.5px;line-height:1;">${esc(titleText)}</div>
       <div style="position:absolute;right:${PAGE_MARGIN_X}px;top:16px;display:flex;align-items:center;gap:14px;">
         <div style="text-align:right;">
@@ -637,6 +637,16 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
               <label style={{ ...UI.label, marginTop: 8 }}>Page title (blank = "{String(team.season || '')} Performance", follows the season)</label>
               <input style={{ ...UI.input }} value={overlay.pageTitle}
                 onChange={e => patch({ pageTitle: e.target.value })} placeholder={`${team.season || ''} Performance`} />
+              <label style={{ ...UI.label, marginTop: 8 }}>Title colour (Auto = pink, switching to white only if a header band makes pink unreadable; the other 3 are manual and always apply)</label>
+              <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                {[['auto', 'Auto'], ['pink', 'Pink'], ['white', 'White'], ['black', 'Black']].map(([c, label]) => (
+                  <button key={c} onClick={() => patch({ titleColor: c })}
+                    style={{ flex: 1, padding: '6px 0', borderRadius: 5, cursor: 'pointer', fontSize: 11, fontWeight: 700,
+                             border: `1px solid ${(overlay.titleColor || 'auto') === c ? '#3b7de8' : '#1e2d45'}`,
+                             background: (overlay.titleColor || 'auto') === c ? '#0e2040' : 'transparent',
+                             color: (overlay.titleColor || 'auto') === c ? '#93c5fd' : '#8b98ad' }}>{label}</button>
+                ))}
+              </div>
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
