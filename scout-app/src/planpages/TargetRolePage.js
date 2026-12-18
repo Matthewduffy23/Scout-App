@@ -96,13 +96,76 @@ export function targetRoleTotalWords(profile) {
 // tail — the editor surfaces this as a warning rather than letting it clip silently.
 export const TARGET_ROLE_OVERFLOW_WARN_WORDS = 300;
 
+// In Possession/Out of Possession are now FIXED size (no auto-fit/shrink) —
+// this estimates (same line-count device used throughout this app) whether
+// they, plus the rest of the card, would run past the card's own bottom
+// edge even after Finances & Age (still shrink-to-fit, unaffected) gives up
+// all the ground it can — buildTargetRoleElement and this must stay in
+// step, which is why both read the same literal 32/23/1.4 constants.
+export function targetRoleFieldsOverflow(profile) {
+  const headerH = 150;
+  const bodyTop = headerH + 24;
+  const cardW = 820;
+  const cardH = H - bodyTop - 24;
+  const mustHaves = profile.mustHaves.filter(t => t && t.trim()).slice(0, 4);
+  const niceToHaves = profile.niceToHaves.filter(t => t && t.trim()).slice(0, 4);
+  const roleWords = capWords(profile.role, 40);
+  const linesFor = (words, wordsPerLine) => (words ? Math.max(1, Math.ceil(words / wordsPerLine)) : 0);
+  const roleLines = linesFor(Math.min(wordsOf(profile.role).length, 40), 7);
+  const roleNaturalH = roleWords ? (roleLines * 24 * 1.32 + 28) : 0;
+  const snapshotFields = ['age', 'budget', 'contract', 'foot', 'priority'].filter(f => String(profile[f] || '').trim());
+  const priorityNoteText = (profile.priorityNote || '').trim();
+  const wrapTwoRows = !!profile.snapshotWrapTwoRows;
+  const snapshotInnerW = cardW - 80;
+  const colsFor = (n) => Math.max(1, wrapTwoRows ? Math.min(3, n) : n);
+  const colWidthFor = (n) => { const cols = colsFor(n); return (snapshotInnerW - 24 * (cols - 1)) / cols; };
+  let priorityOwnLine = false;
+  if (snapshotFields.includes('priority') && priorityNoteText) {
+    const colW = colWidthFor(snapshotFields.length);
+    const valueW = measureTextWidth(profile.priority, '700 19px Montserrat, sans-serif');
+    const noteW = measureTextWidth(priorityNoteText, '600 13px Montserrat, sans-serif');
+    if (valueW + 7 + noteW > colW - 4) priorityOwnLine = true;
+  }
+  const mainFields = priorityOwnLine ? snapshotFields.filter(f => f !== 'priority') : snapshotFields;
+  const mainCols = colsFor(mainFields.length || 1);
+  const snapshotMainRows = mainFields.length ? Math.ceil(mainFields.length / mainCols) : 0;
+  const snapshotRowH = 12.5 + 4 + 19 * 1.25 * 2;
+  const snapshotFixedH = (snapshotMainRows || priorityOwnLine)
+    ? (snapshotMainRows * snapshotRowH + Math.max(0, snapshotMainRows - 1) * 16
+       + (priorityOwnLine ? snapshotRowH + 16 : 0) + 26 + 22)
+    : 0;
+  const listItemNaturalH = (text) => linesFor(Math.min(wordsOf(text).length, 6), 4) * 22 * 1.2 + 14;
+  const listColNaturalH = (items) => 28 + (items.length ? items.reduce((s, t) => s + listItemNaturalH(t), 0) : 22);
+  const listsNaturalH = (mustHaves.length || niceToHaves.length)
+    ? (10 + Math.max(listColNaturalH(mustHaves), listColNaturalH(niceToHaves)))
+    : 0;
+  const ioFieldNaturalH = (text) => {
+    const words = Math.min(wordsOf(text).length, 60);
+    if (!words) return 0;
+    return 32 + 7 + linesFor(words, 8) * 23 * 1.4 + 24;
+  };
+  const inPossessionNaturalH = ioFieldNaturalH(profile.inPossession);
+  const outOfPossessionNaturalH = ioFieldNaturalH(profile.outOfPossession);
+  const FIELD_LH = 1.46;
+  const financesNaturalH = (fontSize) => profile.showFinancesAge
+    ? (24 + 7 + linesFor(Math.min(wordsOf(profile.financesAge).length, 60), 7) * fontSize * FIELD_LH + 24)
+    : 0;
+  const availH = cardH - 76;
+  const fixedH = snapshotFixedH + roleNaturalH + listsNaturalH + inPossessionNaturalH + outOfPossessionNaturalH;
+  const availForFinances = availH - fixedH;
+  let financesFontSize = 27;
+  while (financesFontSize > 18 && financesNaturalH(financesFontSize) > availForFinances) financesFontSize--;
+  return (fixedH + financesNaturalH(financesFontSize)) > availH;
+}
+
 // A label/text row (In Possession / Out of Possession / Finances & Age,
 // titles themselves editable) — white body below the pink label, omitted
-// entirely when blank. `fontSize`/`titleFontSize` are chosen by the caller
-// (see buildTargetRoleElement's fieldFontSize stepping — In Possession/Out
-// of Possession render one size step bigger than Finances & Age), so long
-// text never overlaps the section below it instead of just overflowing the
-// card.
+// entirely when blank. `fontSize`/`titleFontSize` are chosen by the caller:
+// In Possession/Out of Possession are always 23px/32px (no auto-fit —
+// targetRoleFieldsOverflow warns instead of shrinking them); Finances &
+// Age is still the one field on the old shrink-to-fit lever
+// (financesFontSize), so long text there never overlaps the section below
+// it instead of just overflowing the card.
 function fieldRowHtml(label, text, maxWords, fontSize, lineHeight, titleFontSize = 24) {
   const words = capWords(text, maxWords);
   if (!words) return '';
@@ -263,30 +326,27 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
     : 0;
   // Role brief, snapshot strip and the must/nice-to-have lists always render
   // at full size (they must stay fully visible) and use the full available
-  // card height. Only the field bodies below (In Possession/Out of
-  // Possession, plus Finances & Age when that optional section is on) give
-  // ground, together, in 1px steps down to an 18px floor, when there isn't
-  // room left for all of them at Team Performance's own Playing Style body
-  // size (27px) — replacing the old everything-shrinks scale factor, which
-  // over-shrank these and left blank space at the bottom of the card
-  // instead of using it.
-  const FIELD_LH = 1.46; // matches Team Performance's own Playing Style body line-height
-  // In Possession/Out of Possession render one size step up on both title
-  // (24 -> 28) and body (+1px) from Finances & Age, which keeps its own
-  // original sizing — so the shared `fieldFontSize` shrink variable still
-  // drives Finances & Age directly, and In/Out at fieldFontSize+1.
-  const fieldNaturalH = (text, maxWords, fontSize, lineHeight, wordsPerLine, titleFontSize) => {
-    const words = Math.min(wordsOf(text).length, maxWords);
+  // card height. In Possession/Out of Possession are now FIXED size (32px
+  // title / 23px body, line-height 1.4) — no auto-fit/shrink; an oversized
+  // card shows a warning in the editor instead (targetRoleFieldsOverflow,
+  // which this must stay in step with). Finances & Age (optional) is the
+  // only field left on the old shrink-to-fit lever, 1px steps down to an
+  // 18px floor, using whatever room is left once the fixed fields are
+  // accounted for.
+  const FIELD_LH = 1.46; // Finances & Age's own line-height, unchanged
+  const financesNaturalH = (fontSize) => profile.showFinancesAge
+    ? (24 + 7 + linesFor(Math.min(wordsOf(profile.financesAge).length, 60), 7) * fontSize * FIELD_LH + 24)
+    : 0;
+  const ioFieldNaturalH = (text) => {
+    const words = Math.min(wordsOf(text).length, 60);
     if (!words) return 0;
-    return titleFontSize + 7 + linesFor(words, wordsPerLine) * fontSize * lineHeight + 24;
+    return 32 + 7 + linesFor(words, 8) * 23 * 1.4 + 24;
   };
-  const fieldsNaturalH = (fontSize) => fieldNaturalH(profile.inPossession, 60, fontSize + 1, FIELD_LH, 8, 28)
-    + fieldNaturalH(profile.outOfPossession, 60, fontSize + 1, FIELD_LH, 8, 28)
-    + (profile.showFinancesAge ? fieldNaturalH(profile.financesAge, 60, fontSize, FIELD_LH, 7, 24) : 0);
   const availH = cardH - 76; // card's own 38px top+bottom padding
-  const availForFields = availH - snapshotFixedH - roleNaturalH - listsNaturalH;
-  let fieldFontSize = 27;
-  while (fieldFontSize > 18 && fieldsNaturalH(fieldFontSize) > availForFields) fieldFontSize--;
+  const fixedFieldsH = ioFieldNaturalH(profile.inPossession) + ioFieldNaturalH(profile.outOfPossession);
+  const availForFinances = availH - snapshotFixedH - roleNaturalH - listsNaturalH - fixedFieldsH;
+  let financesFontSize = 27;
+  while (financesFontSize > 18 && financesNaturalH(financesFontSize) > availForFinances) financesFontSize--;
   const roleHtml = roleWords
     ? `<div style="border-left:4px solid ${PINK};padding-left:22px;margin-bottom:28px;">
          <div style="font-size:24px;font-weight:800;color:#fff;line-height:1.32;">${esc(roleWords)}</div>
@@ -309,13 +369,14 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
     : '';
 
   const rowsHtml = [
-    fieldRowHtml((profile.inPossessionLabel || '').trim() || 'In possession', profile.inPossession, 60, fieldFontSize + 1, FIELD_LH, 28),
-    fieldRowHtml((profile.outOfPossessionLabel || '').trim() || 'Out of possession', profile.outOfPossession, 60, fieldFontSize + 1, FIELD_LH, 28),
+    fieldRowHtml((profile.inPossessionLabel || '').trim() || 'In possession', profile.inPossession, 60, 23, 1.4, 32),
+    fieldRowHtml((profile.outOfPossessionLabel || '').trim() || 'Out of possession', profile.outOfPossession, 60, 23, 1.4, 32),
     // Finances & age: an optional 3rd section, off by default — rendered
     // only once the page's own "+ Add section" has switched it on. Keeps
-    // its original (un-bumped) title/body sizing.
+    // its original (un-bumped) title/body sizing, and is still the one
+    // field left on the shrink-to-fit lever (financesFontSize above).
     profile.showFinancesAge
-      ? fieldRowHtml((profile.financesAgeLabel || '').trim() || 'Finances & age', profile.financesAge, 60, fieldFontSize, FIELD_LH, 24)
+      ? fieldRowHtml((profile.financesAgeLabel || '').trim() || 'Finances & age', profile.financesAge, 60, financesFontSize, FIELD_LH, 24)
       : '',
   ].filter(Boolean).join('');
 
@@ -503,6 +564,7 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
 
   const totalWords = targetRoleTotalWords(profile);
   const overflowWarning = totalWords > TARGET_ROLE_OVERFLOW_WARN_WORDS;
+  const fieldsOverflow = targetRoleFieldsOverflow(profile);
 
   const handleDownload = async () => {
     if (!team || !key) return;
@@ -678,6 +740,12 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
               <input style={{ ...UI.input }} value={profile.priorityNote}
                 onChange={e => patchProfile({ priorityNote: e.target.value })} placeholder="e.g. first-choice starter" />
             </div>
+
+            {fieldsOverflow && (
+              <div style={{ ...UI.note, color: '#fbbf24', background: '#2d1a00', border: '1px solid #92400e', borderRadius: 6, padding: '6px 8px' }}>
+                ⚠ In Possession/Out of Possession at their fixed size won't all fit on the card — trim the text, or some of it may run past the bottom.
+              </div>
+            )}
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
