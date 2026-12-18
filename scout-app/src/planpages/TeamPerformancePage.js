@@ -184,15 +184,17 @@ function formationsLineHtml(text, subtle) {
     </div>`;
 }
 
-function swItemsHtml(items, positive, scale = 1) {
+// Fixed size always — same 22px item text as Target Role's own Must-haves
+// list — never shrunk; only the Playing Style body text gives ground when
+// the card runs long (see buildTeamPerformanceElement's psFontSize).
+function swItemsHtml(items, positive) {
   const color = positive ? '#4ade80' : '#f87171';
   const bg = positive ? 'rgba(34,197,94,0.14)' : 'rgba(239,68,68,0.14)';
   const sym = positive ? '+' : '&minus;';
-  const iconSize = Math.round(30 * scale), mb = Math.round(14 * scale), fs = Math.round(22 * scale);
-  return items.map(s => `<div style="display:flex;align-items:center;gap:12px;margin-bottom:${mb}px;">
-      <span style="width:${iconSize}px;height:${iconSize}px;border-radius:50%;background:${bg};color:${color};display:flex;align-items:center;
-          justify-content:center;font-size:${Math.round(16 * scale)}px;font-weight:800;flex-shrink:0;">${sym}</span>
-      <span style="font-size:${fs}px;font-weight:700;color:#e4e9f4;line-height:1.2;">${esc(capWords(s, 8))}</span>
+  return items.map(s => `<div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;">
+      <span style="width:30px;height:30px;border-radius:50%;background:${bg};color:${color};display:flex;align-items:center;
+          justify-content:center;font-size:16px;font-weight:800;flex-shrink:0;">${sym}</span>
+      <span style="font-size:22px;font-weight:700;color:#e4e9f4;line-height:1.2;">${esc(capWords(s, 8))}</span>
     </div>`).join('');
 }
 
@@ -268,70 +270,18 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
     keyRows = (overlay.keyNumberRows && overlay.keyNumberRows.length) ? overlay.keyNumberRows : defaultKeyNumberRows();
     tableH = tableHeadH + rowH * keyRows.length;
   }
-  // The card's hard floor is the legend's own top (legendY), not the page's
-  // bottom margin — using the page bottom here under-shrank the card on a
-  // full 5+5 strengths/weaknesses list, since legendY sits above it.
-  const availH = legendY - bodyTop;
 
-  // Lines-of-text estimate (word count / words-per-line) — rough, but good
-  // enough to size the box correctly rather than discovering a clip after
-  // the fact. wordsPerLine values are tuned to this section's actual column
-  // widths/font sizes now that it's unboxed and flush with the stat strip's
-  // own left edge (900px wide at 24px for Playing style; ~430px columns at
-  // 22px for each Strengths/Weaknesses item) — wider than when a 36px inner
-  // panel padding on every edge ate into both.
-  const linesFor = (words, wordsPerLine) => (words ? Math.max(1, Math.ceil(words / wordsPerLine)) : 0);
-  const psWords = overlay.showPlayingStyle ? Math.min(wordsOf(styleText).length, 90) : 0;
-  const psLines = linesFor(psWords, 9);
-  const psNaturalH = overlay.showPlayingStyle ? (32 + psLines * 27 * 1.46) : 0;
-  const itemH = (text) => 14 + linesFor(Math.min(wordsOf(text).length, 8), 5) * 22 * 1.2;
-  const colNaturalH = (items) => 36 + (items.length ? items.reduce((s, t) => s + itemH(t), 0) : 22);
-  const swColH = showSW ? Math.max(
-    overlay.showStrengths ? colNaturalH(strengths) : 0,
-    overlay.showWeaknesses ? colNaturalH(weaknesses) : 0,
-  ) : 0;
-  const swBlockNaturalH = showSW ? (18 + swColH + 8) : 0;
-  const dividerNaturalH = (overlay.showPlayingStyle && showSW) ? 21 : 0;
-  const cardNaturalH = showCard ? (psNaturalH + dividerNaturalH + swBlockNaturalH) : 0;
-
-  // Ordered list of the stacked sections that are actually visible — stat
-  // strip / key numbers table / the card (Playing Style + Strengths &
-  // Weaknesses) — snapshot tiles and the key-numbers table render at a
-  // FIXED size, only the card's own text shrinks. Each gap between two
-  // consecutive sections starts at a 32px rhythm, except the gap right
-  // before the card (Key Numbers -> Playing Style), fixed at 40px.
+  // Fixed gap rhythm: 32px between stacked sections, 48px right before the
+  // card (Key Numbers -> Playing Style) — a hard requirement, not something
+  // that shrinks under a long Strengths/Weaknesses list or grows to fill
+  // leftover space; only the Playing Style body text itself gives ground
+  // when the card runs long (psFontSize below).
   const sections = [];
-  if (overlay.showSnapshot) sections.push({ h: snapshotH });
-  if (overlay.showKeyNumbers) sections.push({ h: tableH });
-  if (showCard) sections.push({ h: cardNaturalH, isCard: true });
-  const transitionCount = Math.max(0, sections.length - 1);
-  const baseGaps = [];
-  for (let i = 0; i < transitionCount; i++) baseGaps.push(sections[i + 1].isCard ? 40 : 32);
-  const naturalContentH = sections.reduce((s, sec) => s + sec.h, 0);
-  const baseGapTotal = baseGaps.reduce((a, b) => a + b, 0);
-  const slack = availH - (naturalContentH + baseGapTotal);
-  // No empty block at the bottom of the left column: when there's slack,
-  // the column fills all the way down to the legend's own top by growing
-  // every gap evenly, instead of leaving the leftover height unused. When
-  // there isn't enough room, gaps drop to a 20px floor first (the 40px card
-  // gap goes with them — every pixel is needed for text then) before the
-  // card's own text shrinks (same lever as Target Role's own shrink-to-fit).
-  let gaps = baseGaps;
-  let scale = 1;
-  if (slack >= 0) {
-    if (transitionCount > 0) {
-      const extraPer = slack / transitionCount;
-      gaps = baseGaps.map(g => g + extraPer);
-    }
-  } else {
-    const flooredGaps = baseGaps.map(() => 20);
-    const nonCardH = naturalContentH - (showCard ? cardNaturalH : 0);
-    const availForCard = availH - nonCardH - flooredGaps.reduce((a, b) => a + b, 0);
-    // Floor is low enough to actually prevent a clip on the worst real case
-    // (5 strengths + 5 weaknesses + a full 90-word playing style, all long).
-    scale = cardNaturalH > 0 ? Math.max(0.5, Math.min(1, availForCard / cardNaturalH)) : 1;
-    gaps = flooredGaps;
-  }
+  if (overlay.showSnapshot) sections.push({ isCard: false });
+  if (overlay.showKeyNumbers) sections.push({ isCard: false });
+  if (showCard) sections.push({ isCard: true });
+  const gaps = [];
+  for (let i = 1; i < sections.length; i++) gaps.push(sections[i].isCard ? 48 : 32);
 
   // Left column stacks whichever of snapshot / key-numbers is switched on,
   // each one shifting the next block up to close the gap instead of leaving
@@ -393,6 +343,30 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   }
   const cardY = y;
 
+  // Playing Style body text starts at 28px and steps down (1px at a time,
+  // floor 18px) only if the card's natural height would run past the
+  // page's own bottom margin (y=1050) — Strengths/Weaknesses keep their
+  // fixed size always (same as Target Role's own Must-haves list); nothing
+  // here ever clips, the container's height is simply whatever its content
+  // needs.
+  const linesFor = (words, wordsPerLine) => (words ? Math.max(1, Math.ceil(words / wordsPerLine)) : 0);
+  const psWords = overlay.showPlayingStyle ? Math.min(wordsOf(styleText).length, 90) : 0;
+  const psWordsPerLine = (fontSize) => Math.max(5, Math.round(9 * 27 / fontSize));
+  const psNaturalH = (fontSize) => overlay.showPlayingStyle ? (32 + linesFor(psWords, psWordsPerLine(fontSize)) * fontSize * 1.46) : 0;
+  const itemH = (text) => 14 + linesFor(Math.min(wordsOf(text).length, 8), 5) * 22 * 1.2;
+  const colNaturalH = (items) => 36 + (items.length ? items.reduce((s, t) => s + itemH(t), 0) : 22);
+  const swColH = showSW ? Math.max(
+    overlay.showStrengths ? colNaturalH(strengths) : 0,
+    overlay.showWeaknesses ? colNaturalH(weaknesses) : 0,
+  ) : 0;
+  const swBlockNaturalH = showSW ? (18 + swColH + 8) : 0;
+  const dividerNaturalH = (overlay.showPlayingStyle && showSW) ? 21 : 0;
+  const cardNaturalH = (fontSize) => showCard ? (psNaturalH(fontSize) + dividerNaturalH + swBlockNaturalH) : 0;
+  const PAGE_BOTTOM = H - 30;
+  const availForCard = PAGE_BOTTOM - cardY;
+  let psFontSize = 28;
+  while (psFontSize > 18 && cardNaturalH(psFontSize) > availForCard) psFontSize--;
+
   // Left card: Playing style / Strengths / Weaknesses, each independently
   // hideable. Laid out in normal document flow (not hand-computed y-offsets)
   // so whichever subset is on screen always sits flush with no gap or
@@ -404,31 +378,29 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   let cardInner = '';
   if (overlay.showPlayingStyle) {
     cardInner += `<div>
-        <div style="font-size:24px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.06em;margin-bottom:${Math.round(12 * scale)}px;">Playing style</div>
-        <div style="font-size:${Math.round(27 * scale)}px;font-weight:700;color:#e4e9f4;line-height:1.46;">${styleText ? esc(capWords(styleText, 90)) : '<span style="color:#4b5468;font-size:20px;font-weight:600;">No playing style written yet.</span>'}</div>
+        <div style="font-size:26px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.06em;margin-bottom:12px;">Playing style</div>
+        <div style="font-size:${psFontSize}px;font-weight:700;color:#e4e9f4;line-height:1.46;">${styleText ? esc(capWords(styleText, 90)) : '<span style="color:#4b5468;font-size:20px;font-weight:600;">No playing style written yet.</span>'}</div>
       </div>`;
   }
   if (overlay.showPlayingStyle && showSW) {
-    cardInner += `<div style="margin:${Math.round(21 * scale)}px 0 0 0;height:1px;background:rgba(255,255,255,0.1);"></div>`;
+    cardInner += `<div style="margin:21px 0 0 0;height:1px;background:rgba(255,255,255,0.1);"></div>`;
   }
   if (showSW) {
     const cols = [];
     if (overlay.showStrengths) cols.push(`<div style="flex:1;min-width:0;">
-        <div style="font-size:18px;font-weight:800;color:#4ade80;text-transform:uppercase;letter-spacing:.06em;margin-bottom:${Math.round(18 * scale)}px;">Strengths</div>
-        ${strengths.length ? swItemsHtml(strengths, true, scale) : '<span style="color:#4b5468;font-size:18px;">None added.</span>'}
+        <div style="font-size:18px;font-weight:800;color:#4ade80;text-transform:uppercase;letter-spacing:.06em;margin-bottom:18px;">Strengths</div>
+        ${strengths.length ? swItemsHtml(strengths, true) : '<span style="color:#4b5468;font-size:18px;">None added.</span>'}
       </div>`);
     if (overlay.showWeaknesses) cols.push(`<div style="flex:1;min-width:0;">
-        <div style="font-size:18px;font-weight:800;color:#f87171;text-transform:uppercase;letter-spacing:.06em;margin-bottom:${Math.round(18 * scale)}px;">Weaknesses</div>
-        ${weaknesses.length ? swItemsHtml(weaknesses, false, scale) : '<span style="color:#4b5468;font-size:18px;">None added.</span>'}
+        <div style="font-size:18px;font-weight:800;color:#f87171;text-transform:uppercase;letter-spacing:.06em;margin-bottom:18px;">Weaknesses</div>
+        ${weaknesses.length ? swItemsHtml(weaknesses, false) : '<span style="color:#4b5468;font-size:18px;">None added.</span>'}
       </div>`);
-    cardInner += `<div style="padding:${Math.round(18 * scale)}px 0 ${Math.round(8 * scale)}px 0;display:flex;gap:40px;">${cols.join('')}</div>`;
+    cardInner += `<div style="padding:18px 0 8px 0;display:flex;gap:40px;">${cols.join('')}</div>`;
   }
-  // Bottom is capped at the legend's own top (legendY) instead of the page
-  // edge, so this section and the radar's legend end on the same baseline
-  // rather than trailing on toward the bottom margin — this max-height is
-  // now a purely invisible safety backstop (no border/background left to
-  // clip against), not a drawn panel edge.
-  const leftCardHtml = showCard ? `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${cardY}px;width:${cardW}px;max-height:${Math.max(100, legendY - cardY)}px;overflow:hidden;">
+  // No max-height/overflow:hidden any more — the container's height is
+  // simply its content's natural height, which may run down to the page's
+  // own bottom margin (never clipped).
+  const leftCardHtml = showCard ? `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${cardY}px;width:${cardW}px;">
       ${cardInner}
     </div>` : '';
 

@@ -212,11 +212,20 @@ export function emptyTargetRoleProfile() {
     mustHaves: ['', '', '', ''], niceToHaves: ['', '', '', ''],
     mustHavesLabel: '', niceToHavesLabel: '',
     formation: '4-2-3-1', slotId: '', badgeOverride: '', hideBadge: false,
+    // badgeOverride can list several positions comma-separated (e.g. "LCB,
+    // RCB, LB") — each becomes its own chip; this fades every chip after
+    // the first to ~55% opacity so the primary position stays dominant.
+    fadeSecondaryPositions: false,
     roleGroup: 'CB',
     // TEAM STYLE half can read a different team+season than the page's own
     // club (e.g. working on one club's target role but showing a new
     // manager's previous team's style) — blank = this page's own team.
     teamStyleTeam: '', teamStyleLeague: '', teamStyleSeason: '',
+    // ROLE DEMAND half's source: the default 'demand' team-average, or
+    // 'player' to show one searched-for player's own percentiles on the
+    // same role metrics instead (rolePlayer* identifies them uniquely).
+    roleSource: 'demand',
+    rolePlayerName: '', rolePlayerTeam: '', rolePlayerLeague: '', rolePlayerSeason: '',
     captionText: '',
   };
 }

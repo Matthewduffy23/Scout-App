@@ -21,7 +21,7 @@ import { esc, UI, preloadImages, setSharedImageMap } from '../TeamReport';
 import { CANVA_W, CANVA_H, FORMATIONS } from '../Pitch';
 import { PRIORITY, GROUP_ORDER, GROUP_LABELS, positionReviewStore, PAGE_MARGIN_X } from '../recruitmentShared';
 import { splitRoleRadarSvg, splitRadarLegendHtml } from './RoleSplitRadar';
-import { teamStyleRadarData, roleDemandRadarData, ROLE_GROUP_LABELS } from './roleRadarConfig';
+import { teamStyleRadarData, roleDemandRadarData, rolePlayerRadarData, ROLE_GROUP_LABELS } from './roleRadarConfig';
 import { targetRoleStore, emptyTargetRoleProfile } from './planStore';
 
 const W = CANVA_W, H = CANVA_H;
@@ -97,16 +97,17 @@ export function targetRoleTotalWords(profile) {
 export const TARGET_ROLE_OVERFLOW_WARN_WORDS = 300;
 
 // A label/text row (In Possession / Out of Possession / Finances & Age,
-// titles themselves editable) — the label matches Team Performance's own
-// "PLAYING STYLE" title exactly (24px/800/pink/uppercase/.06em), white body
-// below it — omitted entirely when blank. `fontSize` is chosen by the caller
-// (see buildTargetRoleElement's fieldFontSize stepping), so long text never
-// overlaps the section below it instead of just overflowing the card.
-function fieldRowHtml(label, text, maxWords, fontSize, lineHeight) {
+// titles themselves editable) — white body below the pink label, omitted
+// entirely when blank. `fontSize`/`titleFontSize` are chosen by the caller
+// (see buildTargetRoleElement's fieldFontSize stepping — In Possession/Out
+// of Possession render one size step bigger than Finances & Age), so long
+// text never overlaps the section below it instead of just overflowing the
+// card.
+function fieldRowHtml(label, text, maxWords, fontSize, lineHeight, titleFontSize = 24) {
   const words = capWords(text, maxWords);
   if (!words) return '';
   return `<div style="margin-bottom:24px;">
-      <div style="font-size:24px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.06em;margin-bottom:7px;">${esc(label)}</div>
+      <div style="font-size:${titleFontSize}px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.06em;margin-bottom:7px;">${esc(label)}</div>
       <div style="font-size:${fontSize}px;color:#e4e9f4;line-height:${lineHeight};font-weight:700;">${esc(words)}</div>
     </div>`;
 }
@@ -144,7 +145,12 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
   // Badge is either typed free text (custom profiles, or anyone who just
   // wants to override it) or chosen via the formation/slot pickers — typed
   // wins when both are set, since it's the more deliberate of the two.
-  const badge = profile.hideBadge ? '' : ((profile.badgeOverride || '').trim() || positionBadge(profile.formation, profile.slotId));
+  // Typed text can list several positions comma-separated (e.g. "LCB, RCB,
+  // LB") — each becomes its own chip, never one chip wrapping; with "Fade
+  // secondary positions" on, every chip after the first renders at ~55%
+  // opacity to keep the first (primary) position visually dominant.
+  const badgeText = profile.hideBadge ? '' : ((profile.badgeOverride || '').trim() || positionBadge(profile.formation, profile.slotId));
+  const badges = badgeText ? badgeText.split(',').map(s => s.trim()).filter(Boolean) : [];
   const crestUrl = teamCrest(team.team);
   const logoUrl = leagueLogo(team.league), flagUrl = leagueFlag(team.league);
   const leagueNameRaw = String(leagueDisplayName ? leagueDisplayName(team.league) : (team.league || ''));
@@ -170,15 +176,21 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
   const rightColW = Math.max(teamNameW, leagueRowW);
   const rightBlockReserve = rightColW + (crestUrl ? 14 + 52 : 0) + 12; // +12px safety margin
   const titleRowMaxW = W - PAGE_MARGIN_X * 2 - rightBlockReserve;
-  const badgeW = badge ? (measureTextWidth(badge, '800 20px Montserrat, sans-serif', 0.6) + 32 + 2 + 18) : 0;
+  const badgeItemW = (b) => measureTextWidth(b, '800 20px Montserrat, sans-serif', 0.6) + 32 + 2;
+  const badgeW = badges.length ? (badges.reduce((s, b) => s + badgeItemW(b), 0) + (badges.length - 1) * 8 + 18) : 0;
   const prW = pr ? (measureTextWidth(pr.label.toUpperCase(), '800 19px Montserrat, sans-serif') + 36 + 2 + 18) : 0;
   const titleMaxW = Math.max(200, titleRowMaxW - badgeW - prW);
   const titleRawW = measureTextWidth(title.toUpperCase(), '800 52px Montserrat, sans-serif', -0.5);
   const titleScale = titleRawW > titleMaxW ? Math.max(0.45, titleMaxW / titleRawW) : 1;
+  const badgesHtml = badges.length
+    ? `<div style="display:flex;align-items:center;gap:8px;">
+        ${badges.map((b, i) => `<span style="padding:9px 16px;border-radius:9px;background:#1b2436;border:1px solid #2c3850;color:#dde3f0;font-size:20px;font-weight:800;letter-spacing:.03em;${i > 0 && profile.fadeSecondaryPositions ? 'opacity:0.55;' : ''}">${esc(b)}</span>`).join('')}
+      </div>`
+    : '';
   const headerHtml = `<div style="position:absolute;left:0;top:0;width:${W}px;height:${headerH}px;">
       <div style="position:absolute;left:${PAGE_MARGIN_X}px;top:20px;display:flex;align-items:center;gap:18px;">
         <span style="font-size:${Math.round(52 * titleScale)}px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:-.5px;line-height:1;white-space:nowrap;">${esc(title)}</span>
-        ${badge ? `<span style="padding:9px 16px;border-radius:9px;background:#1b2436;border:1px solid #2c3850;color:#dde3f0;font-size:20px;font-weight:800;letter-spacing:.03em;">${esc(badge)}</span>` : ''}
+        ${badgesHtml}
         ${pr ? `<span style="padding:7px 18px;border-radius:8px;background:${pr.color};color:#1f2937;font-size:19px;font-weight:800;text-transform:uppercase;">${pr.label}</span>` : ''}
       </div>
       ${roleInTeamWords ? `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:88px;font-size:24px;font-weight:700;color:#fff;">${esc(roleInTeamWords)}</div>` : ''}
@@ -259,14 +271,18 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
   // over-shrank these and left blank space at the bottom of the card
   // instead of using it.
   const FIELD_LH = 1.46; // matches Team Performance's own Playing Style body line-height
-  const fieldNaturalH = (text, maxWords, fontSize, lineHeight, wordsPerLine) => {
+  // In Possession/Out of Possession render one size step up on both title
+  // (24 -> 28) and body (+1px) from Finances & Age, which keeps its own
+  // original sizing — so the shared `fieldFontSize` shrink variable still
+  // drives Finances & Age directly, and In/Out at fieldFontSize+1.
+  const fieldNaturalH = (text, maxWords, fontSize, lineHeight, wordsPerLine, titleFontSize) => {
     const words = Math.min(wordsOf(text).length, maxWords);
     if (!words) return 0;
-    return 24 + 7 + linesFor(words, wordsPerLine) * fontSize * lineHeight + 24;
+    return titleFontSize + 7 + linesFor(words, wordsPerLine) * fontSize * lineHeight + 24;
   };
-  const fieldsNaturalH = (fontSize) => fieldNaturalH(profile.inPossession, 60, fontSize, FIELD_LH, 8)
-    + fieldNaturalH(profile.outOfPossession, 60, fontSize, FIELD_LH, 8)
-    + (profile.showFinancesAge ? fieldNaturalH(profile.financesAge, 60, fontSize, FIELD_LH, 7) : 0);
+  const fieldsNaturalH = (fontSize) => fieldNaturalH(profile.inPossession, 60, fontSize + 1, FIELD_LH, 8, 28)
+    + fieldNaturalH(profile.outOfPossession, 60, fontSize + 1, FIELD_LH, 8, 28)
+    + (profile.showFinancesAge ? fieldNaturalH(profile.financesAge, 60, fontSize, FIELD_LH, 7, 24) : 0);
   const availH = cardH - 76; // card's own 38px top+bottom padding
   const availForFields = availH - snapshotFixedH - roleNaturalH - listsNaturalH;
   let fieldFontSize = 27;
@@ -293,12 +309,13 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
     : '';
 
   const rowsHtml = [
-    fieldRowHtml((profile.inPossessionLabel || '').trim() || 'In possession', profile.inPossession, 60, fieldFontSize, FIELD_LH),
-    fieldRowHtml((profile.outOfPossessionLabel || '').trim() || 'Out of possession', profile.outOfPossession, 60, fieldFontSize, FIELD_LH),
+    fieldRowHtml((profile.inPossessionLabel || '').trim() || 'In possession', profile.inPossession, 60, fieldFontSize + 1, FIELD_LH, 28),
+    fieldRowHtml((profile.outOfPossessionLabel || '').trim() || 'Out of possession', profile.outOfPossession, 60, fieldFontSize + 1, FIELD_LH, 28),
     // Finances & age: an optional 3rd section, off by default — rendered
-    // only once the page's own "+ Add section" has switched it on.
+    // only once the page's own "+ Add section" has switched it on. Keeps
+    // its original (un-bumped) title/body sizing.
     profile.showFinancesAge
-      ? fieldRowHtml((profile.financesAgeLabel || '').trim() || 'Finances & age', profile.financesAge, 60, fieldFontSize, FIELD_LH)
+      ? fieldRowHtml((profile.financesAgeLabel || '').trim() || 'Finances & age', profile.financesAge, 60, fieldFontSize, FIELD_LH, 24)
       : '',
   ].filter(Boolean).join('');
 
@@ -335,10 +352,6 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
   const radarX = rightX + (rightW - radarSize) / 2;
   const headingY = bodyTop + 10;
   const radarY = headingY + 52;
-  const headingHtml = `<div style="position:absolute;left:${radarX}px;top:${headingY}px;width:${radarSize}px;display:flex;justify-content:space-between;">
-      <span style="font-size:24px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.04em;">Team Style</span>
-      <span style="font-size:24px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.04em;">Role Demand</span>
-    </div>`;
 
   const rGroup = roleGroup || 'CM';
   // TEAM STYLE half can read a different club+season than this page's own
@@ -352,9 +365,26 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
     : team;
   const usingAltTeam = styleTeam !== team;
   const teamRows = teamStyleRadarData(styleTeam, allTeams, rGroup).map(r => [r.label.toUpperCase(), r.pct]);
-  const roleRows = roleDemandRadarData(team, allTeams, players, rGroup).map(r => [r.label.toUpperCase(), r.pct]);
+  // ROLE DEMAND half can read either the team's own role-average (the
+  // original source) or one specific player's percentiles on the same
+  // metrics — rolePlayer is looked up fresh here (not trusted from the
+  // sidebar's own selection state) so the exported PNG always matches
+  // whatever's actually saved on the profile.
+  const rolePlayer = profile.roleSource === 'player' && profile.rolePlayerName
+    ? (players || []).find(p => p.name === profile.rolePlayerName && p.team === profile.rolePlayerTeam
+        && p.league === profile.rolePlayerLeague && String(p.season) === String(profile.rolePlayerSeason))
+    : null;
+  const roleRows = (rolePlayer ? rolePlayerRadarData(rolePlayer, players, rGroup) : roleDemandRadarData(team, allTeams, players, rGroup))
+    .map(r => [r.label.toUpperCase(), r.pct]);
+  const roleHeadingText = rolePlayer ? rolePlayer.name : 'Role Demand';
+  const headingHtml = `<div style="position:absolute;left:${radarX}px;top:${headingY}px;width:${radarSize}px;display:flex;justify-content:space-between;">
+      <span style="font-size:24px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.04em;">Team Style</span>
+      <span style="font-size:24px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.04em;">${esc(roleHeadingText)}</span>
+    </div>`;
   const legendY = radarY + radarSize + 20;
-  const defaultCaption = `Team style and role demands vs ${leagueName} ${ROLE_GROUP_LABELS[rGroup] || ''}s`;
+  const defaultCaption = rolePlayer
+    ? `Team style vs ${rolePlayer.name}'s own percentiles on the same ${ROLE_GROUP_LABELS[rGroup] || ''} metrics`
+    : `Team style and role demands vs ${leagueName} ${ROLE_GROUP_LABELS[rGroup] || ''}s`;
   const captionText = (profile.captionText && profile.captionText.trim()) ? profile.captionText.trim() : defaultCaption;
   const altCrestUrl = usingAltTeam ? teamCrest(styleTeam.team) : '';
   const altCaptionHtml = usingAltTeam
@@ -407,6 +437,7 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
   const [teamStyleQuery, setTeamStyleQuery] = useState('');
+  const [rolePlayerQuery, setRolePlayerQuery] = useState('');
 
   const reviewOverlay = useMemo(() => (team ? positionReviewStore.load(team) : null), [team && team.team, team && team.league]);
   const bullets = (reviewOverlay && reviewOverlay.groups && reviewOverlay.groups[group] && reviewOverlay.groups[group].targetBullets) || [];
@@ -438,6 +469,12 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
     const q = teamStyleQuery.trim().toLowerCase();
     return allTeams.filter(t => String(t.team || '').toLowerCase().includes(q)).slice(0, 8);
   }, [allTeams, teamStyleQuery]);
+
+  const rolePlayerSuggestions = useMemo(() => {
+    if (!players || !rolePlayerQuery.trim()) return [];
+    const q = rolePlayerQuery.trim().toLowerCase();
+    return players.filter(p => String(p.name || '').toLowerCase().includes(q)).slice(0, 8);
+  }, [players, rolePlayerQuery]);
 
   const patchProfile = (p) => { if (key) setStore(s => ({ ...s, [key]: { ...profile, ...p } })); };
   const setListItem = (field, i, value) => {
@@ -708,7 +745,11 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
                   {slots.map(s => <option key={s.id} value={s.id}>{s.label} ({s.id})</option>)}
                 </select>
                 <input style={{ ...UI.input }} value={profile.badgeOverride} onChange={e => patchProfile({ badgeOverride: e.target.value })}
-                  placeholder="Type to override, e.g. LCB" />
+                  placeholder="Type to override — comma-separate for multiple chips, e.g. LCB, RCB, LB" />
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#c8d2e0', fontSize: 12, cursor: 'pointer', marginTop: 8 }}>
+                  <input type="checkbox" checked={!!profile.fadeSecondaryPositions} onChange={e => patchProfile({ fadeSecondaryPositions: e.target.checked })} />
+                  Fade secondary positions (chips after the first at ~55% opacity)
+                </label>
               </>}
             </div>
 
@@ -736,6 +777,47 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
                   <button onClick={() => patchProfile({ teamStyleTeam: '', teamStyleLeague: '', teamStyleSeason: '' })}
                     style={{ background: 'none', border: '1px solid #1e2d45', borderRadius: 5, color: '#f87171', fontSize: 10, padding: '1px 7px', cursor: 'pointer' }}>✕</button>
                 </div>
+              )}
+            </div>
+
+            <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+              <label style={UI.label}>Role Demand radar source</label>
+              <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+                {[['demand', 'Role demand'], ['player', 'Player']].map(([s, label]) => (
+                  <button key={s} onClick={() => patchProfile({ roleSource: s })}
+                    style={{ flex: 1, padding: '7px 0', borderRadius: 6, cursor: 'pointer', fontSize: 11.5, fontWeight: 700,
+                             border: `1px solid ${(profile.roleSource || 'demand') === s ? '#3b7de8' : '#1e2d45'}`,
+                             background: (profile.roleSource || 'demand') === s ? '#0e2040' : 'transparent',
+                             color: (profile.roleSource || 'demand') === s ? '#93c5fd' : '#8b98ad' }}>{label}</button>
+                ))}
+              </div>
+              {profile.roleSource === 'player' && (
+                !profile.rolePlayerName ? (
+                  <>
+                    <input value={rolePlayerQuery} onChange={e => setRolePlayerQuery(e.target.value)} placeholder="Search a player…"
+                      style={{ ...UI.input, width: '100%', boxSizing: 'border-box' }} />
+                    {rolePlayerSuggestions.length > 0 && (
+                      <div style={{ marginTop: 4, border: '1px solid #1e2d45', borderRadius: 6, overflow: 'hidden' }}>
+                        {rolePlayerSuggestions.map((p, i) => (
+                          <div key={`${p.name}|${p.team}|${p.league}|${p.season}|${i}`}
+                            onClick={() => {
+                              patchProfile({ rolePlayerName: p.name, rolePlayerTeam: p.team, rolePlayerLeague: p.league, rolePlayerSeason: p.season });
+                              setRolePlayerQuery('');
+                            }}
+                            style={{ padding: '6px 8px', fontSize: 11.5, color: '#c8d2e0', cursor: 'pointer', borderBottom: '1px solid #16233a' }}>
+                            {p.name} <span style={{ color: '#5b6478' }}>({p.team}, {p.league} {p.season})</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ fontSize: 11, color: '#60a5fa' }}>{profile.rolePlayerName} ({profile.rolePlayerTeam}, {profile.rolePlayerLeague} {profile.rolePlayerSeason})</span>
+                    <button onClick={() => patchProfile({ rolePlayerName: '', rolePlayerTeam: '', rolePlayerLeague: '', rolePlayerSeason: '' })}
+                      style={{ background: 'none', border: '1px solid #1e2d45', borderRadius: 5, color: '#f87171', fontSize: 10, padding: '1px 7px', cursor: 'pointer' }}>✕</button>
+                  </div>
+                )
               )}
             </div>
 

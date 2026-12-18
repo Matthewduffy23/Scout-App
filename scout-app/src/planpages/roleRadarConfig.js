@@ -195,5 +195,28 @@ export function roleDemandRadarData(team, allTeams, players, roleGroup) {
   });
 }
 
+// ─── Role demand side, "Player" source — one specific player's own composite
+// metric values (same per-position formulas as teamRoleAverages above),
+// percentiled against every other player in the same position group, league
+// and season (the same eligibility floor, MIN_MINUTES_SENIOR, as the team
+// side) — the ROLE DEMAND half's alternative to the team-average source.
+export function rolePlayerRadarData(player, players, roleGroup) {
+  const cfg = ROLE_CFG[roleGroup];
+  if (!cfg || !player) return [];
+  const sd = latestSeasonDetail(player);
+  if (!sd) return cfg.aggLabels.map(label => ({ label, pct: 50 }));
+  const mine = cfg.compute(sd);
+  const pool = (players || []).filter(p => posToRk(p.position) === roleGroup
+      && dropPeriod(p.league) === dropPeriod(player.league) && String(p.season) === String(player.season));
+  const rows = pool
+    .map(p => latestSeasonDetail(p))
+    .filter(s => s && (Number(s.minutes) || 0) >= MIN_MINUTES_SENIOR)
+    .map(s => cfg.compute(s));
+  return cfg.aggLabels.map(label => {
+    const vals = rows.map(r => r[label]).filter(v => v != null);
+    return { label, pct: poolPercentile(mine[label], vals, false) };
+  });
+}
+
 export const ROLE_GROUPS = ['CB', 'FB', 'CM', 'ATT', 'CF', 'GK'];
 export const ROLE_GROUP_LABELS = { CB: 'Centre Back', FB: 'Full Back', CM: 'Central Midfielder', ATT: 'Winger / AM', CF: 'Striker', GK: 'Goalkeeper' };
