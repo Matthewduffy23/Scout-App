@@ -454,7 +454,11 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
         <span style="font-size:14px;font-weight:700;color:#9aa3b8;">Team style: ${esc(styleTeam.team)} ${esc(styleTeam.season || '')}</span>
       </div>`
     : '';
-  const radarHtml = `<div style="position:absolute;left:${radarX}px;top:${radarY}px;width:${radarSize}px;height:${radarSize}px;">${splitRoleRadarSvg(radarSize, radarSize, teamRows, roleRows, { labelFontSize: 18, sizeScale: 1.15 })}</div>
+  // sizeScale grows only the dial itself (R, and every label with it, since
+  // labels sit at R+18 — see RoleSplitRadar.js's own placement rule) inside
+  // the SAME w/h box, so radarX/radarY/legendY/the caption below are
+  // completely unaffected — 1.15 * 1.1 = 10% bigger than before.
+  const radarHtml = `<div style="position:absolute;left:${radarX}px;top:${radarY}px;width:${radarSize}px;height:${radarSize}px;">${splitRoleRadarSvg(radarSize, radarSize, teamRows, roleRows, { labelFontSize: 18, sizeScale: 1.265 })}</div>
       <div style="position:absolute;left:${radarX}px;top:${legendY}px;width:${radarSize}px;">${splitRadarLegendHtml()}</div>
       <div style="position:absolute;left:${rightX}px;top:${legendY + 40}px;width:${rightW}px;text-align:center;font-size:15px;font-style:italic;color:#6b7690;">
         ${esc(captionText)}

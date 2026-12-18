@@ -115,7 +115,7 @@ export function performanceRankPercentile(team, allTeams, fromRank, toRank) {
 // ─── Team Performance overlay (typed fields + strengths/weaknesses chips) ──
 export function emptyPerformanceOverlay() {
   return {
-    playingStyle: '', strengths: ['', '', '', '', ''], weaknesses: ['', '', '', '', ''],
+    playingStyle: '', playingStyleLabel: '', strengths: ['', '', '', '', ''], weaknesses: ['', '', '', '', ''],
     radarMetrics: PERFORMANCE_METRICS.map(m => m[0]),
     showSnapshot: true, showKeyNumbers: true, showPlayingStyle: true, showStrengths: true, showWeaknesses: true,
     // "4-3-3 (10) · 4-2-3-1 (4)" — auto-filled from the team's own data when

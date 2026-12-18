@@ -184,14 +184,15 @@ function formationsLineHtml(text, subtle) {
     </div>`;
 }
 
-// Fixed size always — 20px item text, 34px row spacing — no auto-fit/shrink
-// of any kind; an oversized card shows a warning in the editor instead
-// (see teamPerformanceCardOverflow below).
+// Fixed size always — 20px item text, 38px row-top-to-row-top spacing (the
+// 30px icon's own height + 8px margin-bottom = 38) — no auto-fit/shrink of
+// any kind; an oversized card shows a warning in the editor instead (see
+// teamPerformanceCardOverflow below).
 function swItemsHtml(items, positive) {
   const color = positive ? '#4ade80' : '#f87171';
   const bg = positive ? 'rgba(34,197,94,0.14)' : 'rgba(239,68,68,0.14)';
   const sym = positive ? '+' : '&minus;';
-  return items.map(s => `<div style="display:flex;align-items:center;gap:12px;margin-bottom:34px;">
+  return items.map(s => `<div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;">
       <span style="width:30px;height:30px;border-radius:50%;background:${bg};color:${color};display:flex;align-items:center;
           justify-content:center;font-size:16px;font-weight:800;flex-shrink:0;">${sym}</span>
       <span style="font-size:20px;font-weight:700;color:#e4e9f4;line-height:1.2;">${esc(capWords(s, 8))}</span>
@@ -270,9 +271,12 @@ export function teamPerformanceCardOverflow(overlay) {
   const strengths = (overlay.strengths || []).filter(s => s.trim());
   const weaknesses = (overlay.weaknesses || []).filter(s => s.trim());
   const linesFor = (words, wordsPerLine) => (words ? Math.max(1, Math.ceil(words / wordsPerLine)) : 0);
-  const psWords = overlay.showPlayingStyle ? Math.min(wordsOf(styleText).length, 90) : 0;
+  // No word cap any more — the export always shows the full text (item 3:
+  // never truncate on export, the 90-word guideline is editor-only), so
+  // the overflow estimate must use the real, uncapped word count too.
+  const psWords = overlay.showPlayingStyle ? wordsOf(styleText).length : 0;
   const psNaturalH = overlay.showPlayingStyle ? (32 + linesFor(psWords, 9) * 24 * 1.4) : 0;
-  const itemH = (text) => 34 + linesFor(Math.min(wordsOf(text).length, 8), 5) * 20 * 1.2;
+  const itemH = (text) => 8 + Math.max(30, linesFor(Math.min(wordsOf(text).length, 8), 5) * 20 * 1.2);
   const colNaturalH = (items) => 36 + (items.length ? items.reduce((s, t) => s + itemH(t), 0) : 22);
   const swColH = showSW ? Math.max(
     overlay.showStrengths ? colNaturalH(strengths) : 0,
@@ -399,11 +403,12 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   // more; an oversized card shows a warning in the editor instead of
   // resizing (see teamPerformanceCardOverflow below, used by the page
   // component).
+  const styleLabel = (overlay.playingStyleLabel || '').trim() || 'Overview';
   let cardInner = '';
   if (overlay.showPlayingStyle) {
     cardInner += `<div>
-        <div style="font-size:30px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.06em;margin-bottom:12px;">Playing style</div>
-        <div style="font-size:24px;font-weight:700;color:#e4e9f4;line-height:1.4;">${styleText ? esc(capWords(styleText, 90)) : '<span style="color:#4b5468;font-size:20px;font-weight:600;">No playing style written yet.</span>'}</div>
+        <div style="font-size:30px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.06em;margin-bottom:12px;">${esc(styleLabel)}</div>
+        <div style="font-size:24px;font-weight:700;color:#e4e9f4;line-height:1.4;">${styleText ? esc(styleText) : '<span style="color:#4b5468;font-size:20px;font-weight:600;">No playing style written yet.</span>'}</div>
       </div>`;
   }
   if (overlay.showPlayingStyle && showSW) {
@@ -475,9 +480,13 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   return container;
 }
 
-function WordCounter({ count, max }) {
+// `noTrim`: this field is never truncated on export any more (just a
+// guideline for the editor) — the message says so instead of the usual
+// "will be trimmed", which would be false for it.
+function WordCounter({ count, max, noTrim }) {
   const over = count > max;
-  return <span style={{ fontSize: 10, fontWeight: 700, color: over ? '#f87171' : '#5b6478', marginLeft: 6 }}>{count}/{max} words{over ? ' — over limit, will be trimmed' : ''}</span>;
+  const overText = noTrim ? ' — long, consider trimming for readability (shown in full either way)' : ' — over limit, will be trimmed';
+  return <span style={{ fontSize: 10, fontWeight: 700, color: over ? '#f87171' : '#5b6478', marginLeft: 6 }}>{count}/{max} words{over ? overText : ''}</span>;
 }
 
 export default function TeamPerformancePage({ players, allTeams, initialTeam, onClose, onBack }) {
@@ -574,11 +583,14 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
         {team && (
           <>
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Playing style (max 90 words)</label>
+              <label style={UI.label}>Section title (default "Overview")</label>
+              <input style={{ ...UI.input, marginBottom: 8 }} value={overlay.playingStyleLabel}
+                onChange={e => patch({ playingStyleLabel: e.target.value })} placeholder="Overview" />
+              <label style={UI.label}>Body text (suggested max 90 words — never truncated on export)</label>
               <textarea style={{ ...UI.input, minHeight: 60, resize: 'vertical', fontFamily: 'inherit' }}
                 value={overlay.playingStyle} onChange={e => patch({ playingStyle: e.target.value })}
                 placeholder="e.g. Direct, vertical build-up in a medium-high defensive block." />
-              <WordCounter count={styleWordCount} max={90} />
+              <WordCounter count={styleWordCount} max={90} noTrim />
             </div>
 
             {cardOverflow && (
