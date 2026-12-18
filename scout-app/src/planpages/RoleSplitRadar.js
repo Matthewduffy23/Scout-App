@@ -120,27 +120,21 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
     return idx === -1 ? [s] : [s.slice(0, idx), s.slice(idx + 1)];
   };
   wedges.forEach(wd => {
-    // Every label sits on its own slice's centre angle, just outside the
-    // dial — always anchored by which half it's on (team reads leftward,
-    // role rightward), so it never drifts toward its neighbour's slice.
-    // Wedges whose centre angle is within 30° of straight up/down (0°/360°
-    // or 180°) sit almost directly above/below the centre, where the usual
-    // labelR point can land close enough to the vertical divider that two
-    // opposite-half labels' text boxes reach toward each other — those get
-    // pushed further out radially AND clamped to at least 12px clear of the
-    // divider line (x = cx) on their own side, instead of just anchored.
+    // Every label sits on its own slice's centre angle, at the same labelR
+    // radius, just outside the dial — always anchored by which half it's on
+    // (team reads leftward, role rightward), so it never drifts toward its
+    // neighbour's slice. No special-case offset for any wedge: a wedge
+    // whose centre angle sits near the vertical divider (close to 0°/180°)
+    // gets the same placement as every other wedge — if that risks two
+    // opposite-half labels' text reaching toward each other, the fix is a
+    // shorter wrap (2 lines) on just those labels, not moving the point.
+    const anchor = anchorFor(wd.side);
+    const [x, y] = pt(wd.centre, labelR);
     const angNorm = ((wd.centre % 360) + 360) % 360;
     const distTop = Math.min(angNorm, 360 - angNorm);
     const distBottom = Math.abs(angNorm - 180);
     const nearVertical = Math.min(distTop, distBottom) <= 30;
-    const anchor = anchorFor(wd.side);
-    const r = nearVertical ? labelR * 1.15 : labelR;
-    let [x, y] = pt(wd.centre, r);
-    if (nearVertical) {
-      const MIN_CLEARANCE = 12;
-      x = wd.side === 'team' ? Math.min(x, cx - MIN_CLEARANCE) : Math.max(x, cx + MIN_CLEARANCE);
-    }
-    const lines = wrapLabel(String(wd.label));
+    const lines = wrapLabel(String(wd.label), nearVertical ? 8 : 14);
     const lineH = labelFontSize * 1.05;
     const startY = y + 5 - (lines.length > 1 ? lineH / 2 : 0);
     const tspans = lines.map((ln, li) => `<tspan x="${x.toFixed(1)}" dy="${li === 0 ? 0 : lineH}">${ln}</tspan>`).join('');

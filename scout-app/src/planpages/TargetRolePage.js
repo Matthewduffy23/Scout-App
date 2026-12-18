@@ -97,15 +97,15 @@ export const TARGET_ROLE_OVERFLOW_WARN_WORDS = 300;
 
 // A label/text row (In Possession / Out of Possession / Finances & Age,
 // titles themselves editable) — pink uppercase 18px label, white body —
-// omitted entirely when blank. `scale` shrinks the body text a little when
-// the card's total word count runs long, so long text never overlaps the
-// section below it instead of just overflowing the card.
-function fieldRowHtml(label, text, maxWords, scale, fontSize = 24, lineHeight = 1.36) {
+// omitted entirely when blank. `fontSize` is chosen by the caller (see
+// buildTargetRoleElement's fieldFontSize stepping), so long text never
+// overlaps the section below it instead of just overflowing the card.
+function fieldRowHtml(label, text, maxWords, fontSize, lineHeight) {
   const words = capWords(text, maxWords);
   if (!words) return '';
-  return `<div style="margin-bottom:${Math.round(24 * scale)}px;">
+  return `<div style="margin-bottom:24px;">
       <div style="font-size:18px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.05em;margin-bottom:7px;">${esc(label)}</div>
-      <div style="font-size:${Math.round(fontSize * scale)}px;color:#e4e9f4;line-height:${lineHeight};font-weight:600;">${esc(words)}</div>
+      <div style="font-size:${fontSize}px;color:#e4e9f4;line-height:${lineHeight};font-weight:600;">${esc(words)}</div>
     </div>`;
 }
 // Profile Snapshot strip — small key/value items in a fixed 3-column grid,
@@ -204,44 +204,47 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
   const linesFor = (words, wordsPerLine) => (words ? Math.max(1, Math.ceil(words / wordsPerLine)) : 0);
   const roleLines = linesFor(Math.min(wordsOf(profile.role).length, 40), 7);
   const roleNaturalH = roleWords ? (roleLines * 28 * 1.32 + 28) : 0;
-  // Snapshot's own item font sizes are hardcoded (not multiplied by `scale`
-  // below), so — like Team Performance's key-numbers table — this block's
-  // height is FIXED overhead, not something the shrink-to-fit lever shrinks.
-  // Its 3-column grid (see snapshotItemHtml/snapshotHtml) makes its row
-  // count exactly ceil(itemCount/3) regardless of value text length, so this
-  // can be computed exactly rather than guessed at — assuming up to 2 lines
-  // per value (generous for a 1/3-card-width column) keeps it safe even when
-  // every value is a long phrase rather than a short number.
+  // Snapshot's own item font sizes are hardcoded, so — like Team
+  // Performance's key-numbers table — this block's height is FIXED
+  // overhead. Its 3-column grid (see snapshotItemHtml/snapshotHtml) makes
+  // its row count exactly ceil(itemCount/3) regardless of value text
+  // length, so this can be computed exactly rather than guessed at —
+  // assuming up to 2 lines per value (generous for a 1/3-card-width column)
+  // keeps it safe even when every value is a long phrase rather than a
+  // short number.
   const snapshotItemsCount = ['age', 'budget', 'contract', 'foot', 'priority'].filter(f => String(profile[f] || '').trim()).length;
   const snapshotRows = Math.ceil(snapshotItemsCount / 3);
   const snapshotRowH = 12.5 + 4 + 19 * 1.25 * 2;
   const snapshotFixedH = snapshotItemsCount ? (snapshotRows * snapshotRowH + (snapshotRows - 1) * 16 + 26 + 22) : 0;
-  const fieldNaturalH = (text, maxWords, fontSize, lineHeight, wordsPerLine) => {
-    const words = Math.min(wordsOf(text).length, maxWords);
-    if (!words) return 0;
-    return 18 + 7 + linesFor(words, wordsPerLine) * fontSize * lineHeight + 24;
-  };
-  const rowsNaturalH = fieldNaturalH(profile.inPossession, 60, 21, 1.5, 10)
-    + fieldNaturalH(profile.outOfPossession, 60, 21, 1.5, 10)
-    + fieldNaturalH(profile.financesAge, 60, 24, 1.36, 9);
   const listItemNaturalH = (text) => linesFor(Math.min(wordsOf(text).length, 6), 4) * 22 * 1.2 + 14;
   const listColNaturalH = (items) => 28 + (items.length ? items.reduce((s, t) => s + listItemNaturalH(t), 0) : 22);
   const listsNaturalH = (mustHaves.length || niceToHaves.length)
     ? (10 + Math.max(listColNaturalH(mustHaves), listColNaturalH(niceToHaves)))
     : 0;
-  // snapshotFixedH is NOT part of the scalable total (see comment above) —
-  // dividing it into `scale` the way the other three blocks' heights are
-  // undercounted how little a long Age/Budget/Contract/Foot set actually
-  // shrinks, which is what let a full must-haves/nice-to-haves list run off
-  // the bottom of the card even though the simple total-vs-budget check said
-  // there was room.
+  // Role brief, snapshot strip and the must/nice-to-have lists always render
+  // at full size (they must stay fully visible) and use the full available
+  // card height. Only the three field bodies below (In Possession/Out of
+  // Possession/Finances & Age) give ground, together, in 1px steps down to
+  // an 18px floor, when there isn't room left for all of them at 20px —
+  // replacing the old everything-shrinks scale factor, which over-shrank
+  // these three and left blank space at the bottom of the card instead of
+  // using it.
+  const FIELD_LH = 1.45;
+  const fieldNaturalH = (text, maxWords, fontSize, lineHeight, wordsPerLine) => {
+    const words = Math.min(wordsOf(text).length, maxWords);
+    if (!words) return 0;
+    return 18 + 7 + linesFor(words, wordsPerLine) * fontSize * lineHeight + 24;
+  };
+  const fieldsNaturalH = (fontSize) => fieldNaturalH(profile.inPossession, 60, fontSize, FIELD_LH, 10)
+    + fieldNaturalH(profile.outOfPossession, 60, fontSize, FIELD_LH, 10)
+    + fieldNaturalH(profile.financesAge, 60, fontSize, FIELD_LH, 9);
   const availH = cardH - 76; // card's own 38px top+bottom padding
-  const availForScalable = availH - snapshotFixedH;
-  const requiredScalable = roleNaturalH + rowsNaturalH + listsNaturalH;
-  const scale = requiredScalable > availForScalable ? Math.max(0.5, availForScalable / requiredScalable) : 1;
+  const availForFields = availH - snapshotFixedH - roleNaturalH - listsNaturalH;
+  let fieldFontSize = 20;
+  while (fieldFontSize > 18 && fieldsNaturalH(fieldFontSize) > availForFields) fieldFontSize--;
   const roleHtml = roleWords
-    ? `<div style="border-left:4px solid ${PINK};padding-left:22px;margin-bottom:${Math.round(28 * scale)}px;">
-         <div style="font-size:${Math.round(28 * scale)}px;font-weight:800;color:#fff;line-height:1.32;">${esc(roleWords)}</div>
+    ? `<div style="border-left:4px solid ${PINK};padding-left:22px;margin-bottom:28px;">
+         <div style="font-size:28px;font-weight:800;color:#fff;line-height:1.32;">${esc(roleWords)}</div>
        </div>`
     : '';
 
@@ -253,29 +256,29 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
     snapshotItemHtml('Priority', profile.priority, profile.priorityColor),
   ].filter(Boolean);
   const snapshotHtml = snapshotItems.length
-    ? `<div style="display:grid;grid-template-columns:repeat(3,1fr);column-gap:24px;row-gap:16px;margin-bottom:${Math.round(26 * scale)}px;padding-bottom:${Math.round(22 * scale)}px;border-bottom:1px solid rgba(255,255,255,0.1);">${snapshotItems.join('')}</div>`
+    ? `<div style="display:grid;grid-template-columns:repeat(3,1fr);column-gap:24px;row-gap:16px;margin-bottom:26px;padding-bottom:22px;border-bottom:1px solid rgba(255,255,255,0.1);">${snapshotItems.join('')}</div>`
     : '';
 
   const rowsHtml = [
-    fieldRowHtml((profile.inPossessionLabel || '').trim() || 'In possession', profile.inPossession, 60, scale, 21, 1.5),
-    fieldRowHtml((profile.outOfPossessionLabel || '').trim() || 'Out of possession', profile.outOfPossession, 60, scale, 21, 1.5),
+    fieldRowHtml((profile.inPossessionLabel || '').trim() || 'In possession', profile.inPossession, 60, fieldFontSize, FIELD_LH),
+    fieldRowHtml((profile.outOfPossessionLabel || '').trim() || 'Out of possession', profile.outOfPossession, 60, fieldFontSize, FIELD_LH),
     // Finances & age: its structured fields now live in the snapshot strip
     // above (Age/Budget/Contract) — this free-text block stays only as an
     // optional extra, same as before, rendered when there's still something
     // typed into it.
-    fieldRowHtml((profile.financesAgeLabel || '').trim() || 'Finances & age', profile.financesAge, 60, scale),
+    fieldRowHtml((profile.financesAgeLabel || '').trim() || 'Finances & age', profile.financesAge, 60, fieldFontSize, FIELD_LH),
   ].filter(Boolean).join('');
 
   const mustHavesLabel = (profile.mustHavesLabel || '').trim() || 'Must-haves';
   const niceToHavesLabel = (profile.niceToHavesLabel || '').trim() || 'Nice-to-haves';
-  const listsHtml = (mustHaves.length || niceToHaves.length) ? `<div style="display:flex;gap:40px;margin-top:${Math.round(10 * scale)}px;">
+  const listsHtml = (mustHaves.length || niceToHaves.length) ? `<div style="display:flex;gap:40px;margin-top:10px;">
       <div style="flex:1;min-width:0;">
         <div style="font-size:16px;font-weight:800;color:#fff;text-transform:uppercase;letter-spacing:.05em;margin-bottom:12px;">${esc(mustHavesLabel)}</div>
-        ${mustHaves.length ? mustHaves.map(t => listRowHtml(capWords(t, 6), '&#10003;', '#4ade80', scale)).join('') : '<span style="color:#4b5468;font-size:18px;">None set.</span>'}
+        ${mustHaves.length ? mustHaves.map(t => listRowHtml(capWords(t, 6), '&#10003;', '#4ade80', 1)).join('') : '<span style="color:#4b5468;font-size:18px;">None set.</span>'}
       </div>
       <div style="flex:1;min-width:0;">
         <div style="font-size:16px;font-weight:800;color:#8b96ad;text-transform:uppercase;letter-spacing:.05em;margin-bottom:12px;">${esc(niceToHavesLabel)}</div>
-        ${niceToHaves.length ? niceToHaves.map(t => listRowHtml(capWords(t, 6), '&#43;', '#93c5fd', scale)).join('') : '<span style="color:#4b5468;font-size:18px;">None set.</span>'}
+        ${niceToHaves.length ? niceToHaves.map(t => listRowHtml(capWords(t, 6), '&#43;', '#93c5fd', 1)).join('') : '<span style="color:#4b5468;font-size:18px;">None set.</span>'}
       </div>
     </div>` : '';
 

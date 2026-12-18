@@ -36,10 +36,10 @@ function perfHeaderHtml(team) {
       <div style="position:absolute;left:${PAGE_MARGIN_X}px;top:24px;font-size:58px;font-weight:800;color:${PINK};
                   text-transform:uppercase;letter-spacing:-.5px;line-height:1;">${esc(team.season || '')} Performance</div>
       <div style="position:absolute;right:${PAGE_MARGIN_X}px;top:16px;display:flex;align-items:center;gap:14px;">
-        <div>
-          <div style="font-size:28px;font-weight:800;color:#fff;text-align:right;">${esc(team.team)}</div>
-          <div style="margin-top:4px;display:flex;align-items:center;justify-content:flex-end;gap:7px;">
-            <span style="font-size:18px;color:#9aa3b8;font-weight:600;">${sub}</span>${badgeHtml}
+        <div style="text-align:right;">
+          <div style="font-size:28px;font-weight:800;color:#fff;line-height:1;">${esc(team.team)}</div>
+          <div style="margin-top:7px;display:flex;align-items:center;justify-content:flex-end;gap:8px;">
+            <span style="font-size:18px;color:#9aa3b8;font-weight:600;line-height:1;">${sub}</span>${badgeHtml}
           </div>
         </div>
         ${crestHtml}
@@ -55,13 +55,18 @@ function statStripItemHtml(value, valueColor, label) {
       <div style="margin-top:8px;font-size:16px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#8b96ad;">${label}</div>
     </div>`;
 }
+// Same percentile formula as the radar's own reference rings
+// (planStore.js's performanceRankPercentile) and the same ramp as the radar
+// slices (TeamReport.js's radarColor) — so a Key Numbers rank or a
+// Position/xPosition rank reads the identical colour a radar slice at that
+// percentile would.
+function rankPercentile(rank, size) {
+  if (!rank || !size || size < 2) return null;
+  return Math.max(0, Math.min(100, ((size - rank) / (size - 1)) * 100));
+}
 function rankColor(rank, size) {
-  if (!rank || !size) return '#fff';
-  const frac = (rank - 1) / size;
-  if (frac < 0.25) return '#22c55e';
-  if (frac < 0.5) return '#eab308';
-  if (frac < 0.75) return '#f97316';
-  return '#ef4444';
+  const p = rankPercentile(rank, size);
+  return p == null ? '#fff' : radarColor(p);
 }
 function ordinal(n) {
   const s = ['th', 'st', 'nd', 'rd'], v = n % 100;
@@ -257,9 +262,9 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   // 22px for each Strengths/Weaknesses item) — wider than when a 36px inner
   // panel padding on every edge ate into both.
   const linesFor = (words, wordsPerLine) => (words ? Math.max(1, Math.ceil(words / wordsPerLine)) : 0);
-  const psWords = overlay.showPlayingStyle ? Math.min(wordsOf(styleText).length, 40) : 0;
+  const psWords = overlay.showPlayingStyle ? Math.min(wordsOf(styleText).length, 50) : 0;
   const psLines = linesFor(psWords, 9);
-  const psNaturalH = overlay.showPlayingStyle ? (32 + psLines * 24 * 1.46) : 0;
+  const psNaturalH = overlay.showPlayingStyle ? (32 + psLines * 25 * 1.46) : 0;
   const itemH = (text) => 14 + linesFor(Math.min(wordsOf(text).length, 8), 5) * 22 * 1.2;
   const colNaturalH = (items) => 36 + (items.length ? items.reduce((s, t) => s + itemH(t), 0) : 22);
   const swColH = showSW ? Math.max(
@@ -343,8 +348,8 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   let cardInner = '';
   if (overlay.showPlayingStyle) {
     cardInner += `<div>
-        <div style="font-size:20px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.06em;margin-bottom:${Math.round(12 * scale)}px;">Playing style</div>
-        <div style="font-size:${Math.round(24 * scale)}px;font-weight:700;color:#e4e9f4;line-height:1.46;">${styleText ? esc(capWords(styleText, 40)) : '<span style="color:#4b5468;font-size:20px;font-weight:600;">No playing style written yet.</span>'}</div>
+        <div style="font-size:24px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.06em;margin-bottom:${Math.round(12 * scale)}px;">Playing style</div>
+        <div style="font-size:${Math.round(25 * scale)}px;font-weight:700;color:#e4e9f4;line-height:1.46;">${styleText ? esc(capWords(styleText, 50)) : '<span style="color:#4b5468;font-size:20px;font-weight:600;">No playing style written yet.</span>'}</div>
       </div>`;
   }
   if (overlay.showPlayingStyle && showSW) {
@@ -516,11 +521,11 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
         {team && (
           <>
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Playing style (max 40 words)</label>
+              <label style={UI.label}>Playing style (max 50 words)</label>
               <textarea style={{ ...UI.input, minHeight: 60, resize: 'vertical', fontFamily: 'inherit' }}
                 value={overlay.playingStyle} onChange={e => patch({ playingStyle: e.target.value })}
                 placeholder="e.g. Direct, vertical build-up in a medium-high defensive block." />
-              <WordCounter count={styleWordCount} max={40} />
+              <WordCounter count={styleWordCount} max={50} />
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
