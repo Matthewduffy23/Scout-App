@@ -6,12 +6,13 @@
 // 12-metric list), with optional dashed reference lines for the league's
 // automatic-promotion/play-off/relegation bands. Same sidebar-editor +
 // PNG-only-preview convention as ExecutiveSummary.js/PositionReview.js.
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { MONTSERRAT_EMBED_CSS, teamCrest, leagueLogo, leagueFlag, leagueDisplayName } from '../cardAssets';
 import { useIsMobile, deliverPng } from '../utils';
 import { esc, UI, radarRowsSvg, radarColor, rawMetric, preloadImages, setSharedImageMap } from '../TeamReport';
 import { CANVA_W, CANVA_H } from '../Pitch';
 import { PAGE_MARGIN_X } from '../recruitmentShared';
+import { ALL_SEASONS } from '../constants';
 import { teamPerformanceStore, emptyPerformanceOverlay, performanceRadarRows, performanceRankPercentile, PERFORMANCE_METRIC_LABELS } from './planStore';
 
 const W = CANVA_W, H = CANVA_H;
@@ -34,7 +35,7 @@ function measureTextWidth(text, font) {
   return ctx.measureText(s).width;
 }
 
-function perfHeaderHtml(team) {
+function perfHeaderHtml(team, overlay) {
   const crestUrl = teamCrest(team.team);
   const logoUrl = leagueLogo(team.league);
   const flagUrl = leagueFlag(team.league);
@@ -45,9 +46,13 @@ function perfHeaderHtml(team) {
   const crestHtml = crestUrl ? `<img src="${esc(crestUrl)}" style="width:52px;height:52px;object-fit:contain;" />` : '';
   const games = team.matches != null ? `${team.matches} games` : null;
   const sub = [leagueName, games, 'percentile vs league clubs'].filter(Boolean).join(' &middot; ');
+  // Blank pageTitle auto-fills "<season> Performance" (renders uppercase,
+  // so "2024-25 PERFORMANCE") and tracks the season picker; typing one's
+  // own title freezes it against further season changes.
+  const titleText = (overlay.pageTitle || '').trim() || `${team.season || ''} Performance`;
   return `<div style="position:absolute;left:0;top:0;width:${W}px;height:150px;">
       <div style="position:absolute;left:${PAGE_MARGIN_X}px;top:24px;font-size:58px;font-weight:800;color:${PINK};
-                  text-transform:uppercase;letter-spacing:-.5px;line-height:1;">${esc(team.season || '')} Performance</div>
+                  text-transform:uppercase;letter-spacing:-.5px;line-height:1;">${esc(titleText)}</div>
       <div style="position:absolute;right:${PAGE_MARGIN_X}px;top:16px;display:flex;align-items:center;gap:14px;">
         <div style="text-align:right;">
           <div style="font-size:28px;font-weight:800;color:#fff;line-height:1;">${esc(team.team)}</div>
@@ -470,7 +475,7 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
     <div id="tp-root" style="width:${W}px;height:${H}px;position:relative;overflow:hidden;
                 background:${BG};font-family:'Montserrat',sans-serif;color:#fff;">
       <style>${MONTSERRAT_EMBED_CSS}</style>
-      ${perfHeaderHtml(team)}
+      ${perfHeaderHtml(team, overlay)}
       ${snapshotHtml}
       ${keyNumbersHtml}
       ${leftCardHtml}
@@ -491,7 +496,32 @@ function WordCounter({ count, max, noTrim }) {
 
 export default function TeamPerformancePage({ players, allTeams, initialTeam, onClose, onBack }) {
   const isMobile = useIsMobile();
-  const team = initialTeam;
+  const norm = (l) => String(l || '').trim().replace(/\.$/, '').toLowerCase();
+  // Every season this team has its own row for, newest first (ALL_SEASONS'
+  // own order) — the picker below switches which of these rows feeds the
+  // whole page (stat strip, key numbers, ranks, radar, reference rings all
+  // read off `team` directly or off `allTeams` pooled by team.league +
+  // team.season, so swapping the row is the entire reload).
+  const teamSeasons = useMemo(() => {
+    if (!initialTeam) return [];
+    const have = new Set((allTeams || [])
+      .filter(t => String(t.team).toLowerCase() === String(initialTeam.team).toLowerCase() && norm(t.league) === norm(initialTeam.league))
+      .map(t => String(t.season)));
+    const ordered = ALL_SEASONS.filter(s => have.has(s));
+    have.forEach(s => { if (!ordered.includes(s)) ordered.push(s); });
+    return ordered;
+  }, [allTeams, initialTeam]);
+  const [selectedSeason, setSelectedSeason] = useState(initialTeam && initialTeam.season);
+  useEffect(() => {
+    setSelectedSeason(initialTeam && initialTeam.season);
+  }, [initialTeam && initialTeam.team, initialTeam && initialTeam.league]);
+  const team = useMemo(() => {
+    if (!initialTeam) return initialTeam;
+    if (!selectedSeason || String(selectedSeason) === String(initialTeam.season)) return initialTeam;
+    return (allTeams || []).find(t => String(t.team).toLowerCase() === String(initialTeam.team).toLowerCase()
+      && norm(t.league) === norm(initialTeam.league) && String(t.season) === String(selectedSeason)) || initialTeam;
+  }, [allTeams, initialTeam, selectedSeason]);
+
   const [overlay, setOverlay] = useState(emptyPerformanceOverlay());
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
@@ -500,7 +530,7 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
     if (!team) return;
     const saved = teamPerformanceStore.load(team);
     setOverlay(saved ? { ...emptyPerformanceOverlay(), ...saved } : emptyPerformanceOverlay());
-  }, [team && team.team, team && team.league, team && team.season]);
+  }, [team && team.team, team && team.league]);
 
   const patch = (p) => setOverlay(o => ({ ...o, ...p }));
   const save = () => { if (team) teamPerformanceStore.save(team, overlay); };
@@ -582,6 +612,16 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
 
         {team && (
           <>
+            <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
+              <label style={UI.label}>Season — reloads the stat strip, key numbers, ranks, radar and reference rings</label>
+              <select style={UI.select} value={String(team.season)} onChange={e => setSelectedSeason(e.target.value)}>
+                {teamSeasons.map(s => <option key={s} value={s}>{s}</option>)}
+              </select>
+              <label style={{ ...UI.label, marginTop: 8 }}>Page title (blank = "{String(team.season || '')} Performance", follows the season)</label>
+              <input style={{ ...UI.input }} value={overlay.pageTitle}
+                onChange={e => patch({ pageTitle: e.target.value })} placeholder={`${team.season || ''} Performance`} />
+            </div>
+
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
               <label style={UI.label}>Section title (default "Overview")</label>
               <input style={{ ...UI.input, marginBottom: 8 }} value={overlay.playingStyleLabel}

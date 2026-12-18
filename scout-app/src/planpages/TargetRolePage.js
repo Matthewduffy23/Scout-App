@@ -20,12 +20,32 @@ import { useIsMobile, deliverPng } from '../utils';
 import { esc, UI, preloadImages, setSharedImageMap } from '../TeamReport';
 import { CANVA_W, CANVA_H, FORMATIONS } from '../Pitch';
 import { PRIORITY, GROUP_ORDER, GROUP_LABELS, positionReviewStore, PAGE_MARGIN_X } from '../recruitmentShared';
+import { SEASON_RECENCY_ORDER, hasMetrics } from '../constants';
 import { splitRoleRadarSvg, splitRadarLegendHtml } from './RoleSplitRadar';
 import { teamStyleRadarData, roleDemandRadarData, rolePlayerRadarData, ROLE_GROUP_LABELS } from './roleRadarConfig';
 import { targetRoleStore, emptyTargetRoleProfile } from './planStore';
 
 const W = CANVA_W, H = CANVA_H;
 const BG = '#0a0f1c', PINK = '#ff66c4';
+
+// Every season a player has real metrics for, most recent first — same
+// recency rule constants.js's latestSeasonDetail itself walks, so a blank
+// "use the default" picker selection always lands on the same season that
+// function would have picked.
+function rolePlayerSeasons(player) {
+  if (!player || !player.seasonsDetail) return [];
+  const seen = new Set();
+  const ordered = [];
+  SEASON_RECENCY_ORDER.forEach(s => {
+    if (seen.has(s)) return;
+    seen.add(s);
+    if (hasMetrics(player.seasonsDetail[s])) ordered.push(s);
+  });
+  Object.keys(player.seasonsDetail).forEach(s => {
+    if (!seen.has(s) && hasMetrics(player.seasonsDetail[s])) { seen.add(s); ordered.push(s); }
+  });
+  return ordered;
+}
 
 // Position Review's 6 groups -> this app's role-radar groups (posToRk shape).
 const GROUP_TO_ROLE = { GK: 'GK', CB: 'CB', FB: 'FB', CM: 'CM', 'AM/W': 'ATT', ST: 'CF' };
@@ -435,16 +455,24 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
     ? (players || []).find(p => p.name === profile.rolePlayerName && p.team === profile.rolePlayerTeam
         && p.league === profile.rolePlayerLeague && String(p.season) === String(profile.rolePlayerSeason))
     : null;
-  const roleRows = (rolePlayer ? rolePlayerRadarData(rolePlayer, players, rGroup) : roleDemandRadarData(team, allTeams, players, rGroup))
+  // Which of the player's own seasons to show — blank (or a season he no
+  // longer has data for) falls back to his most recent, same recency rule
+  // as everywhere else (rolePlayerSeasons above).
+  const rolePlayerSeasonChoices = rolePlayer ? rolePlayerSeasons(rolePlayer) : [];
+  const rolePlayerDisplaySeason = rolePlayer
+    ? ((profile.rolePlayerDisplaySeason && rolePlayerSeasonChoices.includes(profile.rolePlayerDisplaySeason))
+        ? profile.rolePlayerDisplaySeason : rolePlayerSeasonChoices[0])
+    : null;
+  const roleRows = (rolePlayer ? rolePlayerRadarData(rolePlayer, players, rGroup, rolePlayerDisplaySeason) : roleDemandRadarData(team, allTeams, players, rGroup))
     .map(r => [r.label.toUpperCase(), r.pct]);
-  const roleHeadingText = rolePlayer ? rolePlayer.name : 'Role Demand';
+  const roleHeadingText = rolePlayer ? `${rolePlayer.name} ${rolePlayerDisplaySeason || ''}`.trim() : 'Role Demand';
   const headingHtml = `<div style="position:absolute;left:${radarX}px;top:${headingY}px;width:${radarSize}px;display:flex;justify-content:space-between;">
       <span style="font-size:24px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.04em;">Team Style</span>
       <span style="font-size:24px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.04em;">${esc(roleHeadingText)}</span>
     </div>`;
   const legendY = radarY + radarSize + 20;
   const defaultCaption = rolePlayer
-    ? `Team style vs ${rolePlayer.name}'s own percentiles on the same ${ROLE_GROUP_LABELS[rGroup] || ''} metrics`
+    ? `Team style vs ${roleHeadingText}'s own percentiles on the same ${ROLE_GROUP_LABELS[rGroup] || ''} metrics`
     : `Team style and role demands vs ${leagueName} ${ROLE_GROUP_LABELS[rGroup] || ''}s`;
   const captionText = (profile.captionText && profile.captionText.trim()) ? profile.captionText.trim() : defaultCaption;
   const altCrestUrl = usingAltTeam ? teamCrest(styleTeam.team) : '';
@@ -540,6 +568,12 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
     const q = rolePlayerQuery.trim().toLowerCase();
     return players.filter(p => String(p.name || '').toLowerCase().includes(q)).slice(0, 8);
   }, [players, rolePlayerQuery]);
+  const selectedRolePlayer = useMemo(() => {
+    if (!profile.rolePlayerName) return null;
+    return (players || []).find(p => p.name === profile.rolePlayerName && p.team === profile.rolePlayerTeam
+      && p.league === profile.rolePlayerLeague && String(p.season) === String(profile.rolePlayerSeason)) || null;
+  }, [players, profile.rolePlayerName, profile.rolePlayerTeam, profile.rolePlayerLeague, profile.rolePlayerSeason]);
+  const rolePlayerSeasonChoices = useMemo(() => rolePlayerSeasons(selectedRolePlayer), [selectedRolePlayer]);
 
   const patchProfile = (p) => { if (key) setStore(s => ({ ...s, [key]: { ...profile, ...p } })); };
   const setListItem = (field, i, value) => {
@@ -884,11 +918,22 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
                     )}
                   </>
                 ) : (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ fontSize: 11, color: '#60a5fa' }}>{profile.rolePlayerName} ({profile.rolePlayerTeam}, {profile.rolePlayerLeague} {profile.rolePlayerSeason})</span>
-                    <button onClick={() => patchProfile({ rolePlayerName: '', rolePlayerTeam: '', rolePlayerLeague: '', rolePlayerSeason: '' })}
-                      style={{ background: 'none', border: '1px solid #1e2d45', borderRadius: 5, color: '#f87171', fontSize: 10, padding: '1px 7px', cursor: 'pointer' }}>✕</button>
-                  </div>
+                  <>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span style={{ fontSize: 11, color: '#60a5fa' }}>{profile.rolePlayerName} ({profile.rolePlayerTeam}, {profile.rolePlayerLeague} {profile.rolePlayerSeason})</span>
+                      <button onClick={() => patchProfile({ rolePlayerName: '', rolePlayerTeam: '', rolePlayerLeague: '', rolePlayerSeason: '', rolePlayerDisplaySeason: '' })}
+                        style={{ background: 'none', border: '1px solid #1e2d45', borderRadius: 5, color: '#f87171', fontSize: 10, padding: '1px 7px', cursor: 'pointer' }}>✕</button>
+                    </div>
+                    {rolePlayerSeasonChoices.length > 0 && (
+                      <>
+                        <label style={{ ...UI.label, marginTop: 8 }}>Season (default latest: {rolePlayerSeasonChoices[0]})</label>
+                        <select style={UI.select} value={rolePlayerSeasonChoices.includes(profile.rolePlayerDisplaySeason) ? profile.rolePlayerDisplaySeason : rolePlayerSeasonChoices[0]}
+                          onChange={e => patchProfile({ rolePlayerDisplaySeason: e.target.value })}>
+                          {rolePlayerSeasonChoices.map(s => <option key={s} value={s}>{s}</option>)}
+                        </select>
+                      </>
+                    )}
+                  </>
                 )
               )}
             </div>

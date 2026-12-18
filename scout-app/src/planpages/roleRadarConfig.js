@@ -10,7 +10,7 @@
 import { posToRk } from '../constants';
 import { rawMetric } from '../TeamReport';
 import { currentSquadFor } from '../SquadDepth';
-import { latestSeasonDetail } from '../constants';
+import { latestSeasonDetail, hasMetrics } from '../constants';
 
 const dropPeriod = (l) => String(l || '').trim().replace(/\.$/, '').toLowerCase();
 
@@ -200,17 +200,21 @@ export function roleDemandRadarData(team, allTeams, players, roleGroup) {
 // percentiled against every other player in the same position group, league
 // and season (the same eligibility floor, MIN_MINUTES_SENIOR, as the team
 // side) — the ROLE DEMAND half's alternative to the team-average source.
-export function rolePlayerRadarData(player, players, roleGroup) {
+// `season` (optional, a key into player.seasonsDetail — e.g. "2021-22") lets
+// the ROLE DEMAND half show a specific past season's percentiles instead of
+// the player's latest; the pool is matched to that SAME season (so an old
+// season is compared fairly against the league as it was then), not every
+// pool player's own current one.
+export function rolePlayerRadarData(player, players, roleGroup, season) {
   const cfg = ROLE_CFG[roleGroup];
   if (!cfg || !player) return [];
-  const sd = latestSeasonDetail(player);
+  const sd = season ? (player.seasonsDetail || {})[season] : latestSeasonDetail(player);
   if (!sd) return cfg.aggLabels.map(label => ({ label, pct: 50 }));
   const mine = cfg.compute(sd);
-  const pool = (players || []).filter(p => posToRk(p.position) === roleGroup
-      && dropPeriod(p.league) === dropPeriod(player.league) && String(p.season) === String(player.season));
+  const pool = (players || []).filter(p => posToRk(p.position) === roleGroup);
   const rows = pool
-    .map(p => latestSeasonDetail(p))
-    .filter(s => s && (Number(s.minutes) || 0) >= MIN_MINUTES_SENIOR)
+    .map(p => (season ? (p.seasonsDetail || {})[season] : latestSeasonDetail(p)))
+    .filter(s => s && hasMetrics(s) && dropPeriod(s.league) === dropPeriod(sd.league) && (Number(s.minutes) || 0) >= MIN_MINUTES_SENIOR)
     .map(s => cfg.compute(s));
   return cfg.aggLabels.map(label => {
     const vals = rows.map(r => r[label]).filter(v => v != null);

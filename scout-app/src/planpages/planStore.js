@@ -115,6 +115,10 @@ export function performanceRankPercentile(team, allTeams, fromRank, toRank) {
 // ─── Team Performance overlay (typed fields + strengths/weaknesses chips) ──
 export function emptyPerformanceOverlay() {
   return {
+    // Page title — blank auto-fills "<season> Performance" and tracks the
+    // season picker; typing anything here freezes it against further
+    // season changes.
+    pageTitle: '',
     playingStyle: '', playingStyleLabel: '', strengths: ['', '', '', '', ''], weaknesses: ['', '', '', '', ''],
     radarMetrics: PERFORMANCE_METRICS.map(m => m[0]),
     showSnapshot: true, showKeyNumbers: true, showPlayingStyle: true, showStrengths: true, showWeaknesses: true,
@@ -226,6 +230,10 @@ export function emptyTargetRoleProfile() {
     // same role metrics instead (rolePlayer* identifies them uniquely).
     roleSource: 'demand',
     rolePlayerName: '', rolePlayerTeam: '', rolePlayerLeague: '', rolePlayerSeason: '',
+    // Which of the chosen player's own seasons the radar reads — blank
+    // means whichever season he has most recently played (same recency
+    // rule as everywhere else in the app, constants.js's latestSeasonDetail).
+    rolePlayerDisplaySeason: '',
     captionText: '',
   };
 }
