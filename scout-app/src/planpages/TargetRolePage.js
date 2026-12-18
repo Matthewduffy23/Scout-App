@@ -367,7 +367,7 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
         ${pr ? `<span style="padding:7px 18px;border-radius:8px;background:${pr.color};color:#1f2937;font-size:19px;font-weight:800;text-transform:uppercase;">${pr.label}</span>` : ''}
       </div>
       ${miniPitchHtmlBlock}
-      ${roleInTeamWords ? `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:92px;font-size:24px;font-weight:700;color:${(ink && ink.text !== '#ffffff') ? '#4b5563' : '#c8d0dc'};">${esc(roleInTeamWords)}</div>` : ''}
+      ${roleInTeamWords ? `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:92px;font-size:24px;font-weight:700;color:${(ink && ink.text !== '#ffffff') ? '#4b5563' : '#a3adbb'};">${esc(roleInTeamWords)}</div>` : ''}
       <div style="position:absolute;right:${PAGE_MARGIN_X}px;top:16px;display:flex;align-items:center;gap:14px;">
         <div>
           <div style="font-size:28px;font-weight:800;color:${ink ? ink.text : '#fff'};text-align:right;">${esc(team.team)}</div>
