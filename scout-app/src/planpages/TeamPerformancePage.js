@@ -21,6 +21,19 @@ const RING_COLOR_DEFAULT = '#38bdf8';
 function wordsOf(text) { return String(text || '').trim().split(/\s+/).filter(Boolean); }
 function capWords(text, n) { return wordsOf(text).slice(0, n).join(' '); }
 
+// Real canvas text measurement for the stat strip's shrink-to-fit (below) —
+// a long custom tile value (e.g. "Possession Based") must shrink to its own
+// tile's width rather than wrapping under the next tile.
+let _measureCanvas = null;
+function measureTextWidth(text, font) {
+  const s = String(text || '');
+  if (!s) return 0;
+  if (!_measureCanvas) _measureCanvas = document.createElement('canvas');
+  const ctx = _measureCanvas.getContext('2d');
+  ctx.font = font;
+  return ctx.measureText(s).width;
+}
+
 function perfHeaderHtml(team) {
   const crestUrl = teamCrest(team.team);
   const logoUrl = leagueLogo(team.league);
@@ -49,10 +62,19 @@ function perfHeaderHtml(team) {
 }
 
 // Clean stat strip — big number + small caption, no boxed tile around it.
-function statStripItemHtml(value, valueColor, label) {
-  return `<div>
-      <div style="font-size:42px;font-weight:800;line-height:1;color:${valueColor};">${esc(value)}</div>
-      <div style="margin-top:8px;font-size:16px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#8b96ad;">${label}</div>
+// `tileW` (fixed equal-width column, set by the caller) lets long free text
+// in a custom tile shrink to fit instead of wrapping under the next tile —
+// same font/weight/colour/caption styling either way.
+function statStripItemHtml(value, valueColor, label, tileW) {
+  const v = String(value ?? '');
+  let fontSize = 42;
+  if (tileW) {
+    const w = measureTextWidth(v, '800 42px Montserrat, sans-serif');
+    if (w > tileW) fontSize = Math.max(16, Math.floor((42 * tileW) / w));
+  }
+  return `<div style="min-width:0;overflow:hidden;">
+      <div style="font-size:${fontSize}px;font-weight:800;line-height:1;color:${valueColor};white-space:nowrap;">${esc(value)}</div>
+      <div style="margin-top:8px;font-size:16px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#8b96ad;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${label}</div>
     </div>`;
 }
 // Same percentile formula as the radar's own reference rings
@@ -246,9 +268,6 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
     keyRows = (overlay.keyNumberRows && overlay.keyNumberRows.length) ? overlay.keyNumberRows : defaultKeyNumberRows();
     tableH = tableHeadH + rowH * keyRows.length;
   }
-  const aboveBlocks = [overlay.showSnapshot && snapshotH, overlay.showKeyNumbers && tableH].filter(v => v);
-  const aboveSum = aboveBlocks.reduce((a, b) => a + b, 0);
-  const gapSlots = aboveBlocks.length + (showCard ? 1 : 0);
   // The card's hard floor is the legend's own top (legendY), not the page's
   // bottom margin — using the page bottom here under-shrank the card on a
   // full 5+5 strengths/weaknesses list, since legendY sits above it.
@@ -262,9 +281,9 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   // 22px for each Strengths/Weaknesses item) — wider than when a 36px inner
   // panel padding on every edge ate into both.
   const linesFor = (words, wordsPerLine) => (words ? Math.max(1, Math.ceil(words / wordsPerLine)) : 0);
-  const psWords = overlay.showPlayingStyle ? Math.min(wordsOf(styleText).length, 50) : 0;
+  const psWords = overlay.showPlayingStyle ? Math.min(wordsOf(styleText).length, 90) : 0;
   const psLines = linesFor(psWords, 9);
-  const psNaturalH = overlay.showPlayingStyle ? (32 + psLines * 25 * 1.46) : 0;
+  const psNaturalH = overlay.showPlayingStyle ? (32 + psLines * 26 * 1.46) : 0;
   const itemH = (text) => 14 + linesFor(Math.min(wordsOf(text).length, 8), 5) * 22 * 1.2;
   const colNaturalH = (items) => 36 + (items.length ? items.reduce((s, t) => s + itemH(t), 0) : 22);
   const swColH = showSW ? Math.max(
@@ -275,32 +294,56 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   const dividerNaturalH = (overlay.showPlayingStyle && showSW) ? 21 : 0;
   const cardNaturalH = showCard ? (psNaturalH + dividerNaturalH + swBlockNaturalH) : 0;
 
-  // If the natural (unscaled) total would run past 1080px, shrink spacing
-  // and text together (same lever as Target Role's own shrink-to-fit) so it
-  // fits instead of quietly clipping inside the card's overflow:hidden. The
-  // gap between stacked blocks is a fixed, consistent rhythm (~32px) rather
-  // than stretching to soak up whatever slack is left over.
-  // aboveSum (snapshot tiles + key-numbers table) renders at a FIXED size —
-  // it ignores `scale` entirely — so only the gaps and the card itself are
-  // actually shrinkable; solving for scale against the FULL requiredH
-  // (including aboveSum, as if it shrank too) used to under-shrink the card
-  // by exactly aboveSum's own share of the budget, which is what let a full
-  // 5+5 strengths/weaknesses list run past the card's bottom edge.
-  const availForScalable = availH - aboveSum;
-  const requiredScalable = gapSlots * 32 + cardNaturalH;
-  // Floor is low enough to actually prevent a clip on the worst real case
-  // (5 strengths + 5 weaknesses + a full 40-word playing style, all long) —
-  // a 0.72 floor still let that case run past the card's bottom edge.
-  const scale = requiredScalable > availForScalable ? Math.max(0.5, availForScalable / requiredScalable) : 1;
-  const gap = gapSlots > 0 ? Math.max(20, 32 * scale) : 32;
+  // Ordered list of the stacked sections that are actually visible — stat
+  // strip / key numbers table / the card (Playing Style + Strengths &
+  // Weaknesses) — snapshot tiles and the key-numbers table render at a
+  // FIXED size, only the card's own text shrinks. Each gap between two
+  // consecutive sections starts at a 32px rhythm, +16px extra right before
+  // the card (Playing Style sat too close under Key Numbers at the plain
+  // 32px gap).
+  const sections = [];
+  if (overlay.showSnapshot) sections.push({ h: snapshotH });
+  if (overlay.showKeyNumbers) sections.push({ h: tableH });
+  if (showCard) sections.push({ h: cardNaturalH, isCard: true });
+  const transitionCount = Math.max(0, sections.length - 1);
+  const baseGaps = [];
+  for (let i = 0; i < transitionCount; i++) baseGaps.push(32 + (sections[i + 1].isCard ? 16 : 0));
+  const naturalContentH = sections.reduce((s, sec) => s + sec.h, 0);
+  const baseGapTotal = baseGaps.reduce((a, b) => a + b, 0);
+  const slack = availH - (naturalContentH + baseGapTotal);
+  // No empty block at the bottom of the left column: when there's slack,
+  // the column fills all the way down to the legend's own top by growing
+  // every gap evenly, instead of leaving the leftover height unused. When
+  // there isn't enough room, gaps drop to a 20px floor first (the +16 card
+  // bonus goes with them — every pixel is needed for text then) before the
+  // card's own text shrinks (same lever as Target Role's own shrink-to-fit).
+  let gaps = baseGaps;
+  let scale = 1;
+  if (slack >= 0) {
+    if (transitionCount > 0) {
+      const extraPer = slack / transitionCount;
+      gaps = baseGaps.map(g => g + extraPer);
+    }
+  } else {
+    const flooredGaps = baseGaps.map(() => 20);
+    const nonCardH = naturalContentH - (showCard ? cardNaturalH : 0);
+    const availForCard = availH - nonCardH - flooredGaps.reduce((a, b) => a + b, 0);
+    // Floor is low enough to actually prevent a clip on the worst real case
+    // (5 strengths + 5 weaknesses + a full 90-word playing style, all long).
+    scale = cardNaturalH > 0 ? Math.max(0.5, Math.min(1, availForCard / cardNaturalH)) : 1;
+    gaps = flooredGaps;
+  }
 
   // Left column stacks whichever of snapshot / key-numbers is switched on,
   // each one shifting the next block up to close the gap instead of leaving
   // a hole where a hidden block used to sit. Neither is a boxed tile grid
   // any more — big numbers with small captions, and a thin-ruled table —
   // so the left side reads as one clean stats sheet, one consistent left
-  // margin (PAGE_MARGIN_X) and one consistent `gap` rhythm.
+  // margin (PAGE_MARGIN_X). `gaps` is consumed in the same visible order as
+  // `sections` above, so it lines up correctly whichever subset is shown.
   let y = bodyTop;
+  let gapIdx = 0;
+  const nextGap = () => (gaps[gapIdx++] ?? 32);
   let snapshotHtml = '';
   if (overlay.showSnapshot) {
     const posRank = team.pointsRank, leagueSize = team.leagueSize;
@@ -310,13 +353,20 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
     const xposText = (ov.xPosition && ov.xPosition.trim()) || (xposRank != null ? ordinal(xposRank) : '—');
     const wdlText = (ov.wdl && ov.wdl.trim()) || `${team.wins ?? '—'}-${team.draws ?? '—'}-${team.losses ?? '—'}`;
     const gfgaText = (ov.gfga && ov.gfga.trim()) || `${team.goalsFor ?? '—'}:${team.goalsAgainst ?? '—'}`;
-    snapshotHtml = `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${y}px;width:${cardW}px;display:flex;gap:54px;">
-        ${statStripItemHtml(posText, (ov.position && ov.position.trim()) ? '#fff' : rankColor(posRank, leagueSize), `Position / ${leagueSize || '—'}`)}
-        ${statStripItemHtml(xposText, (ov.xPosition && ov.xPosition.trim()) ? '#fff' : rankColor(xposRank, leagueSize), `xPosition / ${leagueSize || '—'}`)}
-        ${statStripItemHtml(wdlText, '#fff', 'W-D-L')}
-        ${statStripItemHtml(gfgaText, '#fff', 'GF:GA')}
+    const tileW = (cardW - 54 * 3) / 4;
+    const tile3 = overlay.statTile3Custom
+      ? statStripItemHtml(overlay.statTile3Value || '—', '#fff', overlay.statTile3Caption || 'STYLE', tileW)
+      : statStripItemHtml(wdlText, '#fff', 'W-D-L', tileW);
+    const tile4 = overlay.statTile4Custom
+      ? statStripItemHtml(overlay.statTile4Value || '—', '#fff', overlay.statTile4Caption || 'STYLE', tileW)
+      : statStripItemHtml(gfgaText, '#fff', 'GF:GA', tileW);
+    snapshotHtml = `<div style="position:absolute;left:${PAGE_MARGIN_X}px;top:${y}px;width:${cardW}px;display:grid;grid-template-columns:repeat(4,1fr);column-gap:54px;">
+        ${statStripItemHtml(posText, (ov.position && ov.position.trim()) ? '#fff' : rankColor(posRank, leagueSize), `Position / ${leagueSize || '—'}`, tileW)}
+        ${statStripItemHtml(xposText, (ov.xPosition && ov.xPosition.trim()) ? '#fff' : rankColor(xposRank, leagueSize), `xPosition / ${leagueSize || '—'}`, tileW)}
+        ${tile3}
+        ${tile4}
       </div>`;
-    y += snapshotH + gap;
+    y += snapshotH + nextGap();
   }
 
   let keyNumbersHtml = '';
@@ -333,7 +383,7 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
         </div>
         ${rowsHtml}
       </div>`;
-    y += tableH + gap;
+    y += tableH + nextGap();
   }
   const cardY = y;
 
@@ -343,13 +393,13 @@ export function buildTeamPerformanceElement({ team, allTeams, overlay }, opts = 
   // overlap. No boxed panel any more — flush with the stat strip/key
   // numbers table's own left edge (PAGE_MARGIN_X), not inset inside a
   // bordered card, so the whole left column reads as one column. The gap
-  // above this section is the stacking `gap` itself (~32px, same as every
-  // other section gap) — no extra top padding stacked on top of it.
+  // above this section is whichever of `gaps` precedes the card (see
+  // `sections` above) — no extra top padding stacked on top of it.
   let cardInner = '';
   if (overlay.showPlayingStyle) {
     cardInner += `<div>
         <div style="font-size:24px;font-weight:800;color:${PINK};text-transform:uppercase;letter-spacing:.06em;margin-bottom:${Math.round(12 * scale)}px;">Playing style</div>
-        <div style="font-size:${Math.round(25 * scale)}px;font-weight:700;color:#e4e9f4;line-height:1.46;">${styleText ? esc(capWords(styleText, 50)) : '<span style="color:#4b5468;font-size:20px;font-weight:600;">No playing style written yet.</span>'}</div>
+        <div style="font-size:${Math.round(26 * scale)}px;font-weight:700;color:#e4e9f4;line-height:1.46;">${styleText ? esc(capWords(styleText, 90)) : '<span style="color:#4b5468;font-size:20px;font-weight:600;">No playing style written yet.</span>'}</div>
       </div>`;
   }
   if (overlay.showPlayingStyle && showSW) {
@@ -521,11 +571,11 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
         {team && (
           <>
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
-              <label style={UI.label}>Playing style (max 50 words)</label>
+              <label style={UI.label}>Playing style (max 90 words)</label>
               <textarea style={{ ...UI.input, minHeight: 60, resize: 'vertical', fontFamily: 'inherit' }}
                 value={overlay.playingStyle} onChange={e => patch({ playingStyle: e.target.value })}
                 placeholder="e.g. Direct, vertical build-up in a medium-high defensive block." />
-              <WordCounter count={styleWordCount} max={50} />
+              <WordCounter count={styleWordCount} max={90} />
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
@@ -590,12 +640,44 @@ export default function TeamPerformancePage({ players, allTeams, initialTeam, on
               <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
                 <label style={UI.label}>Snapshot stats (blank = auto-filled from the team's own data)</label>
                 {[['position', `Position (auto: ${team.pointsRank != null ? ordinal(team.pointsRank) : '—'})`],
-                  ['xPosition', `xPosition (auto: ${team.xPointsRank != null ? ordinal(team.xPointsRank) : '—'})`],
-                  ['wdl', `W-D-L (auto: ${team.wins ?? '—'}-${team.draws ?? '—'}-${team.losses ?? '—'})`],
-                  ['gfga', `GF:GA (auto: ${team.goalsFor ?? '—'}:${team.goalsAgainst ?? '—'})`]].map(([f, ph]) => (
+                  ['xPosition', `xPosition (auto: ${team.xPointsRank != null ? ordinal(team.xPointsRank) : '—'})`]].map(([f, ph]) => (
                   <input key={f} style={{ ...UI.input, marginBottom: 5 }} value={(overlay.snapshotOverrides || {})[f] || ''}
                     onChange={e => patchSnapshot({ [f]: e.target.value })} placeholder={ph} />
                 ))}
+
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#c8d2e0', fontSize: 12, cursor: 'pointer', marginTop: 8 }}>
+                  <input type="checkbox" checked={!!overlay.statTile3Custom} onChange={e => patch({ statTile3Custom: e.target.checked })} />
+                  Slot 3: custom text tile instead of W-D-L
+                </label>
+                {overlay.statTile3Custom ? (
+                  <div style={{ display: 'flex', gap: 4, marginBottom: 5 }}>
+                    <input style={{ ...UI.input, flex: 1 }} value={overlay.statTile3Value}
+                      onChange={e => patch({ statTile3Value: e.target.value })} placeholder='Value (e.g. "Possession Based")' />
+                    <input style={{ ...UI.input, flex: 1 }} value={overlay.statTile3Caption}
+                      onChange={e => patch({ statTile3Caption: e.target.value })} placeholder='Caption (e.g. "STYLE")' />
+                  </div>
+                ) : (
+                  <input style={{ ...UI.input, marginBottom: 5 }} value={(overlay.snapshotOverrides || {}).wdl || ''}
+                    onChange={e => patchSnapshot({ wdl: e.target.value })}
+                    placeholder={`W-D-L (auto: ${team.wins ?? '—'}-${team.draws ?? '—'}-${team.losses ?? '—'})`} />
+                )}
+
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#c8d2e0', fontSize: 12, cursor: 'pointer', marginTop: 4 }}>
+                  <input type="checkbox" checked={!!overlay.statTile4Custom} onChange={e => patch({ statTile4Custom: e.target.checked })} />
+                  Slot 4: custom text tile instead of GF:GA
+                </label>
+                {overlay.statTile4Custom ? (
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    <input style={{ ...UI.input, flex: 1 }} value={overlay.statTile4Value}
+                      onChange={e => patch({ statTile4Value: e.target.value })} placeholder='Value (e.g. "Possession Based")' />
+                    <input style={{ ...UI.input, flex: 1 }} value={overlay.statTile4Caption}
+                      onChange={e => patch({ statTile4Caption: e.target.value })} placeholder='Caption (e.g. "STYLE")' />
+                  </div>
+                ) : (
+                  <input style={{ ...UI.input }} value={(overlay.snapshotOverrides || {}).gfga || ''}
+                    onChange={e => patchSnapshot({ gfga: e.target.value })}
+                    placeholder={`GF:GA (auto: ${team.goalsFor ?? '—'}:${team.goalsAgainst ?? '—'})`} />
+                )}
               </div>
             )}
 

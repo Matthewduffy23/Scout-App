@@ -131,6 +131,11 @@ export function emptyPerformanceOverlay() {
     // Plain display-string overrides for the 4 snapshot stats — blank means
     // "use the auto-computed value" (team.pointsRank/xPointsRank/wins etc.).
     snapshotOverrides: { position: '', xPosition: '', wdl: '', gfga: '' },
+    // Stat strip slots 3/4 (W-D-L, GF:GA) can each be switched to a free-text
+    // tile instead (e.g. value "Possession Based", caption "STYLE") —
+    // TeamPerformancePage.js's statTile3/statTile4 custom-vs-auto toggle.
+    statTile3Custom: false, statTile3Value: '', statTile3Caption: '',
+    statTile4Custom: false, statTile4Value: '', statTile4Caption: '',
   };
 }
 
@@ -193,8 +198,17 @@ export function emptyTargetRoleProfile() {
     titleOverride: '',
     role: '', roleInTeam: '', inPossession: '', outOfPossession: '', financesAge: '',
     inPossessionLabel: '', outOfPossessionLabel: '', financesAgeLabel: '',
+    // Finances & age is an optional 3rd section, off by default — "+ Add
+    // section" on the page switches this on (title stays editable either way).
+    showFinancesAge: false,
     // Profile snapshot strip — small key/value items, each hidden when blank.
-    age: '', budget: '', contract: '', foot: '', priority: '', priorityColor: '',
+    // One row, equal-width columns by default; snapshotWrapTwoRows opts back
+    // into the old fixed-3-column wrapping layout. priorityNote is a short
+    // extra note rendered beside the Priority value (not counted in its own
+    // word cap) — moved to its own full-width line if it won't fit alongside
+    // the other items.
+    age: '', budget: '', contract: '', foot: '', priority: '', priorityColor: '', priorityNote: '',
+    snapshotWrapTwoRows: false,
     mustHaves: ['', '', '', ''], niceToHaves: ['', '', '', ''],
     mustHavesLabel: '', niceToHavesLabel: '',
     formation: '4-2-3-1', slotId: '', badgeOverride: '', hideBadge: false,

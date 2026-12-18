@@ -26,16 +26,16 @@ const ROLE_TRACK = '#362b46';
 // chart itself — percentile reads purely from wedge length/colour, same as
 // every other "clean" radar in this app.
 export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
-  // sizeScale grows just the dial (R, and labelR/innerR with it) without
-  // touching w/h — the outer box a caller positions on the page (and so the
+  // sizeScale grows just the dial (R and innerR with it) without touching
+  // w/h — the outer box a caller positions on the page (and so the
   // legend/caption placed under it) stays exactly where it was; only the
   // dial itself reads bigger. w/h already carry generous slack beyond
-  // labelR for the wrapped label text, so this has room to grow into.
+  // R+18 (the label radius) for the wrapped label text, so this has room
+  // to grow into.
   const { labelFontSize = 18, sizeScale = 1 } = opts;
   const cx = w / 2, cy = h / 2;
   const R = Math.min(w, h) * 0.30 * sizeScale;
   const innerR = R * 0.05;
-  const labelR = R * 1.2;
 
   const pt = (deg, r) => {
     const rad = (deg * Math.PI) / 180;
@@ -48,17 +48,6 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
     return `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${rOuter.toFixed(1)} ${rOuter.toFixed(1)} 0 ${large} 1 ${x2.toFixed(1)} ${y2.toFixed(1)}
             L ${x3.toFixed(1)} ${y3.toFixed(1)} A ${innerR.toFixed(1)} ${innerR.toFixed(1)} 0 ${large} 0 ${x4.toFixed(1)} ${y4.toFixed(1)} Z`;
   };
-  // Anchor by which HALF a wedge is on, not by its raw angle — the two
-  // halves meet at BOTH the top and the bottom of the divider, so a wedge
-  // near either boundary used to get a 'middle' anchor (centred equally
-  // both ways) purely because its angle was close to vertical, drifting its
-  // label into the other half's nearest wedge (seen with e.g. a role-side
-  // wedge like "Aerial Volume" right at the top boundary, next to a
-  // team-side wedge like "Possession" just across it). Always anchoring
-  // away from the divider — team labels read leftward, role labels
-  // rightward — keeps every label beside its own slice regardless of how
-  // close to top/bottom that slice happens to sit.
-  const anchorFor = (side) => (side === 'team' ? 'end' : 'start');
 
   const nTeam = teamRows.length, nRole = roleRows.length;
   // Left half (180°-360°, i.e. the sweep from bottom back up to top going
@@ -119,24 +108,32 @@ export function splitRoleRadarSvg(w, h, teamRows, roleRows, opts = {}) {
     }
     return idx === -1 ? [s] : [s.slice(0, idx), s.slice(idx + 1)];
   };
+  // One placement rule for every label, no per-wedge special cases: point =
+  // slice centre angle, radius = outerR (R) + 18px. Horizontal anchor and
+  // vertical alignment both fall purely out of that point's position
+  // (sin/cos of the centre angle) — nothing here ever moves a label away
+  // from the vertical middle line to dodge its opposite-half neighbour; the
+  // only protection against two such labels crowding each other is wrapping
+  // anything over 14 characters onto a 2nd line, same as every other label.
   wedges.forEach(wd => {
-    // Every label sits on its own slice's centre angle, at the same labelR
-    // radius, just outside the dial — always anchored by which half it's on
-    // (team reads leftward, role rightward), so it never drifts toward its
-    // neighbour's slice. No special-case offset for any wedge: a wedge
-    // whose centre angle sits near the vertical divider (close to 0°/180°)
-    // gets the same placement as every other wedge — if that risks two
-    // opposite-half labels' text reaching toward each other, the fix is a
-    // shorter wrap (2 lines) on just those labels, not moving the point.
-    const anchor = anchorFor(wd.side);
-    const [x, y] = pt(wd.centre, labelR);
-    const angNorm = ((wd.centre % 360) + 360) % 360;
-    const distTop = Math.min(angNorm, 360 - angNorm);
-    const distBottom = Math.abs(angNorm - 180);
-    const nearVertical = Math.min(distTop, distBottom) <= 30;
-    const lines = wrapLabel(String(wd.label), nearVertical ? 8 : 14);
+    const rad = (wd.centre * Math.PI) / 180;
+    const sinT = Math.sin(rad), cosT = Math.cos(rad);
+    const [x, y] = pt(wd.centre, R + 18);
+    const anchor = Math.abs(sinT) < 0.35 ? 'middle' : (sinT > 0 ? 'start' : 'end');
+    const vAlign = cosT > 0.35 ? 'above' : (cosT < -0.35 ? 'below' : 'middle');
+    const lines = wrapLabel(String(wd.label));
     const lineH = labelFontSize * 1.05;
-    const startY = y + 5 - (lines.length > 1 ? lineH / 2 : 0);
+    let startY;
+    if (vAlign === 'above') {
+      // Baseline sits at the point — text reads upward from it.
+      startY = y - (lines.length - 1) * lineH;
+    } else if (vAlign === 'below') {
+      // Hanging from the point — text reads downward from it.
+      startY = y + labelFontSize * 0.8;
+    } else {
+      // Vertically centred on the point.
+      startY = y + labelFontSize * 0.35 - ((lines.length - 1) * lineH) / 2;
+    }
     const tspans = lines.map((ln, li) => `<tspan x="${x.toFixed(1)}" dy="${li === 0 ? 0 : lineH}">${ln}</tspan>`).join('');
     svg += `<text x="${x.toFixed(1)}" y="${startY.toFixed(1)}" text-anchor="${anchor}" font-family="Montserrat,sans-serif"
              font-size="${labelFontSize}" font-weight="700" letter-spacing="0.3" fill="#c3cadd">${tspans}</text>`;

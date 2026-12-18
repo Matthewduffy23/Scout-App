@@ -85,9 +85,10 @@ export function targetRoleTotalWords(profile) {
   const niceToHaves = (profile.niceToHaves || []).filter(t => t && t.trim());
   const listWords = [...mustHaves, ...niceToHaves].reduce((s, t) => s + wordsOf(t).length, 0);
   const listOverhead = (mustHaves.length + niceToHaves.length) * 3;
-  const snapshotWords = ['age', 'budget', 'contract', 'foot', 'priority'].reduce((s, f) => s + wordsOf(profile[f]).length, 0);
+  const snapshotWords = ['age', 'budget', 'contract', 'foot', 'priority', 'priorityNote'].reduce((s, f) => s + wordsOf(profile[f]).length, 0);
+  const financesAgeWords = profile.showFinancesAge ? wordsOf(profile.financesAge).length : 0;
   return wordsOf(profile.role).length + wordsOf(profile.roleInTeam).length
-    + wordsOf(profile.inPossession).length + wordsOf(profile.outOfPossession).length + wordsOf(profile.financesAge).length
+    + wordsOf(profile.inPossession).length + wordsOf(profile.outOfPossession).length + financesAgeWords
     + snapshotWords + listWords + listOverhead;
 }
 // Past this point even the smallest tier below is unlikely to keep everything
@@ -108,19 +109,27 @@ function fieldRowHtml(label, text, maxWords, fontSize, lineHeight) {
       <div style="font-size:${fontSize}px;color:#e4e9f4;line-height:${lineHeight};font-weight:600;">${esc(words)}</div>
     </div>`;
 }
-// Profile Snapshot strip — small key/value items in a fixed 3-column grid,
-// hidden when blank, so Age/Budget/Contract/Foot/Priority only take up room
-// when typed. A 3-column grid (not the old nowrap flex-wrap row) keeps its
-// own height predictable — exactly ceil(itemCount/3) rows — regardless of
-// how long a value's text runs, which is what lets buildTargetRoleElement's
-// own height budget estimate this block's size correctly instead of
-// guessing at unpredictable flex-wrap behaviour with long values.
-function snapshotItemHtml(label, value, valueColor) {
+// Profile Snapshot strip — small key/value items, hidden when blank, so
+// Age/Budget/Contract/Foot/Priority only take up room when typed. One equal-
+// width row by default (grid-template-columns:repeat(N,1fr)); buildTargetRoleElement's
+// snapshotWrapTwoRows path instead caps that at 3 columns, wrapping onto a
+// 2nd row. Either way the row count is exact — ceil(itemCount/cols) —
+// regardless of how long a value's text runs, which is what lets
+// buildTargetRoleElement's own height budget estimate this block's size
+// correctly instead of guessing at unpredictable flex-wrap behaviour.
+// `note` (Priority only) renders beside the value in the same row — see
+// buildTargetRoleElement's own real-text-width check for when that combination
+// is moved out to its own full-width line instead.
+function snapshotItemHtml(label, value, valueColor, note) {
   const v = String(value || '').trim();
   if (!v) return '';
+  const noteText = String(note || '').trim();
   return `<div style="min-width:0;">
       <div style="font-size:12.5px;font-weight:800;color:#5b6478;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px;">${esc(label)}</div>
-      <div style="font-size:19px;font-weight:700;color:${esc(valueColor || '#e4e9f4')};line-height:1.25;overflow-wrap:break-word;">${esc(v)}</div>
+      <div style="display:flex;align-items:baseline;gap:7px;flex-wrap:nowrap;">
+        <span style="font-size:19px;font-weight:700;color:${esc(valueColor || '#e4e9f4')};line-height:1.25;overflow-wrap:break-word;">${esc(v)}</span>
+        ${noteText ? `<span style="font-size:13px;font-weight:600;color:#fff;white-space:nowrap;">${esc(noteText)}</span>` : ''}
+      </div>
     </div>`;
 }
 
@@ -203,19 +212,37 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
   // errs toward MORE required height / more shrink, never less.
   const linesFor = (words, wordsPerLine) => (words ? Math.max(1, Math.ceil(words / wordsPerLine)) : 0);
   const roleLines = linesFor(Math.min(wordsOf(profile.role).length, 40), 7);
-  const roleNaturalH = roleWords ? (roleLines * 28 * 1.32 + 28) : 0;
-  // Snapshot's own item font sizes are hardcoded, so — like Team
-  // Performance's key-numbers table — this block's height is FIXED
-  // overhead. Its 3-column grid (see snapshotItemHtml/snapshotHtml) makes
-  // its row count exactly ceil(itemCount/3) regardless of value text
-  // length, so this can be computed exactly rather than guessed at —
-  // assuming up to 2 lines per value (generous for a 1/3-card-width column)
-  // keeps it safe even when every value is a long phrase rather than a
-  // short number.
-  const snapshotItemsCount = ['age', 'budget', 'contract', 'foot', 'priority'].filter(f => String(profile[f] || '').trim()).length;
-  const snapshotRows = Math.ceil(snapshotItemsCount / 3);
+  const roleNaturalH = roleWords ? (roleLines * 24 * 1.32 + 28) : 0;
+  // Snapshot strip: one row, equal-width columns by default
+  // (grid-template-columns:repeat(N,1fr)); snapshotWrapTwoRows caps that at
+  // 3 columns, wrapping as before. Item font sizes are hardcoded, so —
+  // like Team Performance's key-numbers table — this block's height is
+  // FIXED overhead, computed exactly from its real row count rather than
+  // guessed at. Priority's value+note combo gets a real canvas-text-width
+  // check against its own column's width (not a word-count guess) — if it
+  // won't fit, Priority drops out of the shared row onto its own full-width
+  // line instead of wrapping or bleeding into the next column.
+  const snapshotFields = ['age', 'budget', 'contract', 'foot', 'priority'].filter(f => String(profile[f] || '').trim());
+  const priorityNoteText = (profile.priorityNote || '').trim();
+  const wrapTwoRows = !!profile.snapshotWrapTwoRows;
+  const snapshotInnerW = cardW - 80; // card's own 40px left+right padding
+  const colsFor = (n) => Math.max(1, wrapTwoRows ? Math.min(3, n) : n);
+  const colWidthFor = (n) => { const cols = colsFor(n); return (snapshotInnerW - 24 * (cols - 1)) / cols; };
+  let priorityOwnLine = false;
+  if (snapshotFields.includes('priority') && priorityNoteText) {
+    const colW = colWidthFor(snapshotFields.length);
+    const valueW = measureTextWidth(profile.priority, '700 19px Montserrat, sans-serif');
+    const noteW = measureTextWidth(priorityNoteText, '600 13px Montserrat, sans-serif');
+    if (valueW + 7 + noteW > colW - 4) priorityOwnLine = true;
+  }
+  const mainFields = priorityOwnLine ? snapshotFields.filter(f => f !== 'priority') : snapshotFields;
+  const mainCols = colsFor(mainFields.length || 1);
+  const snapshotMainRows = mainFields.length ? Math.ceil(mainFields.length / mainCols) : 0;
   const snapshotRowH = 12.5 + 4 + 19 * 1.25 * 2;
-  const snapshotFixedH = snapshotItemsCount ? (snapshotRows * snapshotRowH + (snapshotRows - 1) * 16 + 26 + 22) : 0;
+  const snapshotFixedH = (snapshotMainRows || priorityOwnLine)
+    ? (snapshotMainRows * snapshotRowH + Math.max(0, snapshotMainRows - 1) * 16
+       + (priorityOwnLine ? snapshotRowH + 16 : 0) + 26 + 22)
+    : 0;
   const listItemNaturalH = (text) => linesFor(Math.min(wordsOf(text).length, 6), 4) * 22 * 1.2 + 14;
   const listColNaturalH = (items) => 28 + (items.length ? items.reduce((s, t) => s + listItemNaturalH(t), 0) : 22);
   const listsNaturalH = (mustHaves.length || niceToHaves.length)
@@ -223,12 +250,12 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
     : 0;
   // Role brief, snapshot strip and the must/nice-to-have lists always render
   // at full size (they must stay fully visible) and use the full available
-  // card height. Only the three field bodies below (In Possession/Out of
-  // Possession/Finances & Age) give ground, together, in 1px steps down to
-  // an 18px floor, when there isn't room left for all of them at 20px —
-  // replacing the old everything-shrinks scale factor, which over-shrank
-  // these three and left blank space at the bottom of the card instead of
-  // using it.
+  // card height. Only the field bodies below (In Possession/Out of
+  // Possession, plus Finances & Age when that optional section is on) give
+  // ground, together, in 1px steps down to an 18px floor, when there isn't
+  // room left for all of them at 20px — replacing the old everything-shrinks
+  // scale factor, which over-shrank these and left blank space at the
+  // bottom of the card instead of using it.
   const FIELD_LH = 1.45;
   const fieldNaturalH = (text, maxWords, fontSize, lineHeight, wordsPerLine) => {
     const words = Math.min(wordsOf(text).length, maxWords);
@@ -237,36 +264,40 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
   };
   const fieldsNaturalH = (fontSize) => fieldNaturalH(profile.inPossession, 60, fontSize, FIELD_LH, 10)
     + fieldNaturalH(profile.outOfPossession, 60, fontSize, FIELD_LH, 10)
-    + fieldNaturalH(profile.financesAge, 60, fontSize, FIELD_LH, 9);
+    + (profile.showFinancesAge ? fieldNaturalH(profile.financesAge, 60, fontSize, FIELD_LH, 9) : 0);
   const availH = cardH - 76; // card's own 38px top+bottom padding
   const availForFields = availH - snapshotFixedH - roleNaturalH - listsNaturalH;
   let fieldFontSize = 20;
   while (fieldFontSize > 18 && fieldsNaturalH(fieldFontSize) > availForFields) fieldFontSize--;
   const roleHtml = roleWords
     ? `<div style="border-left:4px solid ${PINK};padding-left:22px;margin-bottom:28px;">
-         <div style="font-size:28px;font-weight:800;color:#fff;line-height:1.32;">${esc(roleWords)}</div>
+         <div style="font-size:24px;font-weight:800;color:#fff;line-height:1.32;">${esc(roleWords)}</div>
        </div>`
     : '';
 
-  const snapshotItems = [
-    snapshotItemHtml('Age', profile.age),
-    snapshotItemHtml('Budget', profile.budget),
-    snapshotItemHtml('Contract', profile.contract),
-    snapshotItemHtml('Foot', profile.foot),
-    snapshotItemHtml('Priority', profile.priority, profile.priorityColor),
-  ].filter(Boolean);
-  const snapshotHtml = snapshotItems.length
-    ? `<div style="display:grid;grid-template-columns:repeat(3,1fr);column-gap:24px;row-gap:16px;margin-bottom:26px;padding-bottom:22px;border-bottom:1px solid rgba(255,255,255,0.1);">${snapshotItems.join('')}</div>`
+  const SNAPSHOT_LABELS = { age: 'Age', budget: 'Budget', contract: 'Contract', foot: 'Foot', priority: 'Priority' };
+  const mainItemsHtml = mainFields.map(f => f === 'priority'
+    ? snapshotItemHtml('Priority', profile.priority, profile.priorityColor, priorityOwnLine ? '' : priorityNoteText)
+    : snapshotItemHtml(SNAPSHOT_LABELS[f], profile[f])
+  ).filter(Boolean);
+  const mainGridHtml = mainItemsHtml.length
+    ? `<div style="display:grid;grid-template-columns:repeat(${mainCols},1fr);column-gap:24px;row-gap:16px;">${mainItemsHtml.join('')}</div>`
+    : '';
+  const priorityRowHtml = priorityOwnLine
+    ? `<div style="margin-top:16px;">${snapshotItemHtml('Priority', profile.priority, profile.priorityColor, priorityNoteText)}</div>`
+    : '';
+  const snapshotHtml = (mainGridHtml || priorityRowHtml)
+    ? `<div style="margin-bottom:26px;padding-bottom:22px;border-bottom:1px solid rgba(255,255,255,0.1);">${mainGridHtml}${priorityRowHtml}</div>`
     : '';
 
   const rowsHtml = [
     fieldRowHtml((profile.inPossessionLabel || '').trim() || 'In possession', profile.inPossession, 60, fieldFontSize, FIELD_LH),
     fieldRowHtml((profile.outOfPossessionLabel || '').trim() || 'Out of possession', profile.outOfPossession, 60, fieldFontSize, FIELD_LH),
-    // Finances & age: its structured fields now live in the snapshot strip
-    // above (Age/Budget/Contract) — this free-text block stays only as an
-    // optional extra, same as before, rendered when there's still something
-    // typed into it.
-    fieldRowHtml((profile.financesAgeLabel || '').trim() || 'Finances & age', profile.financesAge, 60, fieldFontSize, FIELD_LH),
+    // Finances & age: an optional 3rd section, off by default — rendered
+    // only once the page's own "+ Add section" has switched it on.
+    profile.showFinancesAge
+      ? fieldRowHtml((profile.financesAgeLabel || '').trim() || 'Finances & age', profile.financesAge, 60, fieldFontSize, FIELD_LH)
+      : '',
   ].filter(Boolean).join('');
 
   const mustHavesLabel = (profile.mustHavesLabel || '').trim() || 'Must-haves';
@@ -586,6 +617,10 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
                     onChange={e => patchProfile({ [f]: e.target.value })} placeholder={ph} />
                 ))}
               </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#c8d2e0', fontSize: 12, cursor: 'pointer', marginTop: 8 }}>
+                <input type="checkbox" checked={!!profile.snapshotWrapTwoRows} onChange={e => patchProfile({ snapshotWrapTwoRows: e.target.checked })} />
+                Wrap to two rows (default: one row, equal columns)
+              </label>
               <label style={{ ...UI.label, marginTop: 8 }}>Priority colour (e.g. "Crucial" in red)</label>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 {['#e4e9f4', '#f87171', '#fb923c', '#facc15', '#4ade80'].map(c => (
@@ -600,6 +635,9 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
                   onChange={e => patchProfile({ priorityColor: e.target.value })}
                   style={{ width: 26, height: 22, padding: 0, border: 'none', background: 'none', cursor: 'pointer' }} />
               </div>
+              <label style={{ ...UI.label, marginTop: 8 }}>Priority note (optional, e.g. "first-choice starter" — moves Priority to its own line if it won't fit)</label>
+              <input style={{ ...UI.input }} value={profile.priorityNote}
+                onChange={e => patchProfile({ priorityNote: e.target.value })} placeholder="e.g. first-choice starter" />
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
@@ -619,13 +657,22 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
                 value={profile.outOfPossession} onChange={e => patchProfile({ outOfPossession: e.target.value })} />
               <WordCounter count={wordsOf(profile.outOfPossession).length} max={60} />
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 10 }}>
-                <input style={{ ...UI.input, flex: 1, fontSize: 10.5 }} value={profile.financesAgeLabel}
-                  onChange={e => patchProfile({ financesAgeLabel: e.target.value })} placeholder="Finances & age" />
-              </div>
-              <textarea style={{ ...UI.input, minHeight: 60, resize: 'vertical', fontFamily: 'inherit', marginTop: 4, marginBottom: 2 }}
-                value={profile.financesAge} onChange={e => patchProfile({ financesAge: e.target.value })} />
-              <WordCounter count={wordsOf(profile.financesAge).length} max={60} />
+              {profile.showFinancesAge ? (
+                <>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 10 }}>
+                    <input style={{ ...UI.input, flex: 1, fontSize: 10.5 }} value={profile.financesAgeLabel}
+                      onChange={e => patchProfile({ financesAgeLabel: e.target.value })} placeholder="Finances & age" />
+                    <button onClick={() => patchProfile({ showFinancesAge: false })} title="Remove this section"
+                      style={{ background: 'none', border: '1px solid #1e2d45', borderRadius: 5, color: '#f87171', fontSize: 10, padding: '1px 7px', cursor: 'pointer' }}>✕</button>
+                  </div>
+                  <textarea style={{ ...UI.input, minHeight: 60, resize: 'vertical', fontFamily: 'inherit', marginTop: 4, marginBottom: 2 }}
+                    value={profile.financesAge} onChange={e => patchProfile({ financesAge: e.target.value })} />
+                  <WordCounter count={wordsOf(profile.financesAge).length} max={60} />
+                </>
+              ) : (
+                <button onClick={() => patchProfile({ showFinancesAge: true })}
+                  style={{ width: '100%', marginTop: 10, padding: '7px 0', borderRadius: 6, border: '1px dashed #2c3850', background: 'transparent', color: '#93c5fd', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>+ Add section</button>
+              )}
             </div>
 
             <div style={{ ...UI.block, border: '1px solid #16233a', borderRadius: 8, padding: 10 }}>
