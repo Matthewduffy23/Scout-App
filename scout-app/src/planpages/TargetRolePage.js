@@ -305,10 +305,10 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
   const badgeW = badges.length ? (badges.reduce((s, b) => s + badgeItemW(b), 0) + (badges.length - 1) * 8 + 18) : 0;
   const prW = pr ? (measureTextWidth(pr.label.toUpperCase(), '800 19px Montserrat, sans-serif') + 36 + 2 + 18) : 0;
   const titleMaxW = Math.max(200, titleRowMaxW - badgeW - prW);
-  // Base title size +8px total (was 52, +6 then +2) — the title-fit
+  // Base title size +10px total (was 52, +6, +2, +2) — the title-fit
   // measurement below uses the same new base so titleScale still shrinks
   // against the real rendered size.
-  const TITLE_BASE_FS = 60;
+  const TITLE_BASE_FS = 62;
   const titleRawW = measureTextWidth(title.toUpperCase(), `800 ${TITLE_BASE_FS}px Montserrat, sans-serif`, -0.5);
   const titleScale = titleRawW > titleMaxW ? Math.max(0.45, titleMaxW / titleRawW) : 1;
   const badgesHtml = badges.length
@@ -350,12 +350,16 @@ export async function buildTargetRoleElement({ team, allTeams, players, displayT
     : '';
   // Optional header colour band (off by default — page looks exactly as
   // before): ink.accent already carries "pink unless unreadable on this
-  // background" (the same fallback Squad Depth's own title uses), so the
-  // title only ever moves off pink when this system itself says to.
+  // background" (the same fallback Squad Depth's own title uses), so with
+  // the band on, the title still always moves off its chosen colour when
+  // this system itself says to; with the band off, the user's own pick
+  // (titleColor) applies untouched.
   const ink = profile.showHeaderColor ? headerInkFor(profile.headerColor) : null;
+  const TITLE_COLORS = { pink: PINK, white: '#ffffff', black: '#000000' };
+  const titleColor = TITLE_COLORS[profile.titleColor] || PINK;
   const headerHtml = `<div style="position:absolute;left:0;top:0;width:${W}px;height:${headerH}px;${ink ? `background:${ink.bg};` : ''}">
       <div style="position:absolute;left:${PAGE_MARGIN_X}px;top:20px;display:flex;align-items:center;gap:18px;">
-        <span style="font-size:${Math.round(TITLE_BASE_FS * titleScale)}px;font-weight:800;color:${ink ? ink.accent : PINK};text-transform:uppercase;letter-spacing:-.5px;line-height:1;white-space:nowrap;">${esc(title)}</span>
+        <span style="font-size:${Math.round(TITLE_BASE_FS * titleScale)}px;font-weight:800;color:${ink ? ink.accent : titleColor};text-transform:uppercase;letter-spacing:-.5px;line-height:1;white-space:nowrap;">${esc(title)}</span>
         ${badgesHtml}
         ${pr ? `<span style="padding:7px 18px;border-radius:8px;background:${pr.color};color:#1f2937;font-size:19px;font-weight:800;text-transform:uppercase;">${pr.label}</span>` : ''}
       </div>
@@ -836,6 +840,16 @@ export default function TargetRolePage({ players, allTeams, initialTeam, onClose
                 <label style={UI.label}>Title (optional — overrides "{autoTitle}")</label>
                 <input style={{ ...UI.input }} value={profile.titleOverride} onChange={e => patchProfile({ titleOverride: e.target.value })}
                   placeholder="e.g. Emmanuel Fernandez Replacement" />
+                <label style={{ ...UI.label, marginTop: 8 }}>Title colour</label>
+                <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                  {[['pink', 'Pink'], ['white', 'White'], ['black', 'Black']].map(([c, label]) => (
+                    <button key={c} onClick={() => patchProfile({ titleColor: c })}
+                      style={{ flex: 1, padding: '6px 0', borderRadius: 5, cursor: 'pointer', fontSize: 11, fontWeight: 700,
+                               border: `1px solid ${(profile.titleColor || 'pink') === c ? '#3b7de8' : '#1e2d45'}`,
+                               background: (profile.titleColor || 'pink') === c ? '#0e2040' : 'transparent',
+                               color: (profile.titleColor || 'pink') === c ? '#93c5fd' : '#8b98ad' }}>{label}</button>
+                  ))}
+                </div>
               </div>
             )}
 
