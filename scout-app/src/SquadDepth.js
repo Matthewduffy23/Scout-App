@@ -492,11 +492,15 @@ export default function SquadDepth({ team, players: playersProp, physicalData = 
   // never individually chosen in XiSlotEditor, so an override that only
   // reached the explicit-pick path would silently do nothing for them.
   const squad = useMemo(() => squadRaw.map(applyOverride), [squadRaw, contractOverrides]);
-  const overridePool = useMemo(() => [...squad, ...freeText], [squad, freeText]);
   // Search pool for "+ add": every player in the database, not just this
   // squad — a scouting target can be slotted into the depth chart before
   // he's actually signed, same idea as Team Report's own outsider picks.
+  // Also doubles as buildXI's overridePool: the editor lets you pick any of
+  // these, so the key resolution that turns a pick back into a player object
+  // has to search the same pool, not just squad+freeText — otherwise a player
+  // picked from another team can never be found and silently drops the slot.
   const searchPool = useMemo(() => [...(players || []), ...freeText], [players, freeText]);
+  const overridePool = searchPool;
 
   const xi = useMemo(() => buildXI(formation, squad,
     mode === 'bestxi' ? 0 : Math.max(depthShown, 8), team.season, null, overridePool, xiLists),
